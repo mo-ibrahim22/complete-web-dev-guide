@@ -17,6 +17,9 @@ import owaspTop10 from './security/owasp-top10';
 
 const mod: ModuleContent = {
   id: 'security',
-  lessons: [authnAuthz, sessionsCookies, jwt, refreshRotation, passwordHashing, oauth2Pkce, oidc, rbacPermissions, encryption, sqlInjection, xss, csrfCors, rateLimiting, fileUploads, owaspTop10],
+  lessons: [
+    authnAuthz, sessionsCookies, jwt, refreshRotation, passwordHashing, rbacPermissions, encryption,
+    sqlInjection, xss, csrfCors, rateLimiting, fileUploads, oauth2Pkce, oidc, owaspTop10,
+  ],
 };
 export default mod;

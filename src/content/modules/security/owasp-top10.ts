@@ -195,7 +195,7 @@ const lesson: Lesson = {
       difficulty: 'advanced',
       requirements: [
         t('لاقي كل المشاكل في الكود ده وصنفها حسب OWASP API Top 10، واكتب النسخة المصلحة:', 'Find every issue in this code, classify each by the OWASP API Top 10, and write the fixed version:'),
-        t('`app.put("/api/users/:id", async (req,res)=>{ try { const u = await db.user.update({where:{id:req.params.id}, data:req.body}); res.json(u) } catch(e){ res.status(500).json({error:e.message, stack:e.stack}) } })`', '`app.put("/api/users/:id", async (req,res)=>{ try { const u = await db.user.update({where:{id:req.params.id}, data:req.body}); res.json(u) } catch(e){ res.status(500).json({error:e.message, stack:e.stack}) } })`'),
+        t('الكود: `app.put("/api/users/:id", async (req,res)=>{ try { const u = await db.user.update({where:{id:req.params.id}, data:req.body}); res.json(u) } catch(e){ res.status(500).json({error:e.message, stack:e.stack}) } })`', '`app.put("/api/users/:id", async (req,res)=>{ try { const u = await db.user.update({where:{id:req.params.id}, data:req.body}); res.json(u) } catch(e){ res.status(500).json({error:e.message, stack:e.stack}) } })`'),
       ],
       hints: [t('فيه على الأقل 5 مشاكل: authn و authz و mass assignment و data exposure و error leakage.', 'There are at least 5 issues: authn, authz, mass assignment, data exposure and error leakage.')],
       solution: {

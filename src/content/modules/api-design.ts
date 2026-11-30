@@ -10,6 +10,7 @@ import interceptorsAuthFlow from './api-design/interceptors-auth-flow';
 import reactTanstackQuery from './api-design/react-tanstack-query';
 import fileUploads from './api-design/file-uploads';
 import websocketsRealtime from './api-design/websockets-realtime';
+import angularExpressNestjs from './api-design/angular-express-nestjs';
 const mod: ModuleContent = {
   id: 'api-design',
   lessons: [
@@ -23,6 +24,7 @@ const mod: ModuleContent = {
     reactTanstackQuery,
     fileUploads,
     websocketsRealtime,
+    angularExpressNestjs,
   ],
 };
 export default mod;

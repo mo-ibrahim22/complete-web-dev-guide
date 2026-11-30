@@ -827,7 +827,7 @@ const queries: Lesson = {
           [4, '`skip(100000)` لسه بيعدي على 100,000 document ويرميهم. كل ما تروح لصفحة أبعد كل ما تبطأ.', '`skip(100000)` still walks 100,000 documents and discards them. Deeper pages get slower.'],
         ],
       }),
-      h('Keyset (cursor-based) pagination', 'Keyset (cursor-based) pagination'),
+      h('الـ Keyset (cursor-based) pagination', 'Keyset (cursor-based) pagination'),
       code('javascript', `
         // First page
         const first = db.products.find({}).sort({ createdAt: -1, _id: -1 }).limit(20).toArray();

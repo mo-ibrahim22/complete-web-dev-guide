@@ -4,9 +4,10 @@ import sessionsCookies from './security/sessions-cookies';
 import jwt from './security/jwt';
 import refreshRotation from './security/refresh-rotation';
 import passwordHashing from './security/password-hashing';
+import oauth2Pkce from './security/oauth2-pkce';
 
 const mod: ModuleContent = {
   id: 'security',
-  lessons: [authnAuthz, sessionsCookies, jwt, refreshRotation, passwordHashing],
+  lessons: [authnAuthz, sessionsCookies, jwt, refreshRotation, passwordHashing, oauth2Pkce],
 };
 export default mod;

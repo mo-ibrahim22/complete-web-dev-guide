@@ -900,7 +900,7 @@ export class CommentsController {
         title: t('ترجم Bus::batch', 'Translate Bus::batch'),
         difficulty: 'advanced',
         requirements: [
-          t('Laravel: `Bus::batch([...100 ImportRow jobs])->then(fn => notify)->dispatch()`', 'Laravel: `Bus::batch([...100 ImportRow jobs])->then(fn => notify)->dispatch()`'),
+          t('في Laravel عندك: `Bus::batch([...100 ImportRow jobs])->then(fn => notify)->dispatch()`', 'Laravel: `Bus::batch([...100 ImportRow jobs])->then(fn => notify)->dispatch()`'),
           t('اعمل المكافئ بـ FlowProducer: parent `import-finished` و children لكل chunk', 'Build the equivalent with FlowProducer: a parent `import-finished` with a child per chunk'),
         ],
         solution: {

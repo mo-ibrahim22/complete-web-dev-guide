@@ -209,7 +209,7 @@ const lesson: Lesson = {
           [2, 'الـ FormRequest بيعمل validation و authorization قبل ما الـ controller يشتغل.', 'FormRequest runs validation and authorization before the controller executes.'],
           [18, 'Laravel بيعمل inject للـ `PlaceOrder` action من الـ service container تلقائياً.', 'Laravel auto-injects the `PlaceOrder` action from the service container.'],
           [21, 'API Resource = الـ View في MVC لما الـ output يكون JSON.', 'An API Resource is the View in MVC when output is JSON.'],
-          [30, '`lockForUpdate()` = `SELECT ... FOR UPDATE`.', '`lockForUpdate()` maps to `SELECT ... FOR UPDATE`.'],
+          [30, '`lockForUpdate()` هي نفسها `SELECT ... FOR UPDATE`.', '`lockForUpdate()` maps to `SELECT ... FOR UPDATE`.'],
           [32, 'منطق «الطلب صالح ولا لأ» جوه method على الـ Model أو domain class.', 'The "is this order valid" logic lives in a method on the model or a domain class.'],
         ],
         output: `

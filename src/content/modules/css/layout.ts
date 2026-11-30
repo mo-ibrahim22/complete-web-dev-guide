@@ -753,4 +753,394 @@ main pre { overflow-x: auto; }`,
       t('واجهات الشات (فقاعات الرسائل يمين وشمال) بتعتمد على align-self.', 'Chat UIs (message bubbles left and right) rely on align-self.'),
     ],
   },
+
+  // ───────────────────────────────────────────────────────────── 9
+  {
+    id: 'css-grid',
+    title: t('الـ CSS Grid بالتفصيل', 'CSS Grid in Depth'),
+    summary: t(
+      'نظام layout في بعدين: tracks و lines و areas، والـ fr و minmax() و repeat()، والفرق بين auto-fit و auto-fill، والـ implicit grid، والـ subgrid، مع layouts حقيقية.',
+      'A two-dimensional layout system: tracks, lines and areas, fr, minmax() and repeat(), auto-fit vs auto-fill, the implicit grid and subgrid — with real layouts.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 25,
+    group: t('Layout', 'Layout'),
+    prerequisites: ['css-flexbox'],
+    objectives: [
+      t('تفهم مصطلحات الـ Grid: track و line و cell و area', 'Understand Grid terminology: track, line, cell and area'),
+      t('تستخدم fr و minmax() و repeat() صح', 'Use fr, minmax() and repeat() correctly'),
+      t('تفرق بين auto-fit و auto-fill وتعمل grid responsive من غير media queries', 'Distinguish auto-fit from auto-fill and build a responsive grid without media queries'),
+      t('تحط العناصر بالـ line numbers والـ grid-template-areas', 'Place items by line numbers and grid-template-areas'),
+      t('تفهم الـ implicit grid والـ auto-flow والـ subgrid', 'Understand the implicit grid, auto-flow and subgrid'),
+    ],
+    sections: [
+      sec('what', t('يعني إيه Grid؟', 'What is Grid?'), [
+        p(
+          "لو Flexbox بيرص العناصر على **خط**، فالـ **Grid** بيرسم **شبكة** كاملة: صفوف وأعمدة مع بعض، وبعدين يحط العناصر في الخانات. الفرق الجوهري إن في Grid **الـ layout هو اللي بيحدد** حجم الأعمدة، والعناصر بتتصف تلقائياً في أعمدة واحدة عبر كل الصفوف. زي جدول الحصص في المدرسة: الأيام صفوف، والحصص أعمدة، وكل مادة ليها خانة، وممكن مادة تاخد حصتين ورا بعض.",
+          'If Flexbox lays items along a **line**, **Grid** draws a full **grid**: rows and columns together, then places items in cells. The essential difference is that in Grid **the layout drives** column sizes, and items line up in the same columns across every row. Like a school timetable: days are rows, periods are columns, each subject gets a cell, and a subject can span two consecutive periods.',
+        ),
+        diagram(`
+          flowchart TB
+            subgraph G["grid container: 3 columns x 2 rows"]
+              direction LR
+              A["cell 1,1"] --- B["cell 1,2"] --- C["cell 1,3"]
+              D["area spanning 2 columns"] --- F["cell 2,3"]
+            end
+            L["lines: numbered 1..4 across, 1..3 down; negative from the end"] -.-> G
+            T["track: a full row or column"] -.-> G
+        `, t('الـ tracks هي الصفوف والأعمدة، والـ lines هي الخطوط اللي بينهم', 'Tracks are rows and columns; lines are the boundaries between them')),
+        table(
+          [t('المصطلح', 'Term'), t('المعنى', 'Meaning')],
+          ['Grid line', t('الخط الفاصل؛ مترقم من 1، وبالسالب من الآخر (-1 = آخر خط)', 'A dividing line, numbered from 1, and negatively from the end (-1 = last line)')],
+          ['Track', t('عمود أو صف كامل بين خطين', 'A full column or row between two lines')],
+          ['Cell', t('تقاطع صف وعمود', 'The intersection of one row and one column')],
+          ['Area', t('مستطيل من خلية أو أكتر', 'A rectangle of one or more cells')],
+          ['Gap', t('المسافة بين الـ tracks', 'Space between tracks')],
+        ),
+      ]),
+      sec('tracks', t('تعريف الأعمدة والصفوف: fr و repeat و minmax', 'Defining tracks: fr, repeat and minmax'), [
+        code('css', `
+          .layout {
+            display: grid;
+            grid-template-columns: 240px 1fr 1fr;   /* fixed + two equal shares */
+            grid-template-rows: auto 1fr auto;      /* header, body, footer */
+            gap: 16px 24px;                         /* row-gap column-gap */
+          }
+          .gallery { display: grid; grid-template-columns: repeat(4, 1fr); }
+          .main    { display: grid; grid-template-columns: minmax(200px, 300px) minmax(0, 1fr); }
+        `, {
+          notes: [
+            [3, '`fr` = جزء من **المساحة الفاضية** بعد ما الـ tracks الثابتة تاخد مكانها.', '`fr` = a fraction of the **free space** after fixed tracks are placed.'],
+            [4, '`auto` على قد المحتوى. ده الـ pattern الكلاسيكي لـ header/main/footer.', '`auto` sizes to content — the classic header/main/footer pattern.'],
+            [7, '`repeat(4, 1fr)` = `1fr 1fr 1fr 1fr`.', '`repeat(4, 1fr)` = `1fr 1fr 1fr 1fr`.'],
+            [8, '`minmax(min, max)`: العمود مش أقل من min ومش أكتر من max.', '`minmax(min, max)`: the track is never smaller than min or larger than max.'],
+          ],
+        }),
+        mistake(
+          "`1fr` في الحقيقة معناها `minmax(auto, 1fr)`، يعني العمود مش هيصغر أقل من أطول محتوى فيه. صورة كبيرة أو `<pre>` هتكسر الأعمدة المتساوية. لو عايز تساوي حقيقي استخدم `minmax(0, 1fr)`، وده نفس فخ `min-width: auto` في [[css-flexbox]].",
+          '`1fr` actually means `minmax(auto, 1fr)`, so a column will not shrink below its largest content. A big image or `<pre>` breaks equal columns. For truly equal columns use `minmax(0, 1fr)` — the same trap as `min-width: auto` in [[css-flexbox]].',
+        ),
+        table(
+          [t('القيمة', 'Value'), t('المعنى', 'Meaning')],
+          ['200px / 20rem / 30%', t('حجم ثابت أو نسبة من الـ container', 'Fixed size or percentage of the container')],
+          ['1fr, 2fr', t('نصيب من المساحة الفاضية', 'Share of free space')],
+          ['auto', t('على قد المحتوى، ويتمدد لو فيه مساحة', 'Content-sized, stretches if space remains')],
+          ['min-content', t('أصغر حجم من غير overflow (أطول كلمة)', 'Smallest size without overflow (longest word)')],
+          ['max-content', t('حجم المحتوى من غير أي لف', 'Content size with no wrapping')],
+          ['fit-content(300px)', t('زي auto بس مش أكتر من 300px', 'Like auto but capped at 300px')],
+          ['minmax(a, b)', t('نطاق بين a و b', 'A range between a and b')],
+        ),
+      ]),
+      sec('auto-fit-fill', t('auto-fit ضد auto-fill: grid responsive في سطر واحد', 'auto-fit vs auto-fill: a responsive grid in one line'), [
+        p(
+          "أشهر سطر Grid في الدنيا: `grid-template-columns: repeat(auto-fit, minmax(220px, 1fr))`. معناه: \"اعمل أكبر عدد أعمدة يقدر يدخل بحيث كل عمود على الأقل 220px، ووزع الباقي عليهم\". على الموبايل عمود واحد، وعلى التابلت 2-3، وعلى الشاشة الكبيرة 4-5، **من غير ولا media query**.",
+          'The most famous Grid line: `grid-template-columns: repeat(auto-fit, minmax(220px, 1fr))`. It means: "create as many columns as fit with each at least 220px, then share the rest among them". One column on mobile, 2–3 on tablet, 4–5 on large screens — **with no media queries**.',
+        ),
+        p(
+          "الفرق بين الاتنين بيبان بس لما العناصر **قليلة** والمساحة كبيرة: `auto-fill` بيسيب أعمدة فاضية موجودة (tracks فاضية بتاخد مكان)، فالعناصر بتفضل بعرضها. `auto-fit` بيـ collapse الأعمدة الفاضية لصفر، فالعناصر الموجودة بتتمدد تملا العرض كله.",
+          'The difference only shows when there are **few** items and lots of space: `auto-fill` keeps empty columns (empty tracks still take space), so items keep their width. `auto-fit` collapses empty tracks to zero, so the existing items stretch to fill the full width.',
+        ),
+        playground({
+          title: t('قارن auto-fit و auto-fill — صغّر وكبّر الـ preview', 'Compare auto-fit and auto-fill — resize the preview'),
+          html: `
+            <h4>auto-fill</h4>
+            <div class="grid fill"><div>1</div><div>2</div></div>
+            <h4>auto-fit</h4>
+            <div class="grid fit"><div>1</div><div>2</div></div>
+            <button id="add">+ أضف عنصر للاتنين</button>
+          `,
+          css: `
+            body { font-family: system-ui; }
+            h4 { margin: 12px 0 4px; }
+            .grid { display: grid; gap: 8px; padding: 8px; border: 2px dashed #94a3b8; }
+            .fill { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
+            .fit  { grid-template-columns: repeat(auto-fit,  minmax(100px, 1fr)); }
+            .grid > div { padding: 16px; background: #a7f3d0; border-radius: 6px; text-align: center; font-weight: 700; }
+            button { margin-top: 12px; }
+          `,
+          js: `
+            document.getElementById('add').addEventListener('click', function () {
+              document.querySelectorAll('.grid').forEach(function (g) {
+                const d = document.createElement('div');
+                d.textContent = g.children.length + 1;
+                g.appendChild(d);
+              });
+              console.log('items per grid:', document.querySelector('.fit').children.length);
+            });
+          `,
+        }),
+        code('css', `
+          .products {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+            gap: 16px;
+          }
+        `, {
+          title: t('النسخة الآمنة على الشاشات الصغيرة جداً', 'The version safe for very small screens'),
+          notes: [[3, '`min(100%, 220px)` بيمنع overflow لو الـ container نفسه أصغر من 220px (موبايل 200px مثلاً).', '`min(100%, 220px)` prevents overflow when the container itself is narrower than 220px.']],
+        }),
+        tip(
+          "استخدم `auto-fill` في كتالوج المنتجات عشان كارت لوحده في نتيجة بحث ميتمددش لعرض الصفحة كله. واستخدم `auto-fit` لما عايز العناصر القليلة تملا السطر (زي 3 مميزات في landing page).",
+          'Use `auto-fill` for product catalogues so a single search result does not stretch to full width. Use `auto-fit` when few items should fill the row (like three features on a landing page).',
+        ),
+      ]),
+      sec('placement', t('وضع العناصر: lines و span و areas', 'Placing items: lines, span and areas'), [
+        code('css', `
+          .hero    { grid-column: 1 / -1; }        /* from first line to last: full width */
+          .feature { grid-column: span 2; }        /* take two columns wherever it lands */
+          .side    { grid-column: 3; grid-row: 1 / 3; }
+          .box     { grid-area: 2 / 1 / 4 / 3; }   /* row-start / col-start / row-end / col-end */
+        `, {
+          notes: [
+            [1, '`-1` = آخر line، فالعنصر بياخد كل الأعمدة مهما كان عددها.', '`-1` = the last line, so the item spans all columns however many there are.'],
+            [2, '`span 2` من غير تحديد بداية؛ الـ auto-placement بيلاقيله مكان.', '`span 2` without a start; auto-placement finds it a spot.'],
+            [4, 'الترتيب في `grid-area` بالأرقام: row-start / column-start / row-end / column-end.', 'Numeric `grid-area` order: row-start / column-start / row-end / column-end.'],
+          ],
+        }),
+        h('grid-template-areas: ارسم الـ layout بالـ ASCII', 'grid-template-areas: draw the layout in ASCII'),
+        playground({
+          title: t('Holy grail layout بالـ areas', 'Holy-grail layout with areas'),
+          html: `
+            <div class="page">
+              <header>Header</header>
+              <nav>Nav</nav>
+              <main>Main content</main>
+              <aside>Ads</aside>
+              <footer>Footer</footer>
+            </div>
+          `,
+          css: `
+            body { margin: 0; font-family: system-ui; }
+            .page {
+              display: grid;
+              min-height: 100vh;
+              gap: 8px;
+              grid-template-columns: 160px 1fr 140px;
+              grid-template-rows: auto 1fr auto;
+              grid-template-areas:
+                "header header header"
+                "nav    main   aside"
+                "footer footer footer";
+            }
+            header { grid-area: header; } nav { grid-area: nav; } main { grid-area: main; }
+            aside { grid-area: aside; } footer { grid-area: footer; }
+            .page > * { padding: 16px; background: #e0e7ff; border-radius: 6px; }
+            @media (max-width: 600px) {
+              .page {
+                grid-template-columns: 1fr;
+                grid-template-areas: "header" "nav" "main" "aside" "footer";
+              }
+            }
+          `,
+        }),
+        p(
+          "الجميل في الـ areas إن تغيير الـ layout على الموبايل بقى مجرد إعادة رسم للـ \"خريطة\" في media query، من غير ما تلمس الـ HTML. استخدم `.` لخلية فاضية. كل area لازم تبقى **مستطيل**؛ شكل L مش مسموح.",
+          'The beauty of areas is that changing the layout on mobile is just redrawing the "map" inside a media query, without touching the HTML. Use `.` for an empty cell. Each area must be a **rectangle**; L-shapes are invalid.',
+        ),
+        warn(
+          "زي `order` في Flexbox، إعادة ترتيب العناصر بصرياً بالـ Grid مش بتغير ترتيب الـ Tab ولا الـ screen reader. حافظ على ترتيب منطقي في الـ HTML.",
+          'Like `order` in Flexbox, visually reordering with Grid does not change tab or screen-reader order. Keep a logical order in the HTML.',
+        ),
+      ]),
+      sec('implicit', t('الـ Implicit grid والـ auto-flow والمحاذاة', 'The implicit grid, auto-flow and alignment'), [
+        p(
+          "لو عرّفت 3 أعمدة بس وعندك 10 عناصر، المتصفح بيعمل صفوف زيادة لوحده: ده الـ **implicit grid**. حجم الصفوف دي بيتحكم فيه `grid-auto-rows`. و `grid-auto-flow` بيحدد اتجاه الملء: `row` (الافتراضي) أو `column`، وكلمة `dense` بتخليه يرجع يملا الفراغات بعناصر أصغر جت بعدين.",
+          'If you define only 3 columns but have 10 items, the browser adds rows automatically: the **implicit grid**. `grid-auto-rows` controls their size. `grid-auto-flow` sets the fill direction — `row` (default) or `column` — and `dense` lets it backfill gaps with later, smaller items.',
+        ),
+        code('css', `
+          .masonry-ish {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+            grid-auto-rows: 120px;
+            grid-auto-flow: dense;
+            gap: 8px;
+          }
+          .masonry-ish .wide { grid-column: span 2; }
+          .masonry-ish .tall { grid-row: span 2; }
+        `, {
+          notes: [[5, '`dense` بيملا الفراغات اللي سابتها العناصر العريضة، بس ممكن يخلي الترتيب البصري مختلف عن الـ DOM.', '`dense` fills holes left by wide items, but the visual order may differ from the DOM.']],
+        }),
+        table(
+          [t('الخاصية', 'Property'), t('على', 'On'), t('المحور', 'Axis')],
+          ['justify-items / justify-self', t('العناصر جوه خلاياها', 'Items inside their cells'), t('inline (أفقي)', 'Inline (horizontal)')],
+          ['align-items / align-self', t('العناصر جوه خلاياها', 'Items inside their cells'), t('block (عمودي)', 'Block (vertical)')],
+          ['justify-content / align-content', t('الـ grid كله جوه الـ container', 'The whole grid inside the container'), t('لما الـ tracks أصغر من الـ container', 'When tracks are smaller than the container')],
+          ['place-items / place-self', t('اختصار align + justify', 'Shorthand for align + justify'), '—'],
+        ),
+        code('css', `
+          .center { display: grid; place-items: center; }   /* the shortest centering in CSS */
+        `),
+      ]),
+      sec('subgrid', t('الـ Subgrid', 'Subgrid'), [
+        version(
+          "الـ `subgrid` مدعوم في كل المتصفحات الكبيرة من أواخر 2023 (Chrome 117+، Safari 16+، Firefox 71+).",
+          '`subgrid` is supported in all major browsers since late 2023 (Chrome 117+, Safari 16+, Firefox 71+).',
+        ),
+        p(
+          "مشكلة كلاسيكية: 3 كروت جنب بعض، كل واحد فيه عنوان ووصف وزرار، والعناوين طولها مختلف، فالأوصاف مش متصفة. الكارت grid مستقل فمش عارف حاجة عن جيرانه. الـ `subgrid` بيخلي الكارت يستخدم **نفس tracks** الأب، فكل الأجزاء بتتصف عبر الكروت.",
+          'A classic problem: three cards side by side, each with a title, description and button; titles have different lengths so descriptions do not line up. Each card is an independent grid unaware of its neighbours. `subgrid` lets the card reuse the **parent\'s tracks**, so every part aligns across cards.',
+        ),
+        code('css', `
+          .cards {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+            gap: 16px;
+          }
+          .card {
+            display: grid;
+            grid-row: span 3;               /* title, body, button */
+            grid-template-rows: subgrid;    /* share the parent's row tracks */
+            gap: 8px;
+          }
+        `, {
+          notes: [
+            [8, 'الكارت بياخد 3 صفوف من الأب.', 'The card occupies three parent rows.'],
+            [9, 'الصفوف دي مشتركة بين كل الكروت في نفس السطر، فالعناوين والأزرار بتتصف.', 'Those rows are shared by all cards in the same line, so titles and buttons align.'],
+          ],
+        }),
+      ]),
+      sec('mistakes', t('أخطاء شائعة وأفضل ممارسات', 'Common mistakes and best practices'), [
+        mistake(
+          "إنك تستخدم Grid لكل حاجة حتى صف أزرار بسيط. لو مش محتاج أعمدة متصفة في بعدين، Flexbox أبسط وأوضح.",
+          'Using Grid for everything, even a simple row of buttons. If you do not need two-dimensional alignment, Flexbox is simpler and clearer.',
+        ),
+        mistake(
+          "إنك تحسب `grid-template-columns: 33.33% 33.33% 33.33%` مع `gap`؛ المجموع هيعدي 100% ويعمل overflow. استخدم `1fr` اللي بيطرح الـ gap تلقائياً.",
+          'Writing `grid-template-columns: 33.33% 33.33% 33.33%` with `gap`; the total exceeds 100% and overflows. Use `1fr`, which subtracts the gap automatically.',
+        ),
+        best(
+          "سمّي الـ lines أو الـ areas بأسامي واضحة، وابدأ بـ layout الموبايل (عمود واحد) وزود الأعمدة في الشاشات الأكبر — ده الـ mobile-first اللي هنتكلم عنه في [[responsive|موديول الـ Responsive]].",
+          'Name lines or areas clearly, and start with the mobile layout (one column), adding columns for larger screens — the mobile-first approach covered in the [[responsive|Responsive module]].',
+        ),
+        tip(
+          "في Chrome و Firefox DevTools دوس على badge الـ `grid` جنب العنصر عشان يرسملك الـ lines بأرقامها وأسماء الـ areas فوق الصفحة.",
+          'In Chrome and Firefox DevTools, click the `grid` badge next to the element to overlay the numbered lines and area names on the page.',
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('`grid-template-columns: 200px 1fr 2fr` في container عرضه 800px من غير gap. عرض العمود التالت؟', '`grid-template-columns: 200px 1fr 2fr` in an 800px container with no gap. Width of the third column?'),
+        options: ['400px', '533px', '600px', '300px'],
+        answer: 0,
+        explanation: t('المتبقي 600، مقسوم على 3 أجزاء = 200 لكل fr، والتالت 2fr = 400.', 'Remaining 600 split into 3 parts = 200 per fr; the third is 2fr = 400.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('عندك عنصرين بس في grid واسع جداً بـ `repeat(auto-fit, minmax(150px, 1fr))`. إيه اللي هيحصل؟', 'Only two items in a very wide grid with `repeat(auto-fit, minmax(150px, 1fr))`. What happens?'),
+        options: [t('العنصرين يتمددوا يملوا العرض', 'Both stretch to fill the width'), t('يفضلوا 150px وجنبهم أعمدة فاضية', 'They stay 150px with empty columns beside them'), t('عمود واحد بس', 'A single column'), t('overflow', 'Overflow')],
+        answer: 0,
+        explanation: t('auto-fit بيـ collapse الأعمدة الفاضية. auto-fill كان هيسيبها.', 'auto-fit collapses empty tracks; auto-fill would keep them.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('إزاي تخلي عنصر ياخد عرض الـ grid كله مهما كان عدد الأعمدة؟', 'How do you make an item span the full grid width regardless of column count?'),
+        options: ['grid-column: span all', 'grid-column: 1 / -1', 'width: 100%', 'grid-column: auto'],
+        answer: 1,
+        explanation: t('من أول line لآخر line (-1).', 'From the first line to the last (-1).'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('الأعمدة `repeat(3, 1fr)` مش متساوية لما فيه صورة كبيرة. ليه؟', '`repeat(3, 1fr)` columns are unequal when a large image is inside. Why?'),
+        options: [t('1fr = minmax(auto, 1fr) فالعمود مش بيصغر أقل من المحتوى', '1fr = minmax(auto, 1fr) so the track will not shrink below content'), t('bug في المتصفح', 'A browser bug'), t('لازم gap', 'Needs gap'), t('الصور مش بتتحط في grid', 'Images cannot be grid items')],
+        answer: 0,
+        explanation: t('استخدم minmax(0, 1fr) أو max-width: 100% على الصورة.', 'Use minmax(0, 1fr) or max-width: 100% on the image.'),
+        difficulty: 'advanced',
+      },
+    ],
+    exercises: [
+      {
+        title: t('صفحة مجلة بالـ areas', 'Magazine page with areas'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('على الديسكتوب: header كامل، مقال رئيسي ياخد عمودين وصفين، و 4 مقالات صغيرة، و footer.', 'Desktop: full header, a main article spanning two columns and two rows, four small articles and a footer.'),
+          t('على الموبايل (< 700px): كله عمود واحد بنفس ترتيب الـ HTML.', 'Mobile (< 700px): everything in one column in HTML order.'),
+          t('استخدم grid-template-areas.', 'Use grid-template-areas.'),
+        ],
+        hints: [t('4 أعمدة: "lead lead a b" و "lead lead c d".', 'Four columns: "lead lead a b" and "lead lead c d".')],
+        solution: {
+          lang: 'css',
+          code: `.mag {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: 1fr;
+  grid-template-areas: "header" "lead" "a" "b" "c" "d" "footer";
+}
+@media (min-width: 700px) {
+  .mag {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-areas:
+      "header header header header"
+      "lead   lead   a      b"
+      "lead   lead   c      d"
+      "footer footer footer footer";
+  }
+}
+.mag > header { grid-area: header; }
+.mag > .lead  { grid-area: lead; }
+.mag > .a { grid-area: a; } .mag > .b { grid-area: b; }
+.mag > .c { grid-area: c; } .mag > .d { grid-area: d; }
+.mag > footer { grid-area: footer; }`,
+        },
+        explanation: t('بدأنا mobile-first بعمود واحد، وفي الشاشات الأكبر رسمنا خريطة 4 أعمدة. minmax(0, 1fr) بيضمن إن الصور ماتكسرش الأعمدة.', 'We start mobile-first with one column and draw a four-column map on larger screens. minmax(0, 1fr) keeps images from breaking columns.'),
+      },
+      {
+        title: t('Gallery responsive من غير media queries', 'Responsive gallery with no media queries'),
+        difficulty: 'beginner',
+        requirements: [
+          t('صور مربعة كل واحدة على الأقل 160px.', 'Square images, each at least 160px.'),
+          t('بعض الصور featured تاخد 2×2.', 'Some featured images span 2×2.'),
+          t('مفيش فراغات.', 'No gaps left in the grid.'),
+        ],
+        solution: {
+          lang: 'css',
+          code: `.gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  grid-auto-rows: 160px;
+  grid-auto-flow: dense;
+  gap: 8px;
+}
+.gallery img { inline-size: 100%; block-size: 100%; object-fit: cover; }
+.gallery .featured { grid-column: span 2; grid-row: span 2; }`,
+        },
+        explanation: t('auto-fill للـ responsiveness، grid-auto-rows للمربعات، و dense يملا الفراغات. object-fit: cover يقص الصور من غير تشويه.', 'auto-fill for responsiveness, grid-auto-rows for squares, dense to fill holes; object-fit: cover crops without distortion.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('إيه الفرق بين auto-fit و auto-fill؟', 'What is the difference between auto-fit and auto-fill?'),
+        a: t(
+          'الاتنين بيعملوا أكبر عدد أعمدة يدخل. `auto-fill` بيسيب الـ tracks الفاضية موجودة فالعناصر القليلة بتفضل بعرضها. `auto-fit` بيـ collapse الـ tracks الفاضية لصفر، فالعناصر الموجودة بتتمدد تملا الصف. الفرق بيبان بس لما العناصر أقل من الأعمدة الممكنة.',
+          'Both create as many columns as fit. `auto-fill` keeps empty tracks, so few items keep their width. `auto-fit` collapses empty tracks to zero, so existing items stretch to fill the row. The difference only shows when there are fewer items than possible columns.',
+        ),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('يعني إيه fr؟ وإيه الفرق بينها وبين %؟', 'What is fr, and how does it differ from %?'),
+        a: t(
+          '`fr` نصيب من المساحة **الفاضية** بعد الـ tracks الثابتة والـ gaps. الـ % نسبة من حجم الـ container كله ومش بتطرح الـ gap، فـ 3 × 33.33% + gap = overflow. وكمان `1fr` ليها minimum auto فمش بتصغر أقل من المحتوى، عكس الـ %.',
+          '`fr` is a share of the **free** space after fixed tracks and gaps. `%` is relative to the whole container and ignores gaps, so 3 × 33.33% + gap overflows. Also `1fr` has an auto minimum and will not shrink below content, unlike `%`.',
+        ),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('إزاي تخلي أجزاء كروت متجاورة (العنوان والزرار) تتصف مع بعض؟', 'How do you align parts (title, button) across adjacent cards?'),
+        a: t(
+          'بالـ `subgrid`: الكارت ياخد `grid-row: span N` ويعمل `grid-template-rows: subgrid` فيستخدم صفوف الأب المشتركة. قبل subgrid كنا بنلجأ لـ Flexbox column مع `flex: 1` على الوصف عشان الزرار ينزل تحت، بس ده مش بيظبط العناوين.',
+          'With `subgrid`: the card takes `grid-row: span N` and sets `grid-template-rows: subgrid`, reusing the parent\'s shared rows. Before subgrid, we used a flex column with `flex: 1` on the description to push the button down, but that does not align titles.',
+        ),
+        level: 'mid',
+        kind: 'scenario',
+      },
+    ],
+    related: ['css-flexbox', 'css-variables-functions', 'responsive', 'tailwind'],
+    realWorld: [
+      t('صفحات المنتجات في المتاجر بتستخدم repeat(auto-fill, minmax()) للكتالوج.', 'Store product listings use repeat(auto-fill, minmax()) for catalogues.'),
+      t('الـ dashboards (لوحات تحكم البنوك وشركات الشحن) مبنية بـ grid-template-areas.', 'Dashboards (banking and shipping admin panels) are built with grid-template-areas.'),
+      t('Pinterest-style galleries بتستخدم grid-auto-flow: dense و span.', 'Pinterest-style galleries use grid-auto-flow: dense and span.'),
+    ],
+  },
 ];

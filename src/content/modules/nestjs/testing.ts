@@ -551,6 +551,324 @@ describe.each(adminRoutes)('%s %s', (method, path) => {
       t('اختبارات الـ 401/403 بتتعمل gate إجباري قبل الـ merge في فرق الـ fintech.', 'Fintech teams make 401/403 tests a mandatory gate before merge.'),
     ],
   },
+  // ───────────────────────────────────────────────────────────── 3. Async boundaries
+  {
+    id: 'nestjs-testing-async-boundaries',
+    title: t('اختبار الـ WebSockets والـ Queues والـ Microservices + Test data و CI', 'Testing WebSockets, Queues and Microservices + Test Data and CI'),
+    summary: t(
+      'إزاي تختبر الحاجات اللي مش HTTP: Socket.IO gateways بـ client حقيقي، BullMQ processors من غير ومع Redis، `@MessagePattern` handlers و ClientProxy، test data factories، fake timers، وتنظيم الـ tests في CI.',
+      'How to test what is not HTTP: Socket.IO gateways with a real client, BullMQ processors with and without Redis, `@MessagePattern` handlers and ClientProxy, test-data factories, fake timers, and organizing tests in CI.',
+    ),
+    difficulty: 'advanced',
+    minutes: 21,
+    group: G,
+    prerequisites: ['nestjs-testing-unit', 'nestjs-testing-e2e'],
+    objectives: [
+      t('تختبر gateway end-to-end بـ `socket.io-client`', 'Test a gateway end-to-end with `socket.io-client`'),
+      t('تفصل logic الـ processor عشان يتختبر unit، وتعمل integration test مع Redis', 'Separate processor logic for unit tests, and integration-test with Redis'),
+      t('تختبر microservice handlers والـ gateway اللي بيكلمها', 'Test microservice handlers and the gateway that calls them'),
+      t('تبني test data factories و CI pipeline سريع وموثوق', 'Build test-data factories and a fast, reliable CI pipeline'),
+    ],
+    sections: [
+      sec('gateway', t('اختبار WebSocket gateway', 'Testing a WebSocket gateway'), [
+        p(
+          "الـ gateway فيه جزئين: logic (تتختبر unit زي أي class بـ fake socket)، و wiring (الـ auth في الـ handshake، الـ rooms، الـ events). الجزء التاني محتاج app حقيقي على port وـ client حقيقي.",
+          "A gateway has two parts: logic (unit-testable like any class with a fake socket) and wiring (handshake auth, rooms, events). The second part needs a real app on a port and a real client.",
+        ),
+        code('typescript', `
+          describe('ChatGateway (e2e)', () => {
+            let app: INestApplication;
+            let url: string;
+            const sockets: Socket[] = [];
+
+            beforeAll(async () => {
+              const mod = await Test.createTestingModule({ imports: [AppModule] })
+                .overrideProvider(MembersService).useValue({ conversationIdsOf: async () => ['c1'], isMember: async (c: string) => c === 'c1' })
+                .compile();
+              app = mod.createNestApplication();
+              await app.listen(0);                                   // random free port
+              url = (await app.getUrl()).replace('[::1]', 'localhost');
+            });
+            afterEach(() => sockets.splice(0).forEach((s) => s.disconnect()));
+            afterAll(() => app.close());
+
+            const connect = (token: string) => new Promise<Socket>((resolve, reject) => {
+              const s = io(\`\${url}/chat\`, { auth: { token }, transports: ['websocket'], forceNew: true });
+              sockets.push(s);
+              s.on('connect', () => resolve(s));
+              s.on('disconnect', () => reject(new Error('rejected')));
+            });
+
+            it('rejects a bad token', async () => {
+              await expect(connect('nope')).rejects.toThrow('rejected');
+            });
+
+            it('broadcasts a message to other members', async () => {
+              const [alice, bob] = await Promise.all([connect(tokenFor('alice')), connect(tokenFor('bob'))]);
+              const received = new Promise((r) => bob.once('message:new', r));
+              const ack = await alice.emitWithAck('message:send', { conversationId: 'c1', clientMsgId: randomUUID(), body: 'hi' });
+              expect(ack).toMatchObject({ ok: true });
+              await expect(received).resolves.toMatchObject({ body: 'hi' });
+            });
+
+            it('refuses to send into a foreign conversation', async () => {
+              const alice = await connect(tokenFor('alice'));
+              const err = new Promise((r) => alice.once('exception', r));
+              alice.emit('message:send', { conversationId: 'c2', clientMsgId: randomUUID(), body: 'x' });
+              await expect(err).resolves.toMatchObject({ message: 'Forbidden' });
+            });
+          });
+        `, {
+          notes: [
+            [11, '`listen(0)` بيختار port فاضي — مهم لما الـ tests بتشتغل parallel.', '`listen(0)` picks a free port — important when tests run in parallel.'],
+            [18, '`forceNew` و `transports: [\'websocket\']` بيمنعوا reuse للـ connection والـ polling fallback اللي بيبطّأ الـ tests.', '`forceNew` and `transports: [\'websocket\']` avoid connection reuse and the slow polling fallback.'],
+            [29, 'بنسجّل الـ listener **قبل** الـ emit — لو اتسجّل بعده ممكن الـ event يفوت (race).', 'Register the listener **before** emitting — registering after can miss the event (race).'],
+            [30, '`emitWithAck` (Socket.IO 4.6+) بيرجّع Promise بالـ acknowledgement.', '`emitWithAck` (Socket.IO 4.6+) returns a Promise of the acknowledgement.'],
+            [38, 'الـ `WsException` بيوصل للـ client كـ event اسمه `exception` بالـ default.', 'A `WsException` reaches the client as an `exception` event by default.'],
+          ],
+        }),
+      ]),
+      sec('queues', t('اختبار BullMQ processors', 'Testing BullMQ processors'), [
+        p(
+          "أسهل طريقة: خلي الـ processor رفيع، والـ logic في service عادي. الـ service بيتختبر unit، والـ processor نفسه بتختبره بـ fake `Job` object. والـ integration (retries و backoff الحقيقيين) مع Redis في Testcontainers.",
+          "The easiest approach: keep the processor thin with logic in a regular service. Unit-test the service, test the processor with a fake `Job` object, and run integration (real retries and backoff) against Redis in Testcontainers.",
+        ),
+        code('typescript', `
+          describe('UploadProcessor', () => {
+            const uploads = { get: jest.fn(), setStatus: jest.fn(), fail: jest.fn(), ready: jest.fn() };
+            const storage = { readRange: jest.fn(), getBuffer: jest.fn(), put: jest.fn() };
+            let processor: UploadProcessor;
+
+            beforeEach(async () => {
+              const mod = await Test.createTestingModule({
+                providers: [
+                  UploadProcessor,
+                  { provide: UploadsRepo, useValue: uploads },
+                  { provide: StorageService, useValue: storage },
+                  { provide: CsvImporter, useValue: { import: jest.fn() } },
+                ],
+              }).compile();
+              processor = mod.get(UploadProcessor);
+            });
+
+            const fakeJob = (data: object) => ({ data, attemptsMade: 0, opts: { attempts: 3 }, updateProgress: jest.fn() }) as unknown as Job;
+
+            it('fails without retry when the bytes are not a JPEG', async () => {
+              uploads.get.mockResolvedValue({ id: 'u1', key: 'raw/u1', contentType: 'image/jpeg' });
+              storage.readRange.mockResolvedValue(Buffer.from('hello, I am a text file'));
+              await expect(processor.process(fakeJob({ uploadId: 'u1' }))).rejects.toBeInstanceOf(UnrecoverableError);
+              expect(uploads.fail).toHaveBeenCalledWith('u1', expect.stringContaining('does not match'));
+            });
+          });
+        `, {
+          notes: [
+            [7, 'الـ processor بيتعمل compile من غير `BullModule` — مش محتاج Redis للـ unit test.', 'The processor compiles without `BullModule` — no Redis needed for the unit test.'],
+            [18, 'الـ fake Job فيه بس الـ fields اللي الـ processor بيستخدمها.', 'The fake Job contains only the fields the processor uses.'],
+          ],
+        }),
+        code('typescript', `
+          // integration: real Redis, real worker, assert on retries
+          let redis: StartedRedisContainer;
+          beforeAll(async () => { redis = await new RedisContainer('redis:7-alpine').start(); });
+
+          it('retries a transient failure then succeeds', async () => {
+            const queue = new Queue('t', { connection: { url: redis.getConnectionUrl() } });
+            let calls = 0;
+            const worker = new Worker('t', async () => { if (++calls < 3) throw new Error('timeout'); return 'ok'; },
+              { connection: { url: redis.getConnectionUrl() } });
+            const events = new QueueEvents('t', { connection: { url: redis.getConnectionUrl() } });
+
+            const job = await queue.add('x', {}, { attempts: 5, backoff: { type: 'fixed', delay: 10 } });
+            await expect(job.waitUntilFinished(events, 5000)).resolves.toBe('ok');
+            expect(calls).toBe(3);
+            await Promise.all([worker.close(), queue.close(), events.close()]);
+          });
+        `, {
+          title: t('Integration مع Redis', 'Integration with Redis'),
+          notes: [
+            [13, '`waitUntilFinished` بيستنى completion أو بيرمي لو الـ job فشلت نهائياً.', '`waitUntilFinished` awaits completion or throws if the job finally fails.'],
+          ],
+        }),
+        tip(
+          "في الـ e2e tests للـ HTTP مش محتاج تشغّل الـ workers: اعمل `overrideProvider(getQueueToken('emails')).useValue({ add: jest.fn() })` واتأكد إن الـ job اتضافت بالـ data الصح.",
+          "In HTTP e2e tests you need not run workers: `overrideProvider(getQueueToken('emails')).useValue({ add: jest.fn() })` and assert the job was added with the right data.",
+        ),
+      ]),
+      sec('microservices', t('اختبار الـ Microservices', 'Testing microservices'), [
+        code('typescript', `
+          // 1) The handler is just a controller method -> unit test directly
+          it('reserves stock on order.created', async () => {
+            const inventory = { reserve: jest.fn() };
+            const inbox = { once: jest.fn((_id: string, fn: () => Promise<void>) => fn()) };
+            const ctrl = new InventoryController(inventory as any, inbox as any);
+            const ctx = { getChannelRef: () => ({ ack: jest.fn(), nack: jest.fn() }), getMessage: () => ({ fields: {} }) } as any;
+            await ctrl.onOrderCreated(envelope({ orderId: 'o1', items: [] }), ctx);
+            expect(inventory.reserve).toHaveBeenCalled();
+          });
+
+          // 2) The gateway: mock the ClientProxy with RxJS observables
+          const ordersClient = { send: jest.fn() };
+          const mod = await Test.createTestingModule({ imports: [GatewayModule] })
+            .overrideProvider('ORDERS').useValue(ordersClient).compile();
+
+          it('maps an RPC timeout to 504', async () => {
+            ordersClient.send.mockReturnValue(NEVER);                // never emits -> timeout() fires
+            await request(app.getHttpServer()).get('/orders/' + randomUUID()).set(auth).expect(504);
+          });
+
+          it('returns order when the service replies', async () => {
+            ordersClient.send.mockReturnValue(of({ id: 'o1', items: [] }));
+            await request(app.getHttpServer()).get('/orders/o1').set(auth).expect(200);
+          });
+        `, {
+          notes: [
+            [18, '`NEVER` observable بيحاكي service مش بيرد — بيختبر الـ `timeout()` والـ error mapping.', 'The `NEVER` observable simulates an unresponsive service — testing `timeout()` and error mapping.'],
+            [23, '`of(value)` بيحاكي رد ناجح.', '`of(value)` simulates a successful reply.'],
+          ],
+        }),
+        info(
+          "للـ contract بين services استخدم consumer-driven contract tests (Pact): الـ consumer بيكتب الـ shape المتوقع، والـ producer بيتحقق منه في الـ CI بتاعه. ده بيمسك breaking changes قبل الـ deploy من غير ما تشغّل كل الـ services.",
+          "For contracts between services use consumer-driven contract tests (Pact): the consumer records the expected shape, and the producer verifies it in its CI. This catches breaking changes before deploy without running every service.",
+        ),
+      ]),
+      sec('data-time', t('Test data factories و fake timers', 'Test-data factories and fake timers'), [
+        code('typescript', `
+          // test/factories.ts
+          let seq = 0;
+          export const buildUser = (over: Partial<User> = {}): User => ({
+            id: randomUUID(),
+            email: \`user\${++seq}@test.local\`,
+            name: 'Test User',
+            role: 'member',
+            createdAt: new Date('2025-01-01T00:00:00Z'),
+            ...over,
+          } as User);
+
+          export const createUser = (ds: DataSource, over: Partial<User> = {}) =>
+            ds.getRepository(User).save(buildUser(over));
+
+          // usage
+          const admin = await createUser(ds, { role: 'admin' });
+        `, {
+          notes: [
+            [5, 'emails فريدة بـ counter عشان الـ unique constraints ماتفشلش الـ tests.', 'Unique emails via a counter so unique constraints do not fail tests.'],
+            [12, '`build` من غير DB للـ unit tests، و `create` بيحفظ للـ integration — نفس الـ defaults.', '`build` without a DB for unit tests, `create` persists for integration — same defaults.'],
+          ],
+        }),
+        code('typescript', `
+          it('expires refresh tokens after 30 days', () => {
+            jest.useFakeTimers().setSystemTime(new Date('2025-03-01T00:00:00Z'));
+            const token = service.issueRefresh('u1');
+            jest.setSystemTime(new Date('2025-03-31T00:00:01Z'));
+            expect(service.isExpired(token)).toBe(true);
+            jest.useRealTimers();
+          });
+        `, { title: t('الوقت كـ dependency', 'Time as a dependency') }),
+        best(
+          "الأنضف من fake timers إنك تحقن `Clock` provider (`{ now(): Date }`) — كده الـ tests بتتحكم في الوقت من غير ما تأثر على timers الـ libraries.",
+          "Cleaner than fake timers is injecting a `Clock` provider (`{ now(): Date }`) — tests then control time without affecting library timers.",
+        ),
+      ]),
+      sec('ci', t('تنظيم الـ tests في CI', 'Organizing tests in CI'), [
+        table(
+          [t('الطبقة', 'Layer'), t('بتشتغل إمتى', 'Runs when'), t('الوقت المستهدف', 'Target time'), t('بتحتاج', 'Needs')],
+          ['Unit', t('كل push، و pre-commit على الملفات المتغيرة', 'Every push, and pre-commit on changed files'), t('< 30 ثانية', '< 30s'), t('ولا حاجة', 'Nothing')],
+          ['Integration', t('كل PR', 'Every PR'), t('< 3 دقايق', '< 3 min'), t('Testcontainers (Postgres/Redis)', 'Testcontainers (Postgres/Redis)')],
+          ['E2E', t('كل PR (المسارات الحرجة)', 'Every PR (critical paths)'), t('< 5 دقايق', '< 5 min'), t('App كامل + containers', 'Full app + containers')],
+          [t('Contract / load', 'Contract / load'), t('nightly أو قبل release', 'Nightly or pre-release'), t('حسب الحاجة', 'As needed'), t('Pact broker، k6', 'Pact broker, k6')],
+        ),
+        code('yaml', `
+          # .github/workflows/test.yml
+          jobs:
+            test:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-node@v4
+                  with: { node-version: 22, cache: npm }
+                - run: npm ci
+                - run: npm run lint && npx tsc --noEmit
+                - run: npm run test -- --ci --coverage
+                - run: npm run test:e2e -- --ci --runInBand
+        `, {
+          notes: [
+            [12, '`--runInBand` للـ e2e لو بيشاركوا DB واحدة؛ أو DB/schema لكل worker لو عايز parallel.', '`--runInBand` for e2e if they share one DB; or a DB/schema per worker for parallelism.'],
+          ],
+        }),
+        mistake(
+          "Flaky tests بسبب `setTimeout(500)` تستنى event. استنى الـ event نفسه بـ Promise (`once`) أو `waitUntilFinished` — مش وقت ثابت.",
+          "Flaky tests caused by `setTimeout(500)` waiting for an event. Await the event itself via a Promise (`once`) or `waitUntilFinished` — not a fixed delay.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('ليه `app.listen(0)` في اختبار الـ gateway؟', 'Why `app.listen(0)` in a gateway test?'),
+        options: [t('أسرع', 'Faster'), t('الـ OS بيختار port فاضي فالـ tests المتوازية ماتتعارضش', 'The OS picks a free port so parallel tests do not clash'), t('بيقفل الـ HTTP', 'Disables HTTP'), t('مطلوب لـ Socket.IO', 'Required by Socket.IO')],
+        answer: 1,
+        explanation: t('port ثابت بيعمل `EADDRINUSE` لما suites تشتغل مع بعض.', 'A fixed port causes `EADDRINUSE` when suites run together.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('إزاي تحاكي microservice مش بيرد في test الـ gateway؟', 'How do you simulate an unresponsive microservice in a gateway test?'),
+        options: [t('`of(null)`', '`of(null)`'), t('`NEVER` observable', 'The `NEVER` observable'), t('`throwError`', '`throwError`'), t('تقفل Redis', 'Stop Redis')],
+        answer: 1,
+        explanation: t('`NEVER` مابيبعتش أي قيمة فالـ `timeout()` بيشتغل.', '`NEVER` emits nothing, so `timeout()` fires.'),
+        difficulty: 'advanced',
+      },
+      {
+        q: t('ليه بنسجّل الـ listener قبل الـ emit في tests الـ sockets؟', 'Why register the listener before emitting in socket tests?'),
+        options: [t('Style بس', 'Style only'), t('عشان مانفوّتش الـ event لو وصل بسرعة (race)', 'To avoid missing the event if it arrives quickly (race)'), t('Socket.IO بيطلب كده', 'Socket.IO requires it'), t('للـ coverage', 'For coverage')],
+        answer: 1,
+        explanation: t('الـ events مش بتتخزن؛ لو مفيش listener وقت الوصول بتضيع.', 'Events are not buffered; if no listener exists on arrival, they are lost.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('اختبار الـ typing event', 'Test the typing event'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('اكتب e2e test: alice بتبعت `typing` في `c1` ← bob ياخد event فيه `userId` بتاع alice', 'Write an e2e test: alice emits `typing` in `c1` → bob receives an event with alice\'s `userId`'),
+          t('واتأكد إن alice نفسها مابتاخدش الـ event', 'And verify alice herself does not receive it'),
+        ],
+        hints: [t('لإثبات إن event ماوصلش استنى فترة قصيرة بعد event تاني معروف إنه وصل', 'To prove an event did not arrive, wait briefly after another event known to arrive')],
+        solution: {
+          lang: 'typescript',
+          code: `it('typing reaches others but not the sender', async () => {
+  const [alice, bob] = await Promise.all([connect(tokenFor('alice')), connect(tokenFor('bob'))]);
+  const selfSpy = jest.fn();
+  alice.on('typing', selfSpy);
+  const got = new Promise<any>((r) => bob.once('typing', r));
+  alice.emit('typing', { conversationId: 'c1' });
+  await expect(got).resolves.toMatchObject({ userId: 'alice', conversationId: 'c1' });
+  await new Promise((r) => setTimeout(r, 50));    // small grace window for a wrongly-routed event
+  expect(selfSpy).not.toHaveBeenCalled();
+});`,
+        },
+        explanation: t('`socket.to(room)` بيستثني الـ sender؛ `server.to(room)` لأ — والـ test ده بيمسك الفرق.', '`socket.to(room)` excludes the sender; `server.to(room)` does not — this test catches the difference.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('إزاي تختبر BullMQ processor؟', 'How do you test a BullMQ processor?'),
+        a: t('Unit: compile الـ processor مع mocked dependencies من غير BullModule، ونادي `process()` بـ fake Job، وتأكد من السلوك (بما فيه `UnrecoverableError`). Integration: Redis في Testcontainers، Queue + Worker حقيقيين، و `waitUntilFinished` عشان تتأكد من الـ retries. وفي الـ HTTP e2e اعمل mock للـ queue وتأكد من `add`.', 'Unit: compile the processor with mocked dependencies and no BullModule, call `process()` with a fake Job, and assert behaviour (including `UnrecoverableError`). Integration: Redis in Testcontainers, a real Queue + Worker, and `waitUntilFinished` to verify retries. In HTTP e2e, mock the queue and assert on `add`.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+      {
+        q: t('الـ e2e tests بتاعتك flaky. بتعمل إيه؟', 'Your e2e tests are flaky. What do you do?'),
+        a: t('أدوّر على الأسباب المعتادة: sleeps ثابتة بدل انتظار events، state مشترك بين tests (DB مش بتتنضف، ترتيب)، ports ثابتة، وقت حقيقي (`Date.now`)، و connections مش بتتقفل (`app.close()`، sockets). الحل: انتظار صريح، isolation (transaction rollback أو truncate لكل test)، `listen(0)`، Clock injectable، و `--detectOpenHandles`.', 'Look for the usual causes: fixed sleeps instead of awaiting events, shared state between tests (uncleaned DB, ordering), fixed ports, real time (`Date.now`), and unclosed connections (`app.close()`, sockets). Fixes: explicit waits, isolation (transaction rollback or truncate per test), `listen(0)`, an injectable Clock, and `--detectOpenHandles`.'),
+        level: 'advanced',
+        kind: 'debugging',
+      },
+    ],
+    related: ['nestjs-testing-unit', 'nestjs-testing-e2e', 'nestjs-realtime-gateways', 'nestjs-queues-bullmq', 'nestjs-microservices-transports', 'testing'],
+    realWorld: [
+      t('Chat و notifications بتتكسر في الـ edge cases (reconnect، room leave) — الـ socket e2e tests هي اللي بتمسكها.', 'Chat and notifications break on edge cases (reconnect, leaving rooms) — socket e2e tests catch them.'),
+      t('Pact بيستخدم بكثرة في فرق الـ microservices عشان يقلل الحاجة لـ staging environment كامل.', 'Pact is widely used by microservice teams to reduce the need for a full staging environment.'),
+    ],
+  },
 ];
 
 export default lessons;

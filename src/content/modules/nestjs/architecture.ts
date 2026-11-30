@@ -277,6 +277,296 @@ async onRegistered(e: { userId: string; email: string; name: string }) {
       t('الـ feature modules بتسهّل إن feature تتحول لـ microservice بعدين.', 'Feature modules make it easy to extract a feature into a microservice later.'),
     ],
   },
+  // ───────────────────────────────────────────────────────────── 2. Clean / Hexagonal / DDD
+  {
+    id: 'nestjs-architecture-clean-ddd',
+    title: t('Clean و Hexagonal Architecture و DDD في Nest', 'Clean Architecture, Hexagonal and DDD in Nest'),
+    summary: t(
+      'إزاي تطبّق ports & adapters و clean architecture و أساسيات DDD (aggregates، value objects، domain events، repositories) في Nest من غير ما تغرق في الـ boilerplate.',
+      'How to apply ports & adapters, clean architecture and DDD basics (aggregates, value objects, domain events, repositories) in Nest without drowning in boilerplate.',
+    ),
+    difficulty: 'advanced',
+    minutes: 25,
+    group: G,
+    prerequisites: ['nestjs-architecture-structure'],
+    objectives: [
+      t('تفهم الـ dependency rule في Clean/Hexagonal', 'Understand the dependency rule in Clean/Hexagonal architecture'),
+      t('تكتب domain entity و value object ملهمش علاقة بـ Nest أو TypeORM', 'Write a domain entity and value object independent of Nest and TypeORM'),
+      t('تعرّف repository port وتعمل له adapter بـ TypeORM', 'Define a repository port and implement a TypeORM adapter'),
+      t('تعرف إمتى الـ architecture دي تستاهل وإمتى overkill', 'Know when this architecture pays off and when it is overkill'),
+    ],
+    sections: [
+      sec('rule', t('الـ Dependency Rule', 'The dependency rule'), [
+        p(
+          "الفكرة الأساسية في Clean و Hexagonal واحدة: **الـ business logic في النص وماتعتمدش على أي حاجة برا**. الـ HTTP والـ DB والـ queues مجرد تفاصيل (adapters) بتتوصل بالـ core عن طريق **ports** (interfaces). الـ dependencies دايماً بتشاور لجوه.",
+          "Clean and Hexagonal share one core idea: **business logic sits in the centre and depends on nothing outside**. HTTP, DB and queues are details (adapters) plugged into the core via **ports** (interfaces). Dependencies always point inward.",
+        ),
+        diagram(`
+          flowchart LR
+            subgraph Adapters_In["Driving adapters"]
+              HTTP["Nest Controller"]
+              MQ["@EventPattern handler"]
+              CRON["@Cron job"]
+            end
+            subgraph Core["Application + Domain - pure TS"]
+              UC["Use case: PlaceOrder"]
+              D["Order aggregate, Money VO"]
+              P1(["Port: OrderRepository"])
+              P2(["Port: PaymentGateway"])
+            end
+            subgraph Adapters_Out["Driven adapters"]
+              DB["TypeOrmOrderRepository"]
+              PAY["StripePaymentGateway"]
+            end
+            HTTP --> UC
+            MQ --> UC
+            CRON --> UC
+            UC --> D
+            UC --> P1
+            UC --> P2
+            DB -. implements .-> P1
+            PAY -. implements .-> P2
+        `),
+        table(
+          [t('الطبقة', 'Layer'), t('فيها', 'Contains'), t('تعتمد على', 'Depends on')],
+          ['Domain', t('entities، value objects، domain events، rules', 'Entities, value objects, domain events, rules'), t('ولا حاجة', 'Nothing')],
+          ['Application', t('use cases، ports، transactions orchestration', 'Use cases, ports, transaction orchestration'), 'Domain'],
+          ['Infrastructure', t('TypeORM repos، HTTP clients، mail، Redis', 'TypeORM repos, HTTP clients, mail, Redis'), t('Application ports + libraries', 'Application ports + libraries')],
+          ['Interface / Presentation', t('controllers، DTOs، gateways، consumers', 'Controllers, DTOs, gateways, consumers'), 'Application'],
+        ),
+      ]),
+      sec('domain', t('الـ Domain: Entities و Value Objects', 'The domain: entities and value objects'), [
+        code('typescript', `
+          // orders/domain/money.ts — Value Object: immutable, compared by value
+          export class Money {
+            private constructor(readonly amount: number, readonly currency: 'EGP' | 'USD') {
+              if (!Number.isInteger(amount) || amount < 0) throw new DomainError('Money must be a non-negative integer (minor units)');
+            }
+            static of(amount: number, currency: 'EGP' | 'USD') { return new Money(amount, currency); }
+            add(o: Money) { this.assertSame(o); return new Money(this.amount + o.amount, this.currency); }
+            multiply(n: number) { return new Money(this.amount * n, this.currency); }
+            private assertSame(o: Money) { if (o.currency !== this.currency) throw new DomainError('Currency mismatch'); }
+          }
+
+          // orders/domain/order.ts — Aggregate root: guards its invariants
+          export class Order {
+            private events: DomainEvent[] = [];
+            private constructor(
+              readonly id: string,
+              readonly customerId: string,
+              private lines: OrderLine[],
+              private status: 'PENDING' | 'PAID' | 'SHIPPED' | 'CANCELLED',
+            ) {}
+
+            static place(id: string, customerId: string, lines: OrderLine[]) {
+              if (lines.length === 0) throw new DomainError('An order needs at least one line');
+              const order = new Order(id, customerId, lines, 'PENDING');
+              order.events.push(new OrderPlaced(id, customerId, order.total().amount));
+              return order;
+            }
+
+            total(): Money {
+              return this.lines.reduce((sum, l) => sum.add(l.price.multiply(l.qty)), Money.of(0, 'EGP'));
+            }
+
+            cancel() {
+              if (this.status === 'SHIPPED') throw new DomainError('A shipped order cannot be cancelled');
+              this.status = 'CANCELLED';
+              this.events.push(new OrderCancelled(this.id));
+            }
+
+            pullEvents() { const e = this.events; this.events = []; return e; }
+          }
+        `, {
+          notes: [
+            [4, 'الـ invariant بيتفحص في الـ constructor: مستحيل يبقى عندك `Money` غلط.', 'The invariant is checked in the constructor: an invalid `Money` cannot exist.'],
+            [13, 'مفيش `@Entity` ولا `@Injectable` — الـ domain pure TypeScript وسهل يتختبر من غير Nest.', 'No `@Entity` or `@Injectable` — the domain is pure TypeScript and trivially testable without Nest.'],
+            [33, 'القاعدة جوه الـ aggregate نفسه؛ أي حد عايز يلغي لازم يعدي عليها.', 'The rule lives inside the aggregate itself; anyone cancelling must go through it.'],
+          ],
+        }),
+        info(
+          "**Aggregate** = مجموعة objects بتتعامل كوحدة واحدة للـ consistency، وليها root واحد (Order) هو الباب الوحيد للتعديل. القاعدة: transaction واحدة = aggregate واحد، والـ aggregates التانية بتتحدث بالـ domain events (eventual consistency).",
+          "An **aggregate** is a cluster of objects treated as one consistency unit, with a single root (Order) as the only entry point for changes. Rule: one transaction = one aggregate; other aggregates update via domain events (eventual consistency).",
+        ),
+      ]),
+      sec('ports', t('الـ Ports والـ Adapters في Nest', 'Ports and adapters in Nest'), [
+        code('typescript', `
+          // orders/application/ports/order.repository.ts
+          export abstract class OrderRepository {
+            abstract findById(id: string): Promise<Order | null>;
+            abstract save(order: Order): Promise<void>;
+          }
+
+          // orders/application/place-order.use-case.ts
+          @Injectable()
+          export class PlaceOrderUseCase {
+            constructor(
+              private readonly orders: OrderRepository,
+              private readonly catalog: CatalogPort,
+              private readonly events: EventPublisher,
+            ) {}
+
+            async execute(cmd: { customerId: string; items: { sku: string; qty: number }[] }) {
+              const prices = await this.catalog.pricesFor(cmd.items.map((i) => i.sku));
+              const lines = cmd.items.map((i) => new OrderLine(i.sku, i.qty, prices.get(i.sku)!));
+              const order = Order.place(randomUUID(), cmd.customerId, lines);
+              await this.orders.save(order);
+              await this.events.publishAll(order.pullEvents());
+              return { id: order.id, total: order.total().amount };
+            }
+          }
+
+          // orders/infrastructure/typeorm-order.repository.ts
+          @Injectable()
+          export class TypeOrmOrderRepository implements OrderRepository {
+            constructor(@InjectRepository(OrderRecord) private readonly repo: Repository<OrderRecord>) {}
+            async findById(id: string) {
+              const row = await this.repo.findOne({ where: { id }, relations: { lines: true } });
+              return row ? OrderMapper.toDomain(row) : null;
+            }
+            async save(order: Order) { await this.repo.save(OrderMapper.toRecord(order)); }
+          }
+
+          // orders/orders.module.ts — wiring happens only here
+          @Module({
+            imports: [TypeOrmModule.forFeature([OrderRecord, OrderLineRecord]), CatalogModule],
+            controllers: [OrdersController],
+            providers: [
+              PlaceOrderUseCase,
+              { provide: OrderRepository, useClass: TypeOrmOrderRepository },
+              { provide: EventPublisher, useClass: OutboxEventPublisher },
+            ],
+          })
+          export class OrdersModule {}
+        `, {
+          notes: [
+            [2, 'الـ port معرّف في الـ application layer، بلغة الـ domain (`Order`) مش لغة الـ ORM.', 'The port is defined in the application layer, in domain language (`Order`), not ORM language.'],
+            [28, 'الـ `OrderRecord` هو الـ TypeORM entity (persistence model) ومختلف عن الـ domain `Order`. الـ mapper بيترجم بينهم.', '`OrderRecord` is the TypeORM entity (persistence model), distinct from the domain `Order`. The mapper translates between them.'],
+            [44, 'الـ module هو الـ composition root: تبدّل Postgres بـ Mongo بتغيير سطر واحد.', 'The module is the composition root: swapping Postgres for Mongo is a one-line change.'],
+          ],
+        }),
+        tip(
+          "مش لازم تفصل الـ domain model عن الـ ORM entity في كل module. لو الـ module CRUD بسيط، استخدم TypeORM entity مباشرة. الفصل بيستاهل لما الـ rules تكتر والـ schema يختلف عن الـ model.",
+          "You do not need to separate the domain model from the ORM entity in every module. For a simple CRUD module use the TypeORM entity directly. Separation pays off when rules multiply and the schema diverges from the model.",
+        ),
+      ]),
+      sec('ddd', t('أساسيات DDD المفيدة عملياً', 'Practically useful DDD basics'), [
+        table(
+          [t('المفهوم', 'Concept'), t('معناه', 'Meaning'), t('في Nest', 'In Nest')],
+          ['Bounded Context', t('حدود فيها الكلمة ليها معنى واحد («Product» في الـ catalog غير الـ shipping)', 'A boundary within which a term has one meaning ("Product" in catalog differs from shipping)'), t('feature module أو microservice', 'A feature module or microservice')],
+          ['Ubiquitous Language', t('نفس المصطلحات بين الـ business والكود', 'Same terms in business and code'), t('`order.cancel()` مش `order.setStatus(4)`', '`order.cancel()` not `order.setStatus(4)`')],
+          ['Domain Event', t('حاجة مهمة حصلت', 'Something significant happened'), t('`OrderPlaced` → EventEmitter/outbox/broker', '`OrderPlaced` → EventEmitter/outbox/broker')],
+          ['Repository', t('collection-like access للـ aggregates', 'Collection-like access to aggregates'), t('abstract class + TypeORM/Prisma adapter', 'Abstract class + TypeORM/Prisma adapter')],
+          ['Application Service', t('use case: orchestration بس من غير rules', 'Use case: orchestration only, no rules'), t('`@Injectable()` use-case class', 'An `@Injectable()` use-case class')],
+          ['CQRS', t('فصل الكتابة عن القراءة', 'Separating writes from reads'), t('`@nestjs/cqrs`: CommandBus و QueryBus و EventBus', '`@nestjs/cqrs`: CommandBus, QueryBus, EventBus')],
+        ),
+        code('typescript', `
+          // @nestjs/cqrs flavour of the same use case
+          export class PlaceOrderCommand { constructor(readonly customerId: string, readonly items: Item[]) {} }
+
+          @CommandHandler(PlaceOrderCommand)
+          export class PlaceOrderHandler implements ICommandHandler<PlaceOrderCommand> {
+            constructor(private readonly orders: OrderRepository, private readonly publisher: EventPublisher) {}
+            async execute(cmd: PlaceOrderCommand) { /* same body as PlaceOrderUseCase */ }
+          }
+
+          // controller
+          @Post() create(@Body() dto: CreateOrderDto, @CurrentUser() u: AuthUser) {
+            return this.commandBus.execute(new PlaceOrderCommand(u.id, dto.items));
+          }
+        `, {
+          notes: [[4, 'الـ `CommandBus` بيلاقي الـ handler بالـ metadata — نفس فكرة الـ router في HTTP.', 'The `CommandBus` finds the handler via metadata — the same idea as the HTTP router.']],
+        }),
+      ]),
+      sec('when', t('إمتى تستاهل وإمتى Overkill؟', 'When it pays off and when it is overkill'), [
+        ul(
+          ["**تستاهل**: domain معقد (pricing، insurance، logistics)، rules كتير بتتغير، عمر المشروع سنين، فرق كتير.", "**Worth it**: complex domains (pricing, insurance, logistics), many changing rules, a multi-year lifespan, several teams."],
+          ["**Overkill**: CRUD admin panel، MVP، API بيعمل proxy لـ DB تقريباً. هتكتب mappers و ports ملهمش لازمة.", "**Overkill**: CRUD admin panels, MVPs, APIs that mostly proxy a DB. You will write pointless mappers and ports."],
+          ["**الحل الوسط**: layered بسيط في أغلب الـ modules، و hexagonal كامل في الـ core domain بس (مثلاً الـ checkout).", "**Middle ground**: simple layering in most modules and full hexagonal only in the core domain (e.g. checkout)."],
+        ),
+        mistake(
+          "**Anemic domain model**: entities كلها getters/setters والـ rules كلها في services. كده عندك layers كتير بس من غير فايدة الـ DDD.",
+          "**Anemic domain model**: entities are all getters/setters and every rule lives in services. You get many layers without the benefit of DDD.",
+        ),
+        best(
+          "اختبر الـ domain بـ unit tests عادية من غير `Test.createTestingModule` — لو محتاج Nest عشان تختبر قاعدة business، يبقى الـ domain متلوث بالـ framework.",
+          "Test the domain with plain unit tests without `Test.createTestingModule` — if you need Nest to test a business rule, the domain is polluted by the framework.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('في Hexagonal، الـ TypeORM repository بيبقى إيه؟', 'In hexagonal architecture, what is a TypeORM repository?'),
+        options: [t('port', 'A port'), t('driven adapter', 'A driven adapter'), t('domain entity', 'A domain entity'), t('use case', 'A use case')],
+        answer: 1,
+        explanation: t('بيعمل implement للـ port اللي الـ application عرّفه.', 'It implements the port the application defined.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('الـ Value Object بيتقارن إزاي؟', 'How are value objects compared?'),
+        options: [t('بالـ ID', 'By ID'), t('بالقيمة', 'By value'), t('بالـ reference', 'By reference'), t('مابيتقارنش', 'They are not')],
+        answer: 1,
+        explanation: t('`Money(100, EGP)` يساوي أي `Money(100, EGP)` تاني.', '`Money(100, EGP)` equals any other `Money(100, EGP)`.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('قاعدة الـ aggregate والـ transactions؟', 'Aggregate rule for transactions?'),
+        options: [t('transaction لكل الـ aggregates', 'One transaction for all aggregates'), t('transaction واحدة تعدّل aggregate واحد', 'One transaction modifies one aggregate'), t('مفيش transactions', 'No transactions'), t('كل entity لوحده', 'Each entity separately')],
+        answer: 1,
+        explanation: t('والباقي بالـ domain events.', 'The rest happens via domain events.'),
+        difficulty: 'advanced',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Email Value Object', 'An Email value object'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('`Email.create(raw)` يعمل trim و lowercase ويرفض الصيغة الغلط بـ `DomainError`', '`Email.create(raw)` trims, lowercases and rejects invalid formats with `DomainError`'),
+          t('`equals()` يقارن بالقيمة', '`equals()` compares by value'),
+          t('unit tests من غير Nest', 'Unit tests without Nest'),
+        ],
+        solution: {
+          lang: 'typescript',
+          code: `export class Email {
+  private constructor(readonly value: string) {}
+  static create(raw: string): Email {
+    const v = raw.trim().toLowerCase();
+    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(v)) throw new DomainError(\`Invalid email: \${raw}\`);
+    return new Email(v);
+  }
+  equals(o: Email) { return this.value === o.value; }
+}
+
+describe('Email', () => {
+  it('normalises', () => expect(Email.create('  A@X.com ').value).toBe('a@x.com'));
+  it('compares by value', () => expect(Email.create('a@x.com').equals(Email.create('A@x.com'))).toBe(true));
+  it('rejects junk', () => expect(() => Email.create('nope')).toThrow(DomainError));
+});`,
+        },
+        explanation: t('الـ private constructor بيضمن إن كل `Email` موجود صالح.', 'The private constructor guarantees every existing `Email` is valid.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('إزاي تطبّق Hexagonal Architecture في Nest؟', 'How do you implement hexagonal architecture in Nest?'),
+        a: t('الـ ports كـ abstract classes في الـ application layer (لأنها بتشتغل كـ DI tokens)، الـ use cases `@Injectable` بتعتمد على الـ ports بس، الـ adapters (TypeORM، Stripe) في infrastructure بتعمل implement، والربط في الـ module بـ `{ provide: Port, useClass: Adapter }`. الـ controllers والـ message handlers driving adapters بينادوا الـ use cases.', 'Ports as abstract classes in the application layer (they double as DI tokens), `@Injectable` use cases depending only on ports, adapters (TypeORM, Stripe) in infrastructure implementing them, wired in the module with `{ provide: Port, useClass: Adapter }`. Controllers and message handlers are driving adapters that call use cases.'),
+        level: 'advanced',
+        kind: 'concept',
+      },
+      {
+        q: t('Clean Architecture بتبطّأ الفريق. ترد تقول إيه؟', 'Clean architecture is slowing the team down. How do you respond?'),
+        a: t('أشوف هي متطبقة فين. لو على CRUD modules، أشيلها وأخليها layered بسيط. أحتفظ بيها في الـ core domain اللي فيه rules معقدة بتتغير. الهدف قابلية التغيير والاختبار، مش عدد الـ layers.', 'I look at where it is applied. On CRUD modules I would remove it and keep simple layering. I keep it in the core domain where complex rules change often. The goal is changeability and testability, not the number of layers.'),
+        level: 'advanced',
+        kind: 'scenario',
+      },
+    ],
+    related: ['nestjs-architecture-structure', 'nestjs-architecture-cross-cutting', 'backend-arch', 'patterns'],
+    realWorld: [
+      t('أنظمة الـ fintech بتستخدم aggregates لضمان قواعد زي «الرصيد مايبقاش سالب».', 'Fintech systems use aggregates to enforce rules like "balance never goes negative".'),
+      t('`@nestjs/cqrs` منتشر في الأنظمة اللي فيها event sourcing.', '`@nestjs/cqrs` is common in event-sourced systems.'),
+    ],
+  },
 ];
 
 export default lessons;

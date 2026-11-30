@@ -725,10 +725,277 @@ console.log('batched reads then writes:', (performance.now() - t0).toFixed(1), '
         kind: 'debugging',
       },
     ],
-    related: ['browser-dom', 'browser-event-loop', 'browser-events', 'browser-debounce-throttle', 'performance'],
+    related: ['browser-dom', 'browser-event-loop', 'browser-events', 'browser-debounce-throttle', 'fe-arch'],
     realWorld: [
       t('Core Web Vitals (INP و CLS) بيقيسوا مباشرة نتايج المشاكل دي، وجوجل بيستخدمهم في الـ ranking.', 'Core Web Vitals (INP and CLS) directly measure these problems, and Google uses them in ranking.'),
       t('مكتبات الـ animation زي Framer Motion و GSAP بتفضّل `transform` و `opacity` للسبب ده.', 'Animation libraries like Framer Motion and GSAP prefer `transform` and `opacity` for this reason.'),
+    ],
+  },
+  {
+    id: 'browser-debounce-throttle',
+    title: t('الـ Debouncing والـ Throttling', 'Debouncing and Throttling'),
+    summary: t(
+      'إزاي تتحكم في events بتتكرر بسرعة (input، scroll، resize): debounce بيستنى الهدوء، throttle بيحدد معدل ثابت، و `requestAnimationFrame` throttle متزامن مع الشاشة — ومتى تستخدم بدائل زي `IntersectionObserver`.',
+      'How to tame rapidly repeating events (input, scroll, resize): debounce waits for quiet, throttle caps the rate, `requestAnimationFrame` throttling syncs with the display — and when alternatives like `IntersectionObserver` are better.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 18,
+    prerequisites: ['browser-timers', 'browser-events'],
+    objectives: [
+      t('تفرّق بين debounce و throttle وتختار الصح', 'Distinguish debounce from throttle and pick the right one'),
+      t('تفهم leading و trailing edges', 'Understand leading and trailing edges'),
+      t('تعمل rAF throttle للحاجات المرئية', 'Build an rAF throttle for visual updates'),
+      t('تدمج debounce مع `AbortController` في search حقيقي', 'Combine debounce with `AbortController` in a real search'),
+    ],
+    sections: [
+      sec('problem', t('المشكلة: events كتير جدًا', 'The problem: too many events'), [
+        p(
+          "الـ `scroll` و `mousemove` و `resize` ممكن يتعملوا **عشرات المرات في الثانية**، والـ `input` مع كل حرف. لو كل event بيعمل request للسيرفر أو حسابات layout، الصفحة هتتقل والسيرفر هيتضرب. الحل إننا نقلل عدد مرات **تنفيذ** الـ handler من غير ما نقلل الـ events نفسها. تخيل أسانسير: مابيطلعش مع أول واحد يدخل — بيستنى لحد ما الناس تبطّل تدخل (debounce). أما الأتوبيس فبيقوم كل 10 دقايق مهما حصل (throttle).",
+          '`scroll`, `mousemove` and `resize` can fire **dozens of times per second**, and `input` fires on every keystroke. If each event triggers a server request or layout work, the page lags and the server gets hammered. The fix is to reduce how often the handler **runs** without reducing the events themselves. Picture an elevator: it does not leave when the first person steps in — it waits until people stop entering (debounce). A bus leaves every 10 minutes no matter what (throttle).',
+        ),
+        diagram(`
+          flowchart LR
+            subgraph Events["raw events"]
+              E1["e"] --- E2["e"] --- E3["e"] --- E4["e"] --- E5["e"]
+            end
+            Events --> D["debounce 300ms: 1 call after the last event"]
+            Events --> T["throttle 100ms: 1 call per 100ms window"]
+        `),
+        table(
+          ['', 'Debounce', 'Throttle'],
+          [t('بينفّذ', 'Runs'), t('بعد ما الـ events تقف X ms', 'After events stop for X ms'), t('مرة بالكتير كل X ms', 'At most once per X ms')],
+          [t('أثناء نشاط مستمر', 'During continuous activity'), t('مابينفّذش خالص', 'Never runs'), t('بينفّذ بانتظام', 'Runs regularly')],
+          [t('أمثلة', 'Examples'), t('search box، auto-save، validation، resize نهائي', 'Search box, auto-save, validation, final resize'), t('scroll position، drag، mousemove، progress', 'Scroll position, drag, mousemove, progress')],
+        ),
+      ]),
+      sec('implementations', t('التنفيذ', 'Implementations'), [
+        p(
+          "الاتنين **closures** بتحتفظ بـ timer state (راجع [[browser-timers]]). الـ debounce بيعمل reset للـ timer مع كل call. الـ throttle بيسجّل آخر وقت تنفيذ. الـ **leading** edge معناه نفّذ فورًا في أول event؛ الـ **trailing** معناه نفّذ في آخر الفترة بآخر arguments.",
+          'Both are **closures** holding timer state (see [[browser-timers]]). Debounce resets the timer on every call. Throttle records the last execution time. The **leading** edge means run immediately on the first event; **trailing** means run at the end of the window with the latest arguments.',
+        ),
+        code('javascript', `
+          function debounce(fn, wait, { leading = false } = {}) {
+            let timer = null;
+            return function (...args) {
+              const callNow = leading && timer === null;
+              clearTimeout(timer);
+              timer = setTimeout(() => {
+                timer = null;
+                if (!leading) fn.apply(this, args);   // trailing call
+              }, wait);
+              if (callNow) fn.apply(this, args);      // leading call
+            };
+          }
+
+          function throttle(fn, wait) {
+            let last = 0, trailing = null;
+            return function (...args) {
+              const now = Date.now();
+              const remaining = wait - (now - last);
+              if (remaining <= 0) {
+                last = now;
+                fn.apply(this, args);
+              } else {
+                clearTimeout(trailing);
+                trailing = setTimeout(() => { last = Date.now(); fn.apply(this, args); }, remaining);
+              }
+            };
+          }
+        `, {
+          notes: [
+            ['4', 'الـ leading بيشتغل بس لو مفيش timer شغال — يعني أول event بعد فترة هدوء.', 'Leading fires only when no timer is pending — the first event after a quiet period.'],
+            ['24', 'الـ trailing call بيضمن إن آخر حالة (آخر scroll position) تتعالج.', 'The trailing call ensures the final state (last scroll position) is handled.'],
+          ],
+        }),
+        p(
+          "للحاجات **المرئية** (تحريك عنصر مع الماوس، parallax، progress bar)، أحسن throttle هو `requestAnimationFrame`: مرة واحدة لكل frame، متزامن مع الـ paint، وبيقف في التابات المخفية. راجع [[browser-rendering]].",
+          'For **visual** work (moving an element with the mouse, parallax, a progress bar), the best throttle is `requestAnimationFrame`: once per frame, synced with paint, paused in hidden tabs. See [[browser-rendering]].',
+        ),
+        code('javascript', `
+          function rafThrottle(fn) {
+            let scheduled = false, lastArgs;
+            return (...args) => {
+              lastArgs = args;
+              if (scheduled) return;
+              scheduled = true;
+              requestAnimationFrame(() => { scheduled = false; fn(...lastArgs); });
+            };
+          }
+          const bar = document.querySelector('#progress');
+          window.addEventListener('scroll', rafThrottle(() => {
+            const max = document.documentElement.scrollHeight - innerHeight;
+            bar.style.transform = \`scaleX(\${scrollY / max})\`;
+          }), { passive: true });
+        `),
+      ]),
+      sec('real-search', t('Search حقيقي: debounce + abort', 'A real search: debounce + abort'), [
+        p(
+          "الـ debounce لوحده مش كفاية: لو المستخدم وقف 300ms، اتبعت request، وبعدين كتب تاني، ممكن الرد القديم يوصل **بعد** الجديد ويعرض نتائج غلط (race condition). الحل: debounce يقلل الـ requests، و `AbortController` يلغي القديم. راجع [[browser-fetch]].",
+          'Debounce alone is not enough: if the user pauses 300ms, a request goes out, then they type again, the old response may arrive **after** the new one and show wrong results (a race condition). The fix: debounce reduces requests, and `AbortController` cancels the stale one. See [[browser-fetch]].',
+        ),
+        code('javascript', `
+          let controller = null;
+
+          const search = debounce(async (q) => {
+            controller?.abort();
+            if (q.trim().length < 2) return render([]);
+            controller = new AbortController();
+            try {
+              const res = await fetch('/api/search?q=' + encodeURIComponent(q), { signal: controller.signal });
+              render(await res.json());
+            } catch (err) {
+              if (err.name !== 'AbortError') showError(err);
+            }
+          }, 300);
+
+          input.addEventListener('input', (e) => search(e.target.value));
+        `, {
+          notes: [
+            ['5', 'ماتعملش request لحرف واحد — بيرجع نتائج كتير ومالهاش لازمة.', 'Skip single-character queries — they return huge, useless result sets.'],
+          ],
+        }),
+        tip(
+          'بدائل أحسن أحيانًا: `IntersectionObserver` لـ infinite scroll و lazy loading بدل scroll listener، و `ResizeObserver` بدل `window.resize` لما يهمك حجم عنصر معين.',
+          'Sometimes better alternatives exist: `IntersectionObserver` for infinite scroll and lazy loading instead of a scroll listener, and `ResizeObserver` instead of `window.resize` when you care about one element\'s size.',
+        ),
+        mistake(
+          'تعمل debounce **جوه** الـ handler: `input.oninput = () => debounce(search, 300)()`. كده بتعمل debounced function جديدة مع كل event، فمفيش أي debouncing. اعملها مرة واحدة برا.',
+          'Creating the debounce **inside** the handler: `input.oninput = () => debounce(search, 300)()`. That builds a new debounced function per event, so nothing is debounced. Create it once, outside.',
+        ),
+        mistake(
+          'في React: `const onChange = debounce(...)` جوه الـ component بيتعمل من جديد مع كل render. استخدم `useMemo`/`useRef` وألغيه في الـ cleanup.',
+          'In React: `const onChange = debounce(...)` inside the component is recreated every render. Use `useMemo`/`useRef` and cancel it in cleanup.',
+        ),
+        best(
+          'قيم شائعة: search 250–400ms، auto-save 1000ms، resize 150ms، scroll → rAF. وقيسها مع مستخدمين حقيقيين.',
+          'Common values: search 250–400ms, auto-save 1000ms, resize 150ms, scroll → rAF. Validate them with real users.',
+        ),
+      ]),
+      sec('playground', t('جرّب بنفسك', 'Try it yourself'), [
+        playground({
+          html: `<p>Move the mouse over the box.</p>
+<div id="area" style="height:120px;border:1px dashed #888;display:grid;place-items:center">move here</div>
+<p>raw: <b id="raw">0</b> · throttled(200ms): <b id="thr">0</b> · debounced(300ms): <b id="deb">0</b></p>`,
+          js: `function debounce(fn, wait) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), wait); }; }
+function throttle(fn, wait) {
+  let last = 0, tr;
+  return (...a) => {
+    const now = Date.now(), rem = wait - (now - last);
+    if (rem <= 0) { last = now; fn(...a); }
+    else { clearTimeout(tr); tr = setTimeout(() => { last = Date.now(); fn(...a); }, rem); }
+  };
+}
+const c = { raw: 0, thr: 0, deb: 0 };
+const show = k => document.getElementById(k).textContent = ++c[k];
+const onThr = throttle(() => show('thr'), 200);
+const onDeb = debounce(() => { show('deb'); console.log('mouse stopped'); }, 300);
+document.getElementById('area').addEventListener('mousemove', () => { show('raw'); onThr(); onDeb(); });`,
+        }),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('Auto-save لـ editor بعد ما المستخدم يبطّل كتابة. تستخدم إيه؟', 'Auto-save an editor after the user stops typing. Which technique?'),
+        options: ['throttle', 'debounce', 'setInterval', 'requestAnimationFrame'],
+        answer: 1,
+        explanation: t('عايزين نستنى الهدوء.', 'We want to wait for a pause.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('المستخدم بيعمل scroll مستمر 5 ثواني. debounce(300) هيتنفذ كام مرة أثناءها؟', 'A user scrolls continuously for 5 seconds. How many times does debounce(300) run during that?'),
+        options: ['0', '1', '16', '5'],
+        answer: 0,
+        explanation: t('كل event بيعمل reset؛ بيتنفذ مرة واحدة **بعد** ما الـ scroll يقف.', 'Each event resets the timer; it runs once **after** scrolling stops.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('ليه `requestAnimationFrame` أحسن من `throttle(fn, 16)` لتحديث الـ UI؟', 'Why is `requestAnimationFrame` better than `throttle(fn, 16)` for UI updates?'),
+        options: [t('أسرع في الـ CPU', 'Faster CPU-wise'), t('متزامن مع الـ refresh rate الفعلي وبيقف في التابات المخفية', 'Synced with the actual refresh rate and paused in hidden tabs'), t('بيشتغل في worker', 'Runs in a worker'), t('مفيش فرق', 'No difference')],
+        answer: 1,
+        explanation: t('شاشات 120Hz مثلًا محتاجة 8ms مش 16.', '120Hz screens, for example, need 8ms, not 16.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Debounce بـ cancel و flush', 'Debounce with cancel and flush'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('ضيف `cancel()` (يلغي الـ call المعلق) و `flush()` (ينفذه فورًا لو فيه واحد معلق).', 'Add `cancel()` (drop the pending call) and `flush()` (run it now if one is pending).'),
+          t('استخدم `flush` في `beforeunload` عشان الـ auto-save مايضيعش.', 'Use `flush` on `beforeunload` so the auto-save is not lost.'),
+        ],
+        hints: [t('خزّن آخر `this` و args عشان `flush` يستخدمهم.', 'Store the last `this` and args so `flush` can use them.')],
+        expected: t('قفل الصفحة بعد الكتابة بـ 100ms بيحفظ برضه.', 'Closing the page 100ms after typing still saves.'),
+        solution: { lang: 'typescript', code: `function debounce<A extends unknown[]>(fn: (...args: A) => void, wait: number) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let pending: A | null = null;
+
+  const invoke = () => {
+    const args = pending!;
+    pending = null; timer = null;
+    fn(...args);
+  };
+  const debounced = (...args: A) => {
+    pending = args;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(invoke, wait);
+  };
+  debounced.cancel = () => { if (timer) clearTimeout(timer); timer = null; pending = null; };
+  debounced.flush = () => { if (timer) { clearTimeout(timer); invoke(); } };
+  return debounced;
+}
+
+const save = debounce((text: string) => localStorage.setItem('draft', text), 1000);
+window.addEventListener('beforeunload', () => save.flush());` },
+        explanation: t('`flush` بيحوّل الـ call المعلق لـ call فوري. الـ lodash `debounce` فيه نفس الـ API.', '`flush` turns the pending call into an immediate one. lodash `debounce` exposes the same API.'),
+      },
+      {
+        title: t('Infinite scroll من غير scroll listener', 'Infinite scroll without a scroll listener'),
+        difficulty: 'intermediate',
+        requirements: [t('حمّل الصفحة الجاية لما sentinel element في آخر القائمة يقرب يظهر.', 'Load the next page when a sentinel element at the end of the list approaches the viewport.')],
+        hints: [t('`IntersectionObserver` مع `rootMargin: "300px"`.', '`IntersectionObserver` with `rootMargin: "300px"`.')],
+        expected: t('مفيش handler بيشتغل أثناء الـ scroll؛ الـ load بيحصل قبل ما المستخدم يوصل للآخر.', 'No handler runs during scrolling; loading happens before the user reaches the end.'),
+        solution: { lang: 'javascript', code: `const sentinel = document.querySelector('#sentinel');
+let page = 1, loading = false;
+
+const io = new IntersectionObserver(async ([entry]) => {
+  if (!entry.isIntersecting || loading) return;
+  loading = true;
+  const items = await fetch('/api/items?page=' + ++page).then(r => r.json());
+  if (items.length === 0) io.disconnect();          // no more data
+  appendItems(items);
+  loading = false;
+}, { rootMargin: '300px' });
+
+io.observe(sentinel);` },
+        explanation: t('الـ browser هو اللي بيحسب التقاطع off the main thread، فمفيش throttling ولا layout reads من ناحيتك. الـ `loading` flag بيمنع requests مكررة.', 'The browser computes intersections off the main thread, so you need no throttling or layout reads. The `loading` flag prevents duplicate requests.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('اكتب debounce واشرح ليه بيحتاج closure.', 'Write debounce and explain why it needs a closure.'),
+        a: t('الـ debounced function لازم تفتكر الـ timer بين الـ calls؛ الـ closure بيخلي `timer` private ومحفوظ لكل instance. كل call بيعمل `clearTimeout` و `setTimeout` جديد، وبنستخدم regular function + `apply` عشان نحافظ على `this` والـ arguments.', 'The debounced function must remember the timer between calls; a closure keeps `timer` private and persistent per instance. Each call does `clearTimeout` and a new `setTimeout`, and we use a regular function + `apply` to preserve `this` and arguments.'),
+        level: 'junior',
+        kind: 'coding',
+        code: { lang: 'javascript', code: `const debounce = (fn, ms) => {
+  let t;
+  return function (...args) {
+    clearTimeout(t);
+    t = setTimeout(() => fn.apply(this, args), ms);
+  };
+};` },
+      },
+      {
+        q: t('الـ search بتاعك فيه debounce بس أحيانًا بيعرض نتائج قديمة. ليه؟', 'Your search is debounced but sometimes shows stale results. Why?'),
+        a: t('Race condition: request قديم رده اتأخر ووصل بعد الجديد. الـ debounce بيقلل الـ requests بس مابيضمنش الترتيب. الحل: `AbortController` للطلب السابق، أو request id وتجاهل أي رد مش للأحدث.', 'A race condition: an older request\'s response arrived after the newer one. Debounce reduces requests but does not guarantee ordering. Fix: an `AbortController` for the previous request, or a request id that ignores any response not from the latest.'),
+        level: 'mid',
+        kind: 'debugging',
+      },
+    ],
+    related: ['browser-timers', 'browser-events', 'browser-fetch', 'browser-rendering', 'challenges-frontend'],
+    realWorld: [
+      t('الـ autocomplete في Google و Amazon بيستخدم debounce + cancellation.', 'Autocomplete on Google and Amazon uses debounce + cancellation.'),
+      t('RxJS فيه `debounceTime` و `throttleTime` و `switchMap` اللي بيعمل الـ cancel أوتوماتيك.', 'RxJS has `debounceTime`, `throttleTime` and `switchMap`, which cancels automatically.'),
     ],
   },
 ];

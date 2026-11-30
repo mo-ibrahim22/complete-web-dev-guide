@@ -2066,6 +2066,306 @@ if (job.name === 'digest') {
       t('خدمات زي Novu و Knock مبنية على نفس فكرة fan-out + per-channel workers + preferences.', 'Services like Novu and Knock are built on the same idea of fan-out + per-channel workers + preferences.'),
     ],
   },
+  // ───────────────────────────────────────────────────────────── 7. Real-time chat
+  {
+    id: 'nestjs-project-chat',
+    title: t('مشروع: Real-time Chat Application', 'Project: Real-time Chat Application'),
+    summary: t(
+      'Chat زي WhatsApp مصغّر: conversations و members، Socket.IO gateway بـ JWT auth، رسائل مرتبة بـ sequence per conversation، client message IDs للـ dedup، typing و presence و read receipts، و scaling بـ Redis adapter.',
+      'A mini WhatsApp: conversations and members, a Socket.IO gateway with JWT auth, per-conversation sequenced messages, client message IDs for dedup, typing, presence and read receipts, scaled with the Redis adapter.',
+    ),
+    difficulty: 'advanced',
+    minutes: 25,
+    group: G,
+    prerequisites: ['nestjs-realtime-gateways', 'nestjs-realtime-chat-scaling', 'nestjs-project-auth-api'],
+    objectives: [
+      t('تفصل الـ persistence (REST/DB) عن الـ delivery (WebSocket)', 'Separate persistence (REST/DB) from delivery (WebSocket)'),
+      t('تضمن ترتيب الرسائل ومنع التكرار مع reconnects', 'Guarantee message ordering and prevent duplicates across reconnects'),
+      t('تطبّق authz على كل event مش بس على الـ connection', 'Apply authorization on every event, not only on connect'),
+      t('تعمل sync للرسائل الفايتة بعد انقطاع الشبكة', 'Sync missed messages after a network drop'),
+    ],
+    sections: [
+      sec('requirements', t('الـ Requirements', 'Requirements'), [
+        p(
+          "Chat داخلي لشركة: محادثات 1:1 وجروبات لحد 500 عضو. الموبايل في المترو بيفصل ويرجع كل شوية — يعني reconnects كتير، ورسائل ممكن تتبعت مرتين، وأهم حاجة: محدش يشوف رسايل محادثة هو مش عضو فيها.",
+          "An internal company chat: 1:1 conversations and groups up to 500 members. Phones on the metro disconnect and reconnect constantly — so many reconnects, messages that may be sent twice, and above all: nobody may see messages of a conversation they do not belong to.",
+        ),
+        ul(
+          ["إرسال واستقبال لحظي، وترتيب ثابت للرسائل جوه كل محادثة.", "Instant send/receive with a stable message order within each conversation."],
+          ["History بـ pagination، وsync للفايت بعد الـ reconnect.", "Paginated history and catch-up sync after reconnect."],
+          ["Typing indicator، online/offline، و read receipts (آخر رسالة اتقرت).", "Typing indicator, online/offline, and read receipts (last read message)."],
+          ["أكتر من instance ورا load balancer.", "Multiple instances behind a load balancer."],
+        ),
+      ]),
+      sec('schema', t('الـ Schema والترتيب', 'Schema and ordering'), [
+        diagram(`
+          erDiagram
+            CONVERSATION ||--o{ MEMBER : has
+            USER ||--o{ MEMBER : joins
+            CONVERSATION ||--o{ MESSAGE : contains
+            CONVERSATION {
+              uuid id
+              string type
+              bigint lastSeq
+            }
+            MEMBER {
+              uuid conversationId
+              uuid userId
+              bigint lastReadSeq
+            }
+            MESSAGE {
+              uuid id
+              uuid conversationId
+              bigint seq
+              uuid senderId
+              string clientMsgId
+              text body
+            }
+        `),
+        p(
+          "الترتيب بالـ `createdAt` مش مضمون: ساعتين سيرفرين ممكن يختلفوا بـ milliseconds، ورسالتين في نفس الـ ms. فبنستخدم `seq` متزايد لكل محادثة، بيتولّد atomically بـ `UPDATE conversations SET last_seq = last_seq + 1 ... RETURNING last_seq`.",
+          "Ordering by `createdAt` is not guaranteed: two servers' clocks can differ by milliseconds, and two messages can share the same ms. So we use a per-conversation increasing `seq`, generated atomically with `UPDATE conversations SET last_seq = last_seq + 1 ... RETURNING last_seq`.",
+        ),
+        code('typescript', `
+          @Injectable()
+          export class MessagesService {
+            constructor(private readonly ds: DataSource) {}
+
+            async send(conversationId: string, senderId: string, dto: SendMessageDto): Promise<Message> {
+              return this.ds.transaction(async (em) => {
+                const dup = await em.findOneBy(Message, { conversationId, senderId, clientMsgId: dto.clientMsgId });
+                if (dup) return dup;
+
+                const [{ last_seq }] = await em.query(
+                  'UPDATE conversations SET last_seq = last_seq + 1 WHERE id = $1 RETURNING last_seq', [conversationId]);
+                return em.save(em.create(Message, {
+                  conversationId, senderId, seq: last_seq, clientMsgId: dto.clientMsgId, body: dto.body,
+                }));
+              });
+            }
+
+            history(conversationId: string, beforeSeq?: number, limit = 50) {
+              return this.ds.getRepository(Message).find({
+                where: { conversationId, ...(beforeSeq ? { seq: LessThan(beforeSeq) } : {}) },
+                order: { seq: 'DESC' }, take: limit,
+              });
+            }
+
+            since(conversationId: string, afterSeq: number) {
+              return this.ds.getRepository(Message).find({
+                where: { conversationId, seq: MoreThan(afterSeq) }, order: { seq: 'ASC' }, take: 500,
+              });
+            }
+          }
+        `, {
+          notes: [
+            [7, 'الـ `clientMsgId` (UUID من الـ client) بيخلي إعادة الإرسال بعد reconnect ترجّع نفس الرسالة بدل نسخة تانية. ومعاه unique index للـ race.', 'The `clientMsgId` (a client-generated UUID) makes a resend after reconnect return the same message instead of a copy. Pair it with a unique index for the race.'],
+            [10, 'الـ UPDATE بيقفل row المحادثة لحد آخر الـ transaction — فالـ seq متسلسل من غير gaps بين الرسايل اللي نجحت.', 'The UPDATE locks the conversation row until the transaction ends — so seq is sequential without gaps among committed messages.'],
+            [25, '`since(afterSeq)` هو الـ catch-up: الـ client بيقول "آخر حاجة عندي 1042" وياخد اللي بعدها.', '`since(afterSeq)` is the catch-up: the client says "the last I have is 1042" and receives everything after.'],
+          ],
+        }),
+        info(
+          "الـ row lock على المحادثة بيعمل serialization للرسايل جوه نفس المحادثة بس — محادثات مختلفة شغالة parallel. لجروب فيه آلاف الرسايل في الثانية محتاج حل تاني (Redis `INCR` أو Kafka partition per conversation).",
+          "The conversation row lock serializes messages only within one conversation — different conversations run in parallel. A group with thousands of messages per second needs another approach (Redis `INCR` or a Kafka partition per conversation).",
+        ),
+      ]),
+      sec('gateway', t('الـ Gateway: auth و authz لكل event', 'The gateway: auth and per-event authz'), [
+        code('typescript', `
+          @WebSocketGateway({ namespace: '/chat', cors: { origin: process.env.WEB_ORIGIN, credentials: true } })
+          @UseFilters(WsExceptionsFilter)
+          @UsePipes(new ValidationPipe({ whitelist: true, exceptionFactory: (e) => new WsException(e) }))
+          export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
+            @WebSocketServer() server: Namespace;
+
+            constructor(
+              private readonly jwt: JwtService,
+              private readonly members: MembersService,
+              private readonly messages: MessagesService,
+              private readonly presence: PresenceService,
+            ) {}
+
+            async handleConnection(socket: Socket) {
+              try {
+                const token = socket.handshake.auth?.token as string;
+                const { sub } = await this.jwt.verifyAsync(token);
+                socket.data.userId = sub;
+                await socket.join(\`user:\${sub}\`);
+                const convIds = await this.members.conversationIdsOf(sub);
+                await socket.join(convIds.map((id) => \`conv:\${id}\`));
+                await this.presence.online(sub, socket.id);
+              } catch {
+                socket.disconnect(true);
+              }
+            }
+
+            async handleDisconnect(socket: Socket) {
+              if (socket.data.userId) await this.presence.offline(socket.data.userId, socket.id);
+            }
+
+            @SubscribeMessage('message:send')
+            async send(@ConnectedSocket() socket: Socket, @MessageBody() dto: SendMessageDto) {
+              const userId = socket.data.userId;
+              if (!(await this.members.isMember(dto.conversationId, userId))) throw new WsException('Forbidden');
+
+              const msg = await this.messages.send(dto.conversationId, userId, dto);
+              socket.to(\`conv:\${dto.conversationId}\`).emit('message:new', msg);
+              return { ok: true, id: msg.id, seq: msg.seq, clientMsgId: dto.clientMsgId };
+            }
+
+            @SubscribeMessage('typing')
+            async typing(@ConnectedSocket() socket: Socket, @MessageBody() dto: TypingDto) {
+              if (!socket.rooms.has(\`conv:\${dto.conversationId}\`)) return;
+              socket.volatile.to(\`conv:\${dto.conversationId}\`).emit('typing', { userId: socket.data.userId, conversationId: dto.conversationId });
+            }
+          }
+        `, {
+          notes: [
+            [17, 'الـ token بييجي في `handshake.auth` مش في الـ query string (الـ query بيتسجل في logs الـ proxy).', 'The token comes in `handshake.auth`, not the query string (query strings end up in proxy logs).'],
+            [22, 'بنعمل join لكل محادثات الـ user وقت الاتصال، فالـ broadcast بقى `to(conv:id)` بسيط.', 'We join all of the user\'s conversations on connect, so broadcasting is a simple `to(conv:id)`.'],
+            [36, 'الـ membership check في كل event: ممكن يكون اتشال من الجروب بعد ما اتصل.', 'Membership is checked on every event: the user may have been removed from the group after connecting.'],
+            [39, 'الرسالة بتتحفظ الأول وبعدين تتبعت: الـ DB هي الحقيقة، والـ socket مجرد توصيل.', 'The message is persisted first, then broadcast: the DB is the truth; the socket is just delivery.'],
+            [40, 'الـ return value بيروح كـ acknowledgement للـ sender — كده الـ client يعرف إن الرسالة اتسجلت ويعلّم عليها ✓.', 'The return value is sent as an acknowledgement to the sender — the client knows it is stored and shows a tick.'],
+            [46, '`volatile`: لو الـ client مش جاهز، الـ typing event يضيع عادي — مش مهم.', '`volatile`: if the client is not ready, the typing event may be dropped — that is fine.'],
+          ],
+        }),
+        warn(
+          "الـ access token بيخلص بعد 15 دقيقة بس الـ socket ممكن يفضل مفتوح ساعات. إما تعمل `setTimeout` يفصل الـ socket وقت انتهاء الـ `exp` والـ client يعيد الاتصال بـ token جديد، أو event `auth:refresh` يحدّث الـ token على نفس الـ socket.",
+          "The access token expires after 15 minutes but a socket can stay open for hours. Either schedule a disconnect at the token's `exp` so the client reconnects with a fresh token, or offer an `auth:refresh` event that updates the token on the same socket.",
+        ),
+      ]),
+      sec('reconnect', t('الـ Reconnect والـ sync والـ read receipts', 'Reconnect, sync and read receipts'), [
+        diagram(`
+          sequenceDiagram
+            participant C as Client
+            participant G as Gateway
+            participant DB as Postgres
+            C--xG: connection lost at seq 1042
+            Note over C: queue outgoing messages locally with clientMsgId
+            C->>G: reconnect with token
+            C->>G: sync conversationId lastSeq=1042
+            G->>DB: SELECT seq > 1042
+            G-->>C: messages 1043..1050
+            C->>G: resend queued messages same clientMsgId
+            G-->>C: ack existing ids if already stored
+        `),
+        code('typescript', `
+          @SubscribeMessage('read')
+          async read(@ConnectedSocket() s: Socket, @MessageBody() dto: ReadDto) {
+            const userId = s.data.userId;
+            const res = await this.members.repo.update(
+              { conversationId: dto.conversationId, userId, lastReadSeq: LessThan(dto.seq) },
+              { lastReadSeq: dto.seq },
+            );
+            if (res.affected) {
+              s.to(\`conv:\${dto.conversationId}\`).emit('read', { userId, conversationId: dto.conversationId, seq: dto.seq });
+            }
+          }
+        `, {
+          notes: [
+            [5, '`lastReadSeq < seq` في الـ WHERE: الـ read receipt مايرجعش لورا لو وصل event قديم متأخر.', '`lastReadSeq < seq` in the WHERE: a read receipt never moves backwards if an old event arrives late.'],
+          ],
+        }),
+        p(
+          "الـ unread count لأي محادثة = `conversation.lastSeq - member.lastReadSeq`. عملية طرح بسيطة من غير `COUNT(*)` على جدول الرسايل.",
+          "The unread count for any conversation is `conversation.lastSeq - member.lastReadSeq`. Simple subtraction, no `COUNT(*)` over the messages table.",
+        ),
+      ]),
+      sec('scale-test', t('الـ Scaling والـ Testing', 'Scaling and testing'), [
+        code('typescript', `
+          export class RedisIoAdapter extends IoAdapter {
+            private ctor: ReturnType<typeof createAdapter>;
+            async connect(url: string) {
+              const pub = createClient({ url }); const sub = pub.duplicate();
+              await Promise.all([pub.connect(), sub.connect()]);
+              this.ctor = createAdapter(pub, sub);
+            }
+            createIOServer(port: number, options?: ServerOptions) {
+              const server = super.createIOServer(port, options);
+              server.adapter(this.ctor);
+              return server;
+            }
+          }
+        `, { title: t('Redis adapter (اتشرح بالتفصيل في [[nestjs-realtime-chat-scaling]])', 'Redis adapter (covered in depth in [[nestjs-realtime-chat-scaling]])') }),
+        ul(
+          ["Presence: Redis set لكل user فيه الـ socket ids؛ offline لما الـ set يفضى، مع TTL heartbeat للـ instances اللي ماتت فجأة.", "Presence: a Redis set of socket ids per user; offline when the set empties, with a TTL heartbeat for instances that crash."],
+          ["Load balancer بـ sticky sessions لو فيه HTTP long-polling fallback، أو `transports: ['websocket']` بس.", "Load balancer with sticky sessions if the HTTP long-polling fallback is enabled, or `transports: ['websocket']` only."],
+          ["لما member يتشال من جروب: `server.in('user:' + id).socketsLeave('conv:' + convId)` — بيشتغل عبر كل الـ instances مع الـ adapter.", "When a member is removed: `server.in('user:' + id).socketsLeave('conv:' + convId)` — works across instances with the adapter."],
+          ["E2E: شغّل app على port عشوائي، اتنين `socket.io-client`، ابعت من واحد واستنى `message:new` في التاني؛ وtest إن non-member ياخد Forbidden.", "E2E: start the app on a random port, two `socket.io-client` instances, send from one and await `message:new` on the other; test that a non-member gets Forbidden."],
+          ["Load test بـ Artillery: 10k connections، وراقب event-loop lag والـ memory لكل instance.", "Load test with Artillery: 10k connections, watching event-loop lag and memory per instance."],
+        ),
+        best(
+          "الإرسال ممكن يبقى REST (`POST /conversations/:id/messages`) والـ socket للاستقبال بس. ده بيسهّل الـ rate limiting والـ auth والـ testing، وكتير من التطبيقات الكبيرة بتعمل كده.",
+          "Sending can be REST (`POST /conversations/:id/messages`) with the socket used only for receiving. That simplifies rate limiting, auth and testing, and many large apps do exactly that.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('ليه بنرتّب الرسايل بـ `seq` مش `createdAt`؟', 'Why order messages by `seq` rather than `createdAt`?'),
+        options: [t('أصغر', 'Smaller'), t('الساعات بتختلف بين السيرفرات وممكن رسالتين في نفس الـ ms', 'Clocks differ between servers and two messages may share a ms'), t('الـ Postgres مبيرتبش بالتاريخ', 'Postgres cannot sort dates'), t('عشان الـ JSON', 'For JSON')],
+        answer: 1,
+        explanation: t('الـ seq atomic لكل محادثة بيدي ترتيب total ثابت ويسهّل الـ sync.', 'An atomic per-conversation seq gives a stable total order and simplifies sync.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('الـ `clientMsgId` بيحل إيه؟', 'What does `clientMsgId` solve?'),
+        options: [t('الـ encryption', 'Encryption'), t('تكرار الرسالة لما الـ client يعيد الإرسال بعد reconnect', 'Duplicate messages when the client resends after reconnect'), t('الـ typing indicator', 'Typing indicator'), t('الـ CORS', 'CORS')],
+        answer: 1,
+        explanation: t('السيرفر بيلاقي نفس الـ id ويرجّع الرسالة الموجودة بدل ما يعمل واحدة جديدة.', 'The server finds the same id and returns the existing message instead of creating a new one.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('ليه بنتحقق من الـ membership في كل event مش في الـ connect بس؟', 'Why check membership on every event, not just on connect?'),
+        options: [t('للأداء', 'Performance'), t('لأن الـ user ممكن يتشال من الجروب والـ socket لسه مفتوح', 'Because the user may be removed from a group while the socket is open'), t('Socket.IO بيطلب كده', 'Socket.IO requires it'), t('مش لازم', 'It is not needed')],
+        answer: 1,
+        explanation: t('الـ connection بيعيش ساعات؛ الصلاحيات بتتغير في النص.', 'A connection lives for hours; permissions change in between.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Sync event', 'Sync event'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('`sync` بياخد `[{ conversationId, lastSeq }]`', '`sync` takes `[{ conversationId, lastSeq }]`'),
+          t('رجّع الرسايل الفايتة لكل محادثة الـ user عضو فيها بس', 'Return missed messages only for conversations the user belongs to'),
+        ],
+        solution: {
+          lang: 'typescript',
+          code: `@SubscribeMessage('sync')
+async sync(@ConnectedSocket() s: Socket, @MessageBody() dto: SyncDto) {
+  const allowed = new Set(await this.members.conversationIdsOf(s.data.userId));
+  const result: Record<string, Message[]> = {};
+  for (const { conversationId, lastSeq } of dto.items) {
+    if (!allowed.has(conversationId)) continue;
+    result[conversationId] = await this.messages.since(conversationId, lastSeq);
+  }
+  return result;   // sent back as the ack
+}`,
+        },
+        explanation: t('الـ ack بيرجّع البيانات مباشرة للـ client اللي طلب، من غير broadcast.', 'The ack returns data directly to the requesting client, without a broadcast.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('إزاي تعمل scale لـ chat مبني بـ Socket.IO على أكتر من instance؟', 'How do you scale a Socket.IO chat across multiple instances?'),
+        a: t('Redis adapter عشان الـ emit لـ room يوصل للـ sockets على كل الـ instances؛ sticky sessions لو فيه polling؛ الـ presence في Redis؛ الرسايل في الـ DB والـ socket للتوصيل بس؛ وفي الحجم الكبير جداً sharding للمحادثات أو message broker (Kafka/NATS) بدل الـ Redis pub/sub.', 'The Redis adapter so a room emit reaches sockets on every instance; sticky sessions if polling is enabled; presence in Redis; messages in the DB with sockets only for delivery; at very large scale, shard conversations or use a broker (Kafka/NATS) instead of Redis pub/sub.'),
+        level: 'advanced',
+        kind: 'scenario',
+      },
+      {
+        q: t('إيه اللي بيحصل للرسايل لما الـ client يفصل؟', 'What happens to messages while the client is disconnected?'),
+        a: t('الـ emit للـ room بيضيع بالنسبة له — الـ Socket.IO مش message queue. عشان كده الـ client بيحتفظ بآخر seq ويطلب `sync` بعد الـ reconnect، والرسايل الطالعة بيعيد إرسالها بنفس الـ clientMsgId. والـ push notifications بتغطي الـ user الـ offline.', 'Room emits are lost for that client — Socket.IO is not a message queue. So the client keeps its last seq and requests `sync` after reconnect, and resends outgoing messages with the same clientMsgId. Push notifications cover offline users.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+    ],
+    related: ['nestjs-realtime-gateways', 'nestjs-realtime-chat-scaling', 'nestjs-project-notifications', 'sd-interview'],
+    realWorld: [
+      t('Slack و Discord بيستخدموا ترتيب per-channel وsync بعد الـ reconnect بنفس الفكرة.', 'Slack and Discord use per-channel ordering and post-reconnect sync on the same idea.'),
+      t('علامة الصح الواحدة والاتنين في WhatsApp = server ack و delivery/read receipts.', 'WhatsApp\'s single and double ticks = server ack and delivery/read receipts.'),
+    ],
+  },
 ];
 
 export default lessons;

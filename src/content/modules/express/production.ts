@@ -423,7 +423,7 @@ const lessons: Lesson[] = [
           ["Rate limit عام + صارم على login/register/forgot-password بـ Redis store.", "Global rate limit + strict limits on login/register/forgot-password with a Redis store."],
           ["حدود للـ body والـ uploads ([[express-file-uploads]]).", "Body and upload limits ([[express-file-uploads]])."],
           ["Validation لكل input بـ zod ([[express-validation]]) و parameterized queries / sanitize لـ Mongo operators.", "Validate every input with zod ([[express-validation]]) and use parameterised queries / sanitise Mongo operators."],
-          ["Cookies: HttpOnly + Secure + SameSite.", "Cookies: HttpOnly + Secure + SameSite."],
+          ["الـ Cookies: HttpOnly + Secure + SameSite.", "Cookies: HttpOnly + Secure + SameSite."],
           ["Errors من غير stack في الـ production، و logs بـ redaction.", "No stack traces in production errors, and logs with redaction."],
           ["`npm audit` / Dependabot، و Node LTS محدث.", "`npm audit` / Dependabot, and an up-to-date Node LTS."],
         ),
@@ -519,6 +519,307 @@ authRouter.post('/forgot-password', forgotLimiter, async (req, res) => {
     realWorld: [
       t('هجمات credential stuffing على صفحات login بتتوقف أساساً بـ rate limiting بالـ IP والـ account مع CAPTCHA بعد عدد محاولات.', 'Credential-stuffing attacks on login pages are mainly stopped with per-IP and per-account rate limits plus a CAPTCHA after several attempts.'),
       t('الـ Kubernetes rolling deployments بتعتمد على graceful shutdown عشان مفيش request يتقطع.', 'Kubernetes rolling deployments rely on graceful shutdown so no request is cut off.'),
+    ],
+  },
+  {
+    id: 'express-api-testing',
+    title: t('اختبار الـ API بـ Supertest', 'API Testing with Supertest'),
+    summary: t(
+      'نكتب integration tests حقيقية للـ Shop API: `createApp()` من غير `listen`، supertest، Vitest (أو `node:test`)، MongoDB in-memory، helpers للـ auth، واختبار الحالات السعيدة والأخطاء (401، 403، 422، 429) و الـ uploads.',
+      'Write real integration tests for the Shop API: `createApp()` without `listen`, supertest, Vitest (or `node:test`), in-memory MongoDB, auth helpers, and testing happy paths and failures (401, 403, 422, 429) and uploads.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 22,
+    group: prod,
+    prerequisites: ['express-project-structure', 'express-auth', 'express-validation'],
+    objectives: [
+      t('تفهم ليه `app.js` منفصل عن `server.js` بيسهل الـ testing', 'Understand why separating `app.js` from `server.js` enables testing'),
+      t('تكتب tests بـ supertest لكل الـ status codes المهمة', 'Write supertest tests covering every important status code'),
+      t('تعزل الـ DB بين الـ tests (mongodb-memory-server أو test DB)', 'Isolate the DB between tests (mongodb-memory-server or a test DB)'),
+      t('تختبر auth و validation و uploads و rate limiting', 'Test auth, validation, uploads and rate limiting'),
+    ],
+    sections: [
+      sec('why', t('ليه integration tests للـ API؟', 'Why integration tests for an API?'), [
+        p(
+          "الـ unit test بيختبر function لوحدها (زي `applyDiscount`). بس أغلب الـ bugs في الـ API بتبقى في **التوصيل**: middleware مترتب غلط، validation ناقص، status code غلط، error handler مش بيمسك نوع معين. الـ integration test بيبعت HTTP request حقيقي للـ app كله (routes + middleware + controller + service + DB) ويتشيك على الرد — زي ما الـ frontend هيشوفه بالظبط.",
+          "A unit test checks one function alone (like `applyDiscount`). But most API bugs live in the **wiring**: middleware in the wrong order, missing validation, a wrong status code, an error handler that misses a type. An integration test sends a real HTTP request through the whole app (routes + middleware + controller + service + DB) and checks the response — exactly as the frontend will see it.",
+        ),
+        p(
+          "**supertest** بياخد الـ Express app (من غير `listen`)، يشغله على port مؤقت، ويديك API سهل: `request(app).post('/v1/products').send({...}).expect(201)`. ده سبب إننا فصلنا `createApp()` عن `server.js` في [[express-project-structure]].",
+          "**supertest** takes the Express app (without `listen`), binds it to an ephemeral port and gives you a fluent API: `request(app).post('/v1/products').send({...}).expect(201)`. That is why we separated `createApp()` from `server.js` in [[express-project-structure]].",
+        ),
+        code('bash', `npm i -D vitest supertest mongodb-memory-server`),
+      ]),
+      sec('setup', t('الـ setup', 'Setup'), [
+        code('javascript', `
+          // test/setup.js
+          import { MongoMemoryServer } from 'mongodb-memory-server';
+          import mongoose from 'mongoose';
+          import { beforeAll, afterAll, afterEach } from 'vitest';
+
+          let mongo;
+          beforeAll(async () => {
+            mongo = await MongoMemoryServer.create();
+            await mongoose.connect(mongo.getUri());
+          });
+          afterEach(async () => {
+            const { collections } = mongoose.connection;
+            await Promise.all(Object.values(collections).map((c) => c.deleteMany({})));
+          });
+          afterAll(async () => {
+            await mongoose.disconnect();
+            await mongo.stop();
+          });
+
+          // test/helpers.js
+          import request from 'supertest';
+          import { createApp } from '../src/app.js';
+          import { User } from '../src/users/user.model.js';
+          import { signAccessToken } from '../src/auth/tokens.js';
+
+          export const app = createApp();
+          export const api = () => request(app);
+
+          export async function loginAs(role = 'customer') {
+            const user = await User.create({ email: role + '@test.local', passwordHash: 'x', role });
+            return { user, auth: { Authorization: 'Bearer ' + signAccessToken(user) } };
+          }
+        `, {
+          title: t('DB في الـ memory + helpers', 'In-memory DB + helpers'),
+          notes: [
+            ['8', 'MongoDB حقيقي بيشتغل في الـ memory — مش mock، فالـ indexes والـ queries بتتختبر فعلاً.', 'A real MongoDB running in memory — not a mock, so indexes and queries are genuinely exercised.'],
+            ['11-14', 'تنظيف بعد كل test: كل test يبدأ من DB فاضية ومايعتمدش على ترتيب الـ tests.', 'Clean up after every test: each starts from an empty DB and never depends on test order.'],
+            ['29-32', '`loginAs` بيعمل user ويولد token مباشرة — مش لازم نعدي على `/login` في كل test.', '`loginAs` creates a user and signs a token directly — no need to go through `/login` in every test.'],
+          ],
+        }),
+        code('javascript', `
+          // vitest.config.js
+          export default { test: { setupFiles: ['test/setup.js'], environment: 'node', pool: 'forks', testTimeout: 15_000 } };
+        `),
+      ]),
+      sec('tests', t('الـ tests نفسها', 'The tests themselves'), [
+        code('javascript', `
+          // test/products.test.js
+          import { describe, it, expect } from 'vitest';
+          import { api, loginAs } from './helpers.js';
+          import { Product } from '../src/products/product.model.js';
+
+          const valid = { name: 'Red sneakers', priceCents: 129900, category: 'shoes' };
+
+          describe('POST /v1/products', () => {
+            it('401 without a token', async () => {
+              await api().post('/v1/products').send(valid).expect(401);
+            });
+
+            it('403 for a customer', async () => {
+              const { auth } = await loginAs('customer');
+              await api().post('/v1/products').set(auth).send(valid).expect(403);
+            });
+
+            it('422 with field errors for invalid input', async () => {
+              const { auth } = await loginAs('admin');
+              const res = await api().post('/v1/products').set(auth).send({ name: 'x', priceCents: -5 }).expect(422);
+              expect(res.headers['content-type']).toMatch(/problem\\+json/);
+              expect(res.body.errors).toHaveProperty('name');
+              expect(res.body.errors).toHaveProperty('priceCents');
+            });
+
+            it('201 creates the product and returns Location', async () => {
+              const { auth } = await loginAs('admin');
+              const res = await api().post('/v1/products').set(auth).send(valid).expect(201);
+              expect(res.body).toMatchObject({ name: 'Red sneakers', priceCents: 129900 });
+              expect(res.headers.location).toBe('/v1/products/' + res.body.id);
+              expect(await Product.countDocuments()).toBe(1);
+            });
+          });
+
+          describe('GET /v1/products', () => {
+            it('paginates, filters and sorts', async () => {
+              await Product.insertMany(Array.from({ length: 25 }, (_, i) => ({ name: 'P' + i, priceCents: 1000 + i, category: i % 2 ? 'shoes' : 'bags' })));
+              const res = await api().get('/v1/products').query({ category: 'shoes', sort: '-priceCents', limit: 5, page: 1 }).expect(200);
+              expect(res.body.data).toHaveLength(5);
+              expect(res.body.meta.total).toBe(12);
+              const prices = res.body.data.map((p) => p.priceCents);
+              expect(prices).toEqual([...prices].sort((a, b) => b - a));
+            });
+
+            it('400/422 for an unknown sort field', async () => {
+              const res = await api().get('/v1/products').query({ sort: 'passwordHash' });
+              expect([400, 422]).toContain(res.status);
+            });
+          });
+        `, {
+          notes: [
+            ['9-11', 'ابدأ بالـ \"unhappy paths\" — دي اللي بتتنسى وبتسبب ثغرات.', 'Start with unhappy paths — they are the ones forgotten and that cause vulnerabilities.'],
+            ['21', 'بنختبر **عقد** الخطأ (Problem Details) مش بس الـ status.', 'We test the error **contract** (Problem Details), not only the status.'],
+            ['31', 'بنتأكد من الـ side effect في الـ DB كمان.', 'We also verify the side effect in the DB.'],
+            ['44-46', 'الـ sort field مش في الـ allowlist لازم يترفض — test أمني.', 'A sort field outside the allowlist must be rejected — a security test.'],
+          ],
+          output: `
+            ✓ test/products.test.js (6 tests) 412ms
+              ✓ POST /v1/products > 401 without a token
+              ✓ POST /v1/products > 403 for a customer
+              ✓ POST /v1/products > 422 with field errors for invalid input
+              ✓ POST /v1/products > 201 creates the product and returns Location
+              ✓ GET /v1/products > paginates, filters and sorts
+              ✓ GET /v1/products > 400/422 for an unknown sort field
+          `,
+        }),
+        h('Auth flow كامل و uploads و rate limits', 'A full auth flow, uploads and rate limits'),
+        code('javascript', `
+          it('register -> login -> refresh cookie -> /me', async () => {
+            const agent = request.agent(app);                              // keeps cookies between calls
+            await agent.post('/v1/auth/register').send({ email: 'mona@test.local', password: 'S3cure-pass!' }).expect(201);
+            const login = await agent.post('/v1/auth/login').send({ email: 'mona@test.local', password: 'S3cure-pass!' }).expect(200);
+            expect(login.headers['set-cookie'].join(';')).toMatch(/HttpOnly/i);
+            await agent.get('/v1/me').set('Authorization', 'Bearer ' + login.body.accessToken).expect(200);
+          });
+
+          it('rejects a non-image upload with 415', async () => {
+            const { auth } = await loginAs('customer');
+            await api().put('/v1/me/avatar').set(auth)
+              .attach('avatar', Buffer.from('not really a png'), { filename: 'evil.png', contentType: 'image/png' })
+              .expect(415);
+          });
+
+          it('locks login after 5 failed attempts', async () => {
+            for (let i = 0; i < 5; i++) await api().post('/v1/auth/login').send({ email: 'x@test.local', password: 'wrong' }).expect(401);
+            await api().post('/v1/auth/login').send({ email: 'x@test.local', password: 'wrong' }).expect(429);
+          });
+        `, {
+          notes: [
+            ['2', '`request.agent` زي متصفح: بيحفظ الـ cookies ويبعتها في الـ requests اللي بعدها.', '`request.agent` acts like a browser: it stores cookies and sends them on later requests.'],
+            ['11', '`.attach()` بيبني multipart — هنا بنزور الـ content type والامتداد عشان نتأكد إن الـ magic bytes check شغال.', '`.attach()` builds multipart — here we forge the content type and extension to prove the magic-bytes check works.'],
+            ['16', 'الـ rate limiter في الـ tests لازم يستخدم memory store أو Redis test instance يتصفر بين الـ tests.', 'In tests the rate limiter must use a memory store or a test Redis instance reset between tests.'],
+          ],
+        }),
+      ]),
+      sec('practices', t('أفضل الممارسات', 'Best practices'), [
+        table(
+          [t('النوع', 'Type'), t('بيختبر', 'Tests'), t('الأداة', 'Tool'), t('السرعة', 'Speed')],
+          ['Unit', t('pure functions، services مع fake repos', 'Pure functions, services with fake repos'), 'Vitest / node:test', t('ملي ثواني', 'Milliseconds')],
+          ['Integration (API)', t('HTTP → DB الحقيقي', 'HTTP → real DB'), 'supertest + memory/test DB', t('عشرات الملي ثواني', 'Tens of ms')],
+          ['E2E', t('frontend + API + DB', 'Frontend + API + DB'), 'Playwright', t('ثواني', 'Seconds')],
+        ),
+        ul(
+          ["كل test مستقل: بيعمل الداتا بتاعته ومايعتمدش على test تاني.", "Each test is independent: it creates its own data and relies on no other test."],
+          ["اختبر الـ contract: status + headers مهمة + شكل الـ body (مش كل حقل بالـ snapshot).", "Test the contract: status + important headers + body shape (not every field via snapshots)."],
+          ["مايبقاش فيه network حقيقي لخدمات خارجية (Stripe، email): اعمل fake للـ adapter أو استخدم `nock`/MSW.", "No real network calls to external services (Stripe, email): fake the adapter or use `nock`/MSW."],
+          ["شغل الـ tests في الـ CI على كل PR مع coverage threshold معقول.", "Run tests in CI on every PR with a sensible coverage threshold."],
+        ),
+        mistake(
+          "إنك تعمل mock للـ Mongoose models في الـ integration tests. كده بتختبر الـ mock نفسه — الـ query الغلط أو الـ index الناقص مش هيبان. استخدم DB حقيقية (in-memory أو container).",
+          "Mocking Mongoose models in integration tests. You end up testing the mock — a wrong query or missing index never shows. Use a real DB (in-memory or a container).",
+        ),
+        mistake(
+          "إنك تنادي `app.listen()` جوه `app.js`. الـ tests هتفتح ports وتتخانق عليها وماتقفلش. `listen` مكانه `server.js` بس.",
+          "Calling `app.listen()` inside `app.js`. Tests open ports, fight over them and never close. `listen` belongs only in `server.js`.",
+        ),
+        tip(
+          "لو بتستخدم PostgreSQL: Testcontainers بيشغل DB حقيقية في Docker للـ tests، ولف كل test في transaction تعملها rollback في الآخر عشان السرعة.",
+          "With PostgreSQL: Testcontainers runs a real DB in Docker for tests, and wrapping each test in a transaction rolled back at the end keeps them fast.",
+        ),
+        info(
+          "الـ testing كمجال (pyramid، mocking strategies، TDD، Playwright) في [[testing]]. و Node 20+ فيه `node:test` built-in لو مش عايز dependencies.",
+          "Testing as a discipline (the pyramid, mocking strategies, TDD, Playwright) is in [[testing]]. Node 20+ also ships `node:test` if you want zero dependencies.",
+        ),
+        best(
+          "لكل endpoint جديد: test للـ 401، 403، 422، 404، وحالة النجاح. الخمسة دول بيمسكوا أغلب الـ regressions.",
+          "For every new endpoint: tests for 401, 403, 422, 404 and the success case. Those five catch most regressions.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('ليه بنفصل `createApp()` عن `listen()`؟', 'Why separate `createApp()` from `listen()`?'),
+        options: [t('أداء', 'Performance'), t('عشان supertest ياخد الـ app ويشغله على port مؤقت من غير تعارض', 'So supertest can take the app and bind an ephemeral port without conflicts'), t('عشان CORS', 'For CORS'), t('مطلوب في Express 5', 'Express 5 requires it')],
+        answer: 1,
+        explanation: t('الـ tests بتعمل app لكل suite من غير ما تحجز port ثابت.', 'Tests build an app per suite without reserving a fixed port.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('`request.agent(app)` بيفرق إيه عن `request(app)`؟', 'How does `request.agent(app)` differ from `request(app)`?'),
+        options: [t('أسرع', 'Faster'), t('بيحتفظ بالـ cookies بين الـ requests', 'It keeps cookies between requests'), t('بيستخدم HTTPS', 'It uses HTTPS'), t('مفيش فرق', 'No difference')],
+        answer: 1,
+        explanation: t('مفيد لاختبار session/refresh cookie flows.', 'Useful for testing session/refresh cookie flows.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('ليه DB حقيقية (in-memory) بدل mocks في الـ API tests؟', 'Why a real (in-memory) DB instead of mocks in API tests?'),
+        options: [t('أسهل', 'Easier'), t('عشان الـ queries والـ indexes والـ validation بتاعة الـ DB تتختبر فعلاً', 'So queries, indexes and DB validation are genuinely tested'), t('مطلوب من supertest', 'supertest requires it'), t('أرخص', 'Cheaper')],
+        answer: 1,
+        explanation: t('الـ mock بيرجع اللي انت قلتله، فمش بيكشف query غلط.', 'A mock returns whatever you told it, so it never reveals a wrong query.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Tests لـ DELETE /v1/products/:id', 'Tests for DELETE /v1/products/:id'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('401 من غير token، 403 لـ customer', '401 without a token, 403 for a customer'),
+          t('404 لـ id مش موجود، و 400/422 لـ id مش ObjectId صالح', '404 for a missing id, and 400/422 for an invalid ObjectId'),
+          t('204 للـ admin والمنتج يختفي من الـ DB', '204 for an admin and the product disappears from the DB'),
+        ],
+        hints: [t('`new mongoose.Types.ObjectId().toString()` بيديك id صالح مش موجود.', '`new mongoose.Types.ObjectId().toString()` gives a valid but non-existent id.')],
+        solution: {
+          lang: 'javascript',
+          code: `describe('DELETE /v1/products/:id', () => {
+  const create = () => Product.create({ name: 'Bag', priceCents: 5000, category: 'bags' });
+
+  it('401 without token', async () => {
+    const p = await create();
+    await api().delete('/v1/products/' + p.id).expect(401);
+  });
+  it('403 for customer', async () => {
+    const p = await create();
+    const { auth } = await loginAs('customer');
+    await api().delete('/v1/products/' + p.id).set(auth).expect(403);
+  });
+  it('404 for missing product', async () => {
+    const { auth } = await loginAs('admin');
+    await api().delete('/v1/products/' + new mongoose.Types.ObjectId()).set(auth).expect(404);
+  });
+  it('rejects malformed id', async () => {
+    const { auth } = await loginAs('admin');
+    const res = await api().delete('/v1/products/not-an-id').set(auth);
+    expect([400, 422]).toContain(res.status);
+  });
+  it('204 and removed', async () => {
+    const p = await create();
+    const { auth } = await loginAs('admin');
+    await api().delete('/v1/products/' + p.id).set(auth).expect(204);
+    expect(await Product.findById(p.id)).toBeNull();
+  });
+});`,
+        },
+        explanation: t('الـ id المشوه لو مااتعملوش validate هيعمل `CastError` ويرجع 500 — الـ test ده بيكشف المشكلة دي.', 'An unvalidated malformed id triggers a `CastError` and returns 500 — this test exposes that bug.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('إزاي بتختبر Express API؟', 'How do you test an Express API?'),
+        a: t(
+          "Unit tests للـ services والـ pure logic مع fake repositories، و integration tests بـ supertest على `createApp()` مع DB حقيقية معزولة (mongodb-memory-server أو Testcontainers) بتغطي status codes والـ error contract والـ auth والـ validation، والـ external services بتتعمل fake على مستوى الـ adapter. وكام E2E test بـ Playwright للـ flows الحرجة. كله في الـ CI.",
+          "Unit tests for services and pure logic with fake repositories; integration tests with supertest on `createApp()` against a real isolated DB (mongodb-memory-server or Testcontainers) covering status codes, the error contract, auth and validation; external services faked at the adapter level; and a few Playwright E2E tests for critical flows. All in CI.",
+        ),
+        level: 'mid',
+        kind: 'concept',
+      },
+      {
+        q: t('الـ tests بتعدي لوحدها وبتفشل لما تشتغل مع بعض. ليه؟', 'Tests pass individually but fail together. Why?'),
+        a: t(
+          "State مشترك: داتا من test فاضلة في الـ DB، module-level cache، rate limiter counter، أو mocks مارجعتش. الحل: تنظيف الـ DB في `afterEach`، reset للـ stores، `vi.restoreAllMocks()`، وكل test يعمل الداتا بتاعته.",
+          "Shared state: data left in the DB by another test, a module-level cache, a rate-limiter counter, or mocks not restored. Fix: clean the DB in `afterEach`, reset stores, `vi.restoreAllMocks()`, and have each test create its own data.",
+        ),
+        level: 'mid',
+        kind: 'debugging',
+      },
+    ],
+    related: ['express-project-structure', 'express-auth', 'express-validation', 'express-security', 'express-file-uploads', 'testing'],
+    realWorld: [
+      t('فرق كتير بتمنع الـ merge لو أي API test فشل أو الـ coverage نزل عن حد معين.', 'Many teams block merges if any API test fails or coverage drops below a threshold.'),
+      t('mongodb-memory-server بيستخدم في آلاف المشاريع عشان يدي MongoDB حقيقي في الـ CI من غير Docker.', 'mongodb-memory-server is used in thousands of projects to provide real MongoDB in CI without Docker.'),
     ],
   },
 ];

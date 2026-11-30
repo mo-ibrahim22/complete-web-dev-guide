@@ -711,7 +711,7 @@ export class CommentsController {
     ],
     interview: [
       {
-        q: t('Nest Guards vs Laravel Middleware & Policies.', 'Nest guards vs Laravel middleware and policies.'),
+        q: t('قارن الـ Nest Guards بالـ Laravel Middleware و Policies.', 'Nest guards vs Laravel middleware and policies.'),
         a: t('Laravel middleware بيشوف الـ request بس؛ الـ policies بتتنادى بـ `authorize()` على model. Nest guard بيشتغل بعد الـ middleware وعنده `ExecutionContext` (الـ class والـ handler والـ metadata) فيعمل authn و role-based authz بشكل declarative. الـ ownership checks اللي محتاجة الـ entity بتتعمل في الـ service أو CASL لأن مفيش route model binding.', 'Laravel middleware sees only the request; policies are invoked via `authorize()` on a model. A Nest guard runs after middleware with `ExecutionContext` (class, handler, metadata), so it handles authn and role-based authz declaratively. Ownership checks needing the entity happen in the service or CASL, since there is no route model binding.'),
         level: 'mid',
         kind: 'concept',

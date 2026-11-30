@@ -343,4 +343,358 @@ body { background: var(--surface); color: var(--text); }
       t('تطبيقات البنوك بتستخدم clamp للأرقام الكبيرة عشان تبان كويس على أي موبايل.', 'Banking apps use clamp for large figures so they fit any phone.'),
     ],
   },
+
+  // ───────────────────────────────────────────────────────────── 11
+  {
+    id: 'css-transitions-animations',
+    title: t('الـ Transforms والـ Transitions والـ Animations', 'Transforms, Transitions and Animations'),
+    summary: t(
+      'إزاي تحرك وتكبر وتلف العناصر بالـ transform، وتعمل انتقالات ناعمة بالـ transition، وحركات كاملة بالـ @keyframes — وإزاي تخليها سريعة (60fps) ومحترمة للـ accessibility.',
+      'How to move, scale and rotate elements with transform, create smooth state changes with transition, and full motion with @keyframes — while keeping it fast (60fps) and accessible.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 24,
+    group: t('Modern CSS', 'Modern CSS'),
+    prerequisites: ['css-positioning', 'css-variables-functions'],
+    objectives: [
+      t('تستخدم translate و scale و rotate و transform-origin', 'Use translate, scale, rotate and transform-origin'),
+      t('تكتب transitions بـ duration و timing function و delay', 'Write transitions with duration, timing function and delay'),
+      t('تبني animations بالـ @keyframes وتتحكم فيها', 'Build and control @keyframes animations'),
+      t('تفهم ليه transform و opacity أسرع من width و top', 'Understand why transform and opacity are faster than width and top'),
+      t('تحترم prefers-reduced-motion', 'Respect prefers-reduced-motion'),
+    ],
+    sections: [
+      sec('transforms', t('الـ Transforms', 'Transforms'), [
+        p(
+          "الـ `transform` بيغير شكل العنصر **بصرياً بس** من غير ما يأثر على الـ layout: العنصر بيفضل حاجز مكانه الأصلي، وجيرانه مش بيتحركوا. ده بالظبط اللي بيخليه مثالي للـ animations.",
+          '`transform` changes how an element looks **visually only**, without affecting layout: the element keeps its original space and its neighbours do not move. That is exactly what makes it ideal for animation.',
+        ),
+        table(
+          [t('الـ function', 'Function'), t('بتعمل إيه', 'What it does'), t('مثال', 'Example')],
+          ['translate(x, y)', t('تحريك', 'Move'), 'translate(-50%, 10px)'],
+          ['scale(n)', t('تكبير/تصغير', 'Scale up/down'), 'scale(1.05)'],
+          ['rotate(deg)', t('لف', 'Rotate'), 'rotate(45deg)'],
+          ['skew(x, y)', t('ميل', 'Skew'), 'skewX(-10deg)'],
+          ['translate3d / rotateY / perspective', t('3D', '3D'), 'rotateY(180deg)'],
+        ),
+        code('css', `
+          .card:hover {
+            transform: translateY(-4px) scale(1.02);
+          }
+          .icon { transform-origin: center bottom; }
+          .modern {
+            translate: 0 -4px;    /* individual transform properties */
+            scale: 1.02;
+            rotate: 3deg;
+          }
+        `, {
+          notes: [
+            [2, 'الترتيب مهم: الـ functions بتتطبق من اليمين للشمال. `rotate` بعد `translate` غير `translate` بعد `rotate`.', 'Order matters: functions apply right to left. `rotate` then `translate` differs from `translate` then `rotate`.'],
+            [4, '`transform-origin` نقطة الارتكاز. الـ default هو النص.', '`transform-origin` is the pivot point; the default is the centre.'],
+            [6, 'الـ individual properties (مدعومة في كل المتصفحات من 2022) بتسمحلك تغير واحدة من غير ما تمسح التانيين.', 'Individual properties (supported everywhere since 2022) let you change one without overwriting the others.'],
+          ],
+        }),
+        mistake(
+          "`.btn:hover { transform: scale(1.1) }` على عنصر عليه أصلاً `transform: translateX(-50%)` للتوسيط → الـ hover بيمسح الـ translate والعنصر بيقفز. الحل: استخدم `scale: 1.1` كخاصية منفصلة، أو اكتب الاتنين مع بعض.",
+          '`.btn:hover { transform: scale(1.1) }` on an element already using `transform: translateX(-50%)` to centre it → the hover wipes the translate and the element jumps. Fix: use the separate `scale: 1.1` property or write both together.',
+        ),
+      ]),
+      sec('transitions', t('الـ Transitions', 'Transitions'), [
+        p(
+          "الـ **transition** بيقول للمتصفح: \"لما قيمة الخاصية دي تتغير (بـ hover، أو class، أو JS)، متنقلهاش فجأة، اعمل انتقال تدريجي\". محتاج حالتين (من و لـ)، ومش بيشتغل لوحده؛ لازم حاجة تغير القيمة.",
+          'A **transition** tells the browser: "when this property\'s value changes (via hover, a class or JS), do not jump — animate gradually". It needs two states (from and to) and never runs by itself; something must change the value.',
+        ),
+        code('css', `
+          .button {
+            background: #4f46e5;
+            transition: background-color 200ms ease, transform 150ms ease-out;
+          }
+          .button:hover  { background: #4338ca; }
+          .button:active { transform: scale(0.97); }
+        `, {
+          notes: [
+            [3, 'الـ syntax: property duration timing-function delay. ممكن أكتر من واحدة بفصلة.', 'Syntax: property duration timing-function delay. Separate multiple with commas.'],
+          ],
+        }),
+        table(
+          ['timing-function', t('الإحساس', 'Feel'), t('استخدمها لـ', 'Use for')],
+          ['ease (default)', t('بداية سريعة ونهاية هادية', 'Quick start, gentle end'), t('أغلب الحاجات', 'Most things')],
+          ['ease-out', t('بيبدأ سريع ويهدى', 'Starts fast, decelerates'), t('عناصر داخلة الشاشة', 'Elements entering')],
+          ['ease-in', t('بيبدأ بطيء ويسرع', 'Starts slow, accelerates'), t('عناصر خارجة', 'Elements leaving')],
+          ['linear', t('سرعة ثابتة', 'Constant speed'), t('spinners، progress', 'Spinners, progress')],
+          ['cubic-bezier(...)', t('منحنى مخصص', 'Custom curve'), t('حركة فيها "نطة" bounce', 'Springy overshoot')],
+          ['steps(n)', t('قفزات', 'Discrete jumps'), t('sprite animations، typing', 'Sprite animations, typing')],
+        ),
+        playground({
+          title: t('جرب الـ timing functions', 'Try the timing functions'),
+          html: `
+            <div class="track"><div class="ball" style="transition-timing-function: linear">linear</div></div>
+            <div class="track"><div class="ball" style="transition-timing-function: ease">ease</div></div>
+            <div class="track"><div class="ball" style="transition-timing-function: ease-in">ease-in</div></div>
+            <div class="track"><div class="ball" style="transition-timing-function: ease-out">ease-out</div></div>
+            <div class="track"><div class="ball" style="transition-timing-function: cubic-bezier(.34,1.56,.64,1)">bounce</div></div>
+            <button id="go">تحرك</button>
+          `,
+          css: `
+            body { font-family: system-ui; }
+            .track { background: #f1f5f9; margin-bottom: 6px; border-radius: 999px; }
+            .ball { width: 90px; padding: 6px; text-align: center; font-size: 12px; background: #0ea5e9; color: #fff; border-radius: 999px; transition-property: transform; transition-duration: 1s; }
+            .moved .ball { transform: translateX(220px); }
+          `,
+          js: `
+            document.getElementById('go').addEventListener('click', function () {
+              document.body.classList.toggle('moved');
+              console.log('moved:', document.body.classList.contains('moved'));
+            });
+          `,
+        }),
+        h('حاجات مش بتعمل transition', 'Things that do not transition'),
+        ul(
+          ['`display: none` ↔ `block` (تقليدياً). الحل الحديث: `transition-behavior: allow-discrete` مع `@starting-style`.', '`display: none` ↔ `block` (traditionally). The modern fix: `transition-behavior: allow-discrete` with `@starting-style`.'],
+          ['`height: 0` ↔ `height: auto`. البديل: `grid-template-rows: 0fr` ↔ `1fr`، أو `interpolate-size: allow-keywords` في Chrome الحديث.', '`height: 0` ↔ `height: auto`. Workaround: `grid-template-rows: 0fr` ↔ `1fr`, or `interpolate-size: allow-keywords` in recent Chrome.'],
+          ['`background-image` بين gradients (إلا مع `@property`).', '`background-image` between gradients (unless using `@property`).'],
+        ),
+        code('css', `
+          .accordion-body {
+            display: grid;
+            grid-template-rows: 0fr;
+            transition: grid-template-rows 300ms ease;
+          }
+          .accordion.open .accordion-body { grid-template-rows: 1fr; }
+          .accordion-body > .inner { overflow: hidden; }
+        `, {
+          title: t('Accordion بيفتح لـ height: auto', 'An accordion that opens to height: auto'),
+          notes: [[2, 'الـ fr قابلة للـ transition، فبنحرك الصف من 0fr لـ 1fr بدل ما نحرك height.', 'fr values are animatable, so we animate the row from 0fr to 1fr instead of height.']],
+        }),
+      ]),
+      sec('keyframes', t('الـ Animations بالـ @keyframes', 'Animations with @keyframes'), [
+        p(
+          "الـ transition محتاج trigger وحالتين بس. الـ **animation** بتشتغل لوحدها، وممكن يبقى ليها مراحل كتير (`0%`، `50%`، `100%`)، وتتكرر، وتتعكس. بتعرّف الحركة بـ `@keyframes` وتطبقها بخاصية `animation`.",
+          'A transition needs a trigger and only two states. An **animation** runs on its own, can have many stages (`0%`, `50%`, `100%`), repeat and alternate. You define motion with `@keyframes` and apply it with the `animation` property.',
+        ),
+        code('css', `
+          @keyframes pulse {
+            0%, 100% { transform: scale(1);    opacity: 1; }
+            50%      { transform: scale(1.15); opacity: 0.7; }
+          }
+          .live-dot {
+            animation: pulse 1.5s ease-in-out infinite;
+          }
+          .toast {
+            animation: slide-in 300ms ease-out both;
+          }
+          @keyframes slide-in {
+            from { translate: 0 100%; opacity: 0; }
+          }
+        `, {
+          notes: [
+            [7, 'الـ shorthand: name duration timing iteration-count. في كمان direction و fill-mode و delay و play-state.', 'Shorthand: name duration timing iteration-count. There are also direction, fill-mode, delay and play-state.'],
+            [10, '`both` = fill-mode: العنصر ياخد أول frame قبل البداية ويفضل على آخر frame بعد النهاية.', '`both` fill-mode: the element takes the first frame before starting and keeps the last frame after ending.'],
+            [13, 'لو مفيش `to`، المتصفح بيستخدم القيمة الحالية للعنصر كنهاية.', 'With no `to`, the browser uses the element\'s current value as the end.'],
+          ],
+        }),
+        table(
+          [t('الخاصية', 'Property'), t('القيم', 'Values')],
+          ['animation-iteration-count', '1 | 3 | infinite'],
+          ['animation-direction', 'normal | reverse | alternate | alternate-reverse'],
+          ['animation-fill-mode', 'none | forwards | backwards | both'],
+          ['animation-play-state', 'running | paused'],
+          ['animation-delay', t('ممكن تبقى سالبة عشان تبدأ من النص', 'Can be negative to start mid-way')],
+        ),
+        playground({
+          title: t('Loading spinner و skeleton', 'Loading spinner and skeleton'),
+          html: `
+            <div class="spinner" role="status" aria-label="جاري التحميل"></div>
+            <div class="skeleton"><div class="line w80"></div><div class="line w60"></div><div class="line w90"></div></div>
+            <button id="pause">إيقاف / تشغيل</button>
+          `,
+          css: `
+            body { font-family: system-ui; display: grid; gap: 16px; justify-items: start; }
+            .spinner { width: 36px; height: 36px; border: 4px solid #e2e8f0; border-top-color: #4f46e5; border-radius: 50%; animation: spin 0.8s linear infinite; }
+            @keyframes spin { to { rotate: 360deg; } }
+            .skeleton { width: 260px; display: grid; gap: 8px; }
+            .line { height: 12px; border-radius: 6px; background: linear-gradient(90deg, #e2e8f0 25%, #f8fafc 50%, #e2e8f0 75%); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; }
+            .w80 { width: 80%; } .w60 { width: 60%; } .w90 { width: 90%; }
+            @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+            .paused * { animation-play-state: paused; }
+            @media (prefers-reduced-motion: reduce) { .spinner, .line { animation-duration: 3s; } }
+          `,
+          js: `
+            document.getElementById('pause').addEventListener('click', function () {
+              document.body.classList.toggle('paused');
+              console.log('paused:', document.body.classList.contains('paused'));
+            });
+          `,
+        }),
+        table(
+          ['', 'transition', 'animation'],
+          [t('بيبدأ إزاي', 'Trigger'), t('تغيير قيمة (hover، class)', 'A value change (hover, class)'), t('أوتوماتيك أول ما يتطبق', 'Automatic once applied')],
+          [t('عدد الحالات', 'States'), t('اتنين', 'Two'), t('أي عدد keyframes', 'Any number of keyframes')],
+          [t('تكرار', 'Looping'), t('لأ', 'No'), t('أيوه (infinite)', 'Yes (infinite)')],
+          [t('استخدام', 'Use'), t('تفاعلات UI', 'UI interactions'), t('loaders، attention، entrance', 'Loaders, attention, entrances')],
+        ),
+      ]),
+      sec('performance', t('الأداء: ليه transform و opacity؟', 'Performance: why transform and opacity?'), [
+        p(
+          "افتكر الـ rendering pipeline من [[web-browser-rendering]]: **Style → Layout → Paint → Composite**. لو حركت `width` أو `top` أو `margin`، المتصفح لازم يعيد **الـ layout** لكل الصفحة كل frame، وبعدين paint، وده تقيل جداً. لو حركت `transform` أو `opacity`، المتصفح بيعمل **composite بس** على الـ GPU من غير ما يلمس الـ layout ولا الـ paint. عشان توصل لـ 60fps، عندك تقريباً 16ms لكل frame.",
+          'Recall the rendering pipeline from [[web-browser-rendering]]: **Style → Layout → Paint → Composite**. Animating `width`, `top` or `margin` forces the browser to redo **layout** for the page on every frame, then paint — very expensive. Animating `transform` or `opacity` needs **composite only**, on the GPU, without touching layout or paint. To hit 60fps you have roughly 16ms per frame.',
+        ),
+        diagram(`
+          flowchart LR
+            S["Style"] --> L["Layout"] --> P["Paint"] --> C["Composite"]
+            W["width, top, margin"] -.->|"triggers"| L
+            BG["color, background, box-shadow"] -.->|"triggers"| P
+            T["transform, opacity"] -.->|"only"| C
+        `, t('كل ما الخاصية تبدأ من مرحلة متأخرة، كل ما الحركة تبقى أرخص', 'The later the stage a property starts at, the cheaper the animation')),
+        code('css', `
+          /* BAD: layout every frame */
+          .drawer       { left: -300px; transition: left 300ms; }
+          .drawer.open  { left: 0; }
+
+          /* GOOD: composite only */
+          .drawer       { translate: -100% 0; transition: translate 300ms ease-out; }
+          .drawer.open  { translate: 0 0; }
+        `),
+        tip(
+          "`will-change: transform` بيقول للمتصفح يجهز layer للعنصر مقدماً. استخدمه بحساب على عناصر هتتحرك فعلاً، مش على كل حاجة؛ كل layer بتاكل memory، وكمان بيعمل stacking context جديد (افتكر [[css-positioning]]).",
+          '`will-change: transform` tells the browser to prepare a layer in advance. Use it sparingly on elements that will actually animate — each layer costs memory, and it creates a new stacking context (recall [[css-positioning]]).',
+        ),
+      ]),
+      sec('accessibility', t('الـ Accessibility والحركة', 'Accessibility and motion'), [
+        p(
+          "ناس كتير عندهم vestibular disorders والحركة الكبيرة (parallax، zoom، sliding) بتعملهم دوخة حقيقية. أنظمة التشغيل فيها إعداد \"Reduce motion\"، والـ CSS بيقراه بـ `prefers-reduced-motion`.",
+          'Many people have vestibular disorders, and large motion (parallax, zooms, sliding) causes real dizziness. Operating systems offer a "Reduce motion" setting, which CSS reads via `prefers-reduced-motion`.',
+        ),
+        code('css', `
+          @media (prefers-reduced-motion: no-preference) {
+            .hero-title { animation: slide-in 600ms ease-out both; }
+          }
+
+          @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+              animation-duration: 0.01ms !important;
+              animation-iteration-count: 1 !important;
+              transition-duration: 0.01ms !important;
+              scroll-behavior: auto !important;
+            }
+          }
+        `, {
+          notes: [
+            [1, 'الأسلوب الأفضل: الحركة الكبيرة تتضاف بس لو المستخدم مش طالب تقليل.', 'The best approach: add big motion only when the user has no preference.'],
+            [7, 'بنستخدم 0.01ms مش `none` عشان أي JS بيستنى `animationend` يفضل شغال.', 'We use 0.01ms instead of `none` so any JS waiting for `animationend` still fires.'],
+          ],
+        }),
+        best(
+          "Micro-interactions بين 150 و 300ms، والحركات الأكبر لحد 500ms. أي حاجة أطول بتحسس المستخدم إن الموقع بطيء. ومتعملش animation لحاجة بتتكرر كل شوية (زي فتح menu) أطول من 200ms.",
+          'Micro-interactions between 150 and 300ms; larger motion up to 500ms. Anything longer makes the site feel slow. Never animate frequently repeated actions (like opening a menu) for more than 200ms.',
+        ),
+        warn(
+          "WCAG 2.2.2: أي حركة تلقائية بتطول أكتر من 5 ثواني (carousel، marquee) لازم يبقى ليها زرار إيقاف.",
+          'WCAG 2.2.2: any automatic motion lasting more than 5 seconds (carousel, marquee) must have a pause control.',
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('أنهي خاصية الأرخص في الـ animation؟', 'Which property is cheapest to animate?'),
+        options: ['width', 'margin-left', 'transform', 'box-shadow'],
+        answer: 2,
+        explanation: t('transform بتعمل composite بس من غير layout أو paint.', 'transform only triggers compositing, with no layout or paint.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('إيه الفرق الأساسي بين transition و animation؟', 'What is the key difference between transition and animation?'),
+        options: [t('الـ transition محتاج تغيير قيمة يشغله، والـ animation بتشتغل لوحدها بـ keyframes', 'A transition needs a value change to trigger; an animation runs on its own with keyframes'), t('مفيش فرق', 'No difference'), t('الـ animation أبطأ دايماً', 'Animations are always slower'), t('الـ transition بيتكرر', 'Transitions loop')],
+        answer: 0,
+        explanation: t('الـ animation كمان بتدعم أكتر من حالتين والتكرار.', 'Animations also support multiple states and looping.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('`animation-fill-mode: forwards` بيعمل إيه؟', 'What does `animation-fill-mode: forwards` do?'),
+        options: [t('يخلي العنصر على آخر keyframe بعد ما الحركة تخلص', 'Keeps the last keyframe applied after the animation ends'), t('يشغل الحركة لقدام بس', 'Plays forward only'), t('يسرع الحركة', 'Speeds it up'), t('يكررها', 'Repeats it')],
+        answer: 0,
+        explanation: t('من غيره العنصر بيرجع لحالته الأصلية.', 'Without it the element snaps back to its original state.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('ليه `transition: height` من 0 لـ auto مش بيشتغل؟', 'Why does `transition: height` from 0 to auto not work?'),
+        options: [t('auto مش قيمة رقمية تتعمل لها interpolation', 'auto is not a numeric value to interpolate'), t('height مش مدعومة', 'height is unsupported'), t('لازم ms', 'Needs ms'), t('لازم will-change', 'Needs will-change')],
+        answer: 0,
+        explanation: t('استخدم grid-template-rows 0fr → 1fr أو interpolate-size.', 'Use grid-template-rows 0fr → 1fr or interpolate-size.'),
+        difficulty: 'advanced',
+      },
+    ],
+    exercises: [
+      {
+        title: t('زرار "أضف للسلة" بتفاعل كامل', 'An "Add to cart" button with full feedback'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('hover: يطلع لفوق 2px وظله يكبر.', 'Hover: lifts 2px and its shadow grows.'),
+          t('active: يصغر لـ 0.97.', 'Active: scales to 0.97.'),
+          t('class `.added`: أيقونة صح تظهر بـ animation pop مرة واحدة.', 'Class `.added`: a check icon appears with a one-time pop animation.'),
+          t('كل ده يتلغي مع prefers-reduced-motion.', 'All motion is removed under prefers-reduced-motion.'),
+          t('متحركش غير transform و opacity (والظل في transition بس).', 'Animate only transform and opacity (shadow via transition only).'),
+        ],
+        solution: {
+          lang: 'css',
+          code: `.cart-btn {
+  transition: translate 150ms ease-out, scale 100ms ease-out, box-shadow 150ms ease-out;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.15);
+}
+.cart-btn:hover  { translate: 0 -2px; box-shadow: 0 6px 16px rgb(0 0 0 / 0.18); }
+.cart-btn:active { scale: 0.97; }
+
+.cart-btn .check { opacity: 0; display: inline-block; }
+.cart-btn.added .check { animation: pop 300ms cubic-bezier(.34, 1.56, .64, 1) forwards; }
+
+@keyframes pop {
+  0%   { opacity: 0; transform: scale(0.4); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cart-btn, .cart-btn .check { transition: none; animation: none; }
+  .cart-btn.added .check { opacity: 1; }
+  .cart-btn:hover { translate: none; }
+}`,
+        },
+        explanation: t('استخدمنا translate و scale المنفصلين عشان hover و active ميمسحوش بعض. forwards بيخلي الأيقونة ظاهرة بعد الـ pop. ومع reduced motion الأيقونة بتظهر فوراً من غير حركة.', 'Separate translate and scale stop hover and active from overwriting each other. forwards keeps the icon visible after the pop. Under reduced motion the icon simply appears.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('ليه بننصح بـ animate لـ transform و opacity بس؟', 'Why do we recommend animating only transform and opacity?'),
+        a: t(
+          'لأنهم بيتنفذوا في مرحلة الـ composite على الـ GPU من غير ما المتصفح يعيد الـ layout أو الـ paint. خصائص زي width و top بتعمل layout لكل frame، وده بيسبب jank وبيقع تحت 60fps خصوصاً على موبايلات ضعيفة.',
+          'They run in the composite stage on the GPU without re-running layout or paint. Properties like width and top trigger layout on every frame, causing jank and dropping below 60fps, especially on weak phones.',
+        ),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('إزاي تعمل animation لعنصر بيظهر من display: none؟', 'How do you animate an element appearing from display: none?'),
+        a: t(
+          'تقليدياً: نستخدم opacity/visibility بدل display، أو نشيل الـ display في JS وبعد frame نضيف class. الحديث: `@starting-style` بيحدد القيم اللي العنصر يبدأ منها أول ما يتعرض، و `transition-behavior: allow-discrete` بيسمح لـ display يتأخر لحد ما الـ transition يخلص.',
+          'Traditionally: use opacity/visibility instead of display, or remove display in JS and add a class one frame later. Modern: `@starting-style` defines the starting values when an element first renders, and `transition-behavior: allow-discrete` lets display flip after the transition finishes.',
+        ),
+        level: 'mid',
+        kind: 'concept',
+      },
+      {
+        q: t('إيه هو prefers-reduced-motion وإزاي تتعامل معاه؟', 'What is prefers-reduced-motion and how do you handle it?'),
+        a: t(
+          'media feature بتقرا إعداد "تقليل الحركة" من نظام التشغيل. أفضل أسلوب إن الحركات الكبيرة تتضاف جوه `(prefers-reduced-motion: no-preference)`، ونسيب feedback بسيط زي تغيير اللون. وفي JS نقدر نقراه بـ `matchMedia`.',
+          'A media feature that reads the OS "reduce motion" setting. Best practice: add large motion only inside `(prefers-reduced-motion: no-preference)`, keeping simple feedback like colour changes. In JS, read it via `matchMedia`.',
+        ),
+        level: 'junior',
+        kind: 'concept',
+      },
+    ],
+    related: ['css-positioning', 'css-variables-functions', 'web-browser-rendering', 'html-accessibility', 'fe-arch'],
+    realWorld: [
+      t('الـ skeleton loaders في Facebook و LinkedIn = shimmer animation على background-position.', 'Skeleton loaders on Facebook and LinkedIn = a shimmer animation on background-position.'),
+      t('الـ side drawers في تطبيقات الموبايل بتتحرك بـ translate عشان تفضل 60fps.', 'Side drawers in mobile web apps move with translate to stay at 60fps.'),
+      t('مكتبات زي Framer Motion و Angular Animations بتبني فوق نفس المبادئ دي.', 'Libraries such as Framer Motion and Angular Animations build on the same principles.'),
+    ],
+  },
 ];

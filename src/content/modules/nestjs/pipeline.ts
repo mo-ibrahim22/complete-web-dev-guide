@@ -845,6 +845,303 @@ export class ApiKeyGuard implements CanActivate {
       t('B2B APIs: API key guard للـ partners و JWT guard للـ users على نفس التطبيق.', 'B2B APIs: an API key guard for partners and a JWT guard for users in the same app.'),
     ],
   },
+
+  // ─────────────────────────────────────────────────────────────── 4
+  {
+    id: 'nestjs-interceptors',
+    title: t('الـ Interceptors: CallHandler و RxJS و Logging و Transform و Caching', 'Interceptors: CallHandler, RxJS, Logging, Transform, Caching'),
+    summary: t(
+      'الـ interceptor بيلف الـ handler من الناحيتين: يقدر يشتغل قبله، ويعدل أو يستبدل النتيجة بعده باستخدام RxJS operators. هنعمل logging بالوقت، response envelope، serialization، timeout، و caching.',
+      'An interceptor wraps the handler on both sides: it can act before it and modify or replace the result after it using RxJS operators. We build timed logging, a response envelope, serialization, timeouts, and caching.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 20,
+    group: G,
+    prerequisites: ['nestjs-request-pipeline'],
+    objectives: [
+      t('تفهم `CallHandler.handle()` كـ Observable للـ handler', 'Understand `CallHandler.handle()` as an Observable of the handler'),
+      t('تستخدم `tap` و `map` و `catchError` و `timeout` في interceptors', 'Use `tap`, `map`, `catchError`, and `timeout` in interceptors'),
+      t('تعمل response envelope و serialization بـ `ClassSerializerInterceptor`', 'Build a response envelope and serialization with `ClassSerializerInterceptor`'),
+      t('تعمل short-circuit للـ handler (caching)', 'Short-circuit the handler (caching)'),
+    ],
+    sections: [
+      sec('what', t('الـ Interceptor بيشتغل إزاي؟', 'How does an interceptor work?'), [
+        p(
+          'الـ interceptor بيعمل implement لـ `NestInterceptor` وفيه `intercept(context, next)`. الـ `next.handle()` بيرجع **Observable** بيمثل تنفيذ باقي السلسلة (الـ interceptors الجوه + الـ pipes + الـ handler). لو مانديتش `handle()` الـ handler مش هيتنفذ خالص. أي كود قبل `handle()` = "قبل"، وأي operator على الـ stream = "بعد". مستوحى من الـ Aspect-Oriented Programming.',
+          'An interceptor implements `NestInterceptor` with `intercept(context, next)`. `next.handle()` returns an **Observable** representing the rest of the chain (inner interceptors + pipes + handler). If you never call `handle()`, the handler never runs. Code before `handle()` = "before", operators on the stream = "after". Inspired by Aspect-Oriented Programming.',
+        ),
+        diagram(`
+          sequenceDiagram
+            participant C as Client
+            participant I as LoggingInterceptor
+            participant H as Pipes + Handler
+            C->>I: request
+            I->>I: start = Date.now()
+            I->>H: next.handle()
+            H-->>I: Observable emits result
+            I->>I: tap: log duration
+            I-->>C: response
+        `),
+        info(
+          'حتى لو الـ handler بيرجع Promise أو قيمة عادية، Nest بيحوله Observable عشان الـ interceptors تشتغل بنفس الأسلوب.',
+          'Even if the handler returns a Promise or a plain value, Nest converts it to an Observable so interceptors work uniformly.',
+        ),
+      ]),
+      sec('logging', t('Logging و timing', 'Logging and timing'), [
+        code('typescript', `
+          @Injectable()
+          export class LoggingInterceptor implements NestInterceptor {
+            private readonly logger = new Logger('HTTP');
+
+            intercept(ctx: ExecutionContext, next: CallHandler): Observable<unknown> {
+              if (ctx.getType() !== 'http') return next.handle();
+              const req = ctx.switchToHttp().getRequest<Request>();
+              const start = performance.now();
+              const handler = ctx.getClass().name + '.' + ctx.getHandler().name;
+
+              return next.handle().pipe(
+                tap({
+                  next: () => {
+                    const res = ctx.switchToHttp().getResponse<Response>();
+                    this.logger.log(req.method + ' ' + req.originalUrl + ' ' + res.statusCode + ' ' + (performance.now() - start).toFixed(1) + 'ms ' + handler);
+                  },
+                  error: (err) => {
+                    this.logger.warn(req.method + ' ' + req.originalUrl + ' failed: ' + err.message + ' ' + (performance.now() - start).toFixed(1) + 'ms');
+                  },
+                }),
+              );
+            }
+          }
+        `, {
+          notes: [
+            [9, 'الـ interceptor (بعكس الـ middleware) يعرف اسم الـ controller والـ method.', 'Unlike middleware, an interceptor knows the controller and method names.'],
+            [12, '`tap` بيراقب من غير ما يغير القيمة.', '`tap` observes without changing the value.'],
+            [17, 'الـ `error` callback بيشوف الـ exception قبل ما توصل للـ filter.', 'The `error` callback sees the exception before it reaches the filter.'],
+          ],
+          output: `
+            [HTTP] GET /orders/7 200 12.4ms OrdersController.findOne
+            [HTTP] POST /orders failed: Insufficient stock 8.1ms
+          `,
+        }),
+      ]),
+      sec('transform', t('Response transform و serialization', 'Response transform and serialization'), [
+        p(
+          'كتير من الفرق بتوحد شكل الـ response: `{ data, meta }`. بدل ما كل handler يعمل كده بإيده، interceptor واحد بـ `map`:',
+          'Many teams standardize the response shape: `{ data, meta }`. Instead of every handler doing it, one interceptor with `map`:',
+        ),
+        code('typescript', `
+          export interface Envelope<T> { data: T; meta: { requestId: string; timestamp: string } }
+
+          @Injectable()
+          export class EnvelopeInterceptor<T> implements NestInterceptor<T, Envelope<T>> {
+            intercept(ctx: ExecutionContext, next: CallHandler<T>): Observable<Envelope<T>> {
+              const req = ctx.switchToHttp().getRequest<Request>();
+              return next.handle().pipe(
+                map((data) => ({
+                  data,
+                  meta: { requestId: String(req.headers['x-request-id'] ?? ''), timestamp: new Date().toISOString() },
+                })),
+              );
+            }
+          }
+        `, {
+          output: `
+            GET /products/1
+            → { "data": { "id": 1, "title": "Mug" }, "meta": { "requestId": "a1b2…", "timestamp": "2026-11-30T10:00:00.000Z" } }
+          `,
+        }),
+        p(
+          'الـ `ClassSerializerInterceptor` المدمج بيطبق `instanceToPlain()` من class-transformer على النتيجة، فالـ `@Exclude()` و `@Expose()` و `@Transform()` على الـ entity/response DTO بيشتغلوا. ده بيمنع تسريب `passwordHash`.',
+          'The built-in `ClassSerializerInterceptor` applies class-transformer\'s `instanceToPlain()` to the result, so `@Exclude()`, `@Expose()`, and `@Transform()` on the entity/response DTO take effect. It prevents leaking `passwordHash`.',
+        ),
+        code('typescript', `
+          export class UserResponse {
+            id: number;
+            email: string;
+            @Exclude() passwordHash: string;
+            @Expose({ groups: ['admin'] }) lastLoginIp: string;
+            @Expose() get displayName() { return this.email.split('@')[0]; }
+
+            constructor(partial: Partial<UserResponse>) { Object.assign(this, partial); }
+          }
+
+          @Controller('users')
+          @UseInterceptors(ClassSerializerInterceptor)
+          export class UsersController {
+            @Get(':id')
+            @SerializeOptions({ groups: ['user'] })
+            async findOne(@Param('id', ParseIntPipe) id: number) {
+              return new UserResponse(await this.users.findOne(id));
+            }
+          }
+        `, {
+          notes: [
+            [4, 'مش هيظهر في الـ JSON أبدًا.', 'Never appears in the JSON.'],
+            [5, 'بيظهر بس لو الـ groups فيها `admin`.', 'Only appears when groups include `admin`.'],
+            [17, 'لازم ترجع **instance** — الـ plain object من الـ ORM ممكن مايبقاش instance من الـ class ده.', 'You must return an **instance** — a plain ORM object may not be an instance of this class.'],
+          ],
+        }),
+        mistake(
+          'ترجع plain object (`{ ...user }` أو نتيجة Prisma) وتستنى إن `@Exclude` يشتغل. class-transformer بيقرا الـ metadata من الـ prototype، والـ plain object مالوش prototype الـ class. لف النتيجة في `new UserResponse(...)` أو `plainToInstance`.',
+          'Returning a plain object (`{ ...user }` or a Prisma result) and expecting `@Exclude` to work. class-transformer reads metadata from the prototype, which a plain object lacks. Wrap results with `new UserResponse(...)` or `plainToInstance`.',
+        ),
+      ]),
+      sec('errors-timeout', t('Timeouts و تحويل الأخطاء', 'Timeouts and error mapping'), [
+        code('typescript', `
+          @Injectable()
+          export class TimeoutInterceptor implements NestInterceptor {
+            constructor(private readonly reflector: Reflector) {}
+
+            intercept(ctx: ExecutionContext, next: CallHandler) {
+              const ms = this.reflector.get<number>('timeout', ctx.getHandler()) ?? 5000;
+              return next.handle().pipe(
+                timeout(ms),
+                catchError((err) =>
+                  err instanceof TimeoutError
+                    ? throwError(() => new RequestTimeoutException('Took longer than ' + ms + 'ms'))
+                    : throwError(() => err),
+                ),
+              );
+            }
+          }
+
+          export const Timeout = (ms: number) => SetMetadata('timeout', ms);
+
+          @Get('report')
+          @Timeout(30_000)
+          generate() { return this.reports.heavy(); }
+        `, {
+          notes: [
+            [8, '`timeout` من RxJS بيعمل error لو مفيش قيمة طلعت في الوقت ده.', 'RxJS `timeout` errors if no value is emitted within the window.'],
+            [11, 'بنحول `TimeoutError` لـ 408 والباقي بيعدي للـ filter زي ما هو.', 'We map `TimeoutError` to 408 and let everything else through to the filter.'],
+          ],
+        }),
+        warn(
+          'الـ timeout بيقطع الـ response بس — الـ query أو الشغل اللي في الخلفية لسه شغال. للعمليات التقيلة استخدم `AbortSignal` توصله للـ DB driver أو انقلها لـ queue.',
+          'A timeout only cuts the response — the query or background work keeps running. For heavy operations pass an `AbortSignal` to the DB driver or move the work to a queue.',
+        ),
+      ]),
+      sec('caching', t('Short-circuit: الـ caching', 'Short-circuiting: caching'), [
+        p(
+          'الـ interceptor يقدر **مايناديش** `next.handle()` ويرجع `of(cached)` — كده الـ pipes والـ handler مش هيتنفذوا خالص. ده اللي `CacheInterceptor` من `@nestjs/cache-manager` بيعمله (اتشرح في [[nestjs-advanced-health-cache-schedule]]). نسخة مبسطة:',
+          'An interceptor may **skip** `next.handle()` and return `of(cached)` — pipes and the handler never run. That is what `CacheInterceptor` from `@nestjs/cache-manager` does (covered in [[nestjs-advanced-health-cache-schedule]]). A simplified version:',
+        ),
+        code('typescript', `
+          @Injectable()
+          export class SimpleCacheInterceptor implements NestInterceptor {
+            constructor(@Inject(CACHE_MANAGER) private readonly cache: Cache) {}
+
+            async intercept(ctx: ExecutionContext, next: CallHandler): Promise<Observable<unknown>> {
+              const req = ctx.switchToHttp().getRequest<Request>();
+              if (req.method !== 'GET') return next.handle();
+
+              const key = 'http:' + req.originalUrl;
+              const hit = await this.cache.get(key);
+              if (hit !== undefined && hit !== null) return of(hit);
+
+              return next.handle().pipe(tap((body) => void this.cache.set(key, body, 60_000)));
+            }
+          }
+        `, {
+          notes: [
+            [5, '`intercept` ممكن تبقى async وترجع `Promise<Observable>`.', '`intercept` may be async and return `Promise<Observable>`.'],
+            [11, 'cache hit: الـ handler مش بيتنفذ.', 'Cache hit: the handler is skipped.'],
+          ],
+        }),
+        warn(
+          'ما تعملش cache لـ endpoints بتعتمد على المستخدم (`/me`) بـ key فيه الـ URL بس — هتسرب داتا مستخدم لمستخدم تاني. ضيف الـ user id للـ key أو ماتعملش cache.',
+          'Never cache user-dependent endpoints (`/me`) with a URL-only key — you will leak one user\'s data to another. Include the user id in the key or do not cache.',
+        ),
+        table(
+          [t('الاستخدام', 'Use case'), t('الـ RxJS operator', 'RxJS operator')],
+          [t('logging/metrics', 'Logging/metrics'), 'tap'],
+          [t('تغيير شكل الـ response', 'Reshape the response'), 'map'],
+          [t('تحويل الأخطاء', 'Map errors'), 'catchError + throwError'],
+          [t('حد زمني', 'Time limit'), 'timeout'],
+          [t('إعادة محاولة (بحذر، للـ idempotent بس)', 'Retry (carefully, idempotent only)'), 'retry({ count, delay })'],
+          [t('cache / short-circuit', 'Cache / short-circuit'), t('`of(value)` من غير `handle()`', '`of(value)` without `handle()`')],
+        ),
+        best(
+          'الـ interceptors مكانها الحاجات اللي بتلف **كل** الـ handlers بنفس الشكل. لو لقيت interceptor فيه `if (handler === \'x\')` كتير، يبقى المنطق ده مكانه الـ service.',
+          'Interceptors suit concerns that wrap **all** handlers uniformly. If an interceptor fills up with `if (handler === \'x\')`, that logic belongs in the service.',
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('إيه اللي يحصل لو الـ interceptor رجع `of(42)` من غير `next.handle()`؟', 'What happens if an interceptor returns `of(42)` without calling `next.handle()`?'),
+        options: [t('error', 'An error'), t('الـ response = 42 والـ handler مايتنفذش', 'The response is 42 and the handler never runs'), t('الـ handler بيتنفذ والنتيجة 42', 'The handler runs and the result is 42'), t('timeout', 'A timeout')],
+        answer: 1,
+        explanation: t('ده الـ short-circuit اللي الـ caching بيعتمد عليه.', 'That is the short-circuit caching relies on.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('أنهي operator تستخدمه عشان تلف الـ response في `{ data }`؟', 'Which operator wraps the response in `{ data }`?'),
+        options: ['tap', 'map', 'catchError', 'timeout'],
+        answer: 1,
+        explanation: t('`map` بيغير القيمة؛ `tap` بيراقب بس.', '`map` changes the value; `tap` only observes.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('ليه `@Exclude()` مش شغال مع نتيجة Prisma؟', 'Why does `@Exclude()` not work on a Prisma result?'),
+        options: [t('Prisma بيشيله', 'Prisma strips it'), t('النتيجة plain object مش instance من الـ class', 'The result is a plain object, not a class instance'), t('لازم `whitelist`', '`whitelist` is required'), t('بيشتغل عادي', 'It works fine')],
+        answer: 1,
+        explanation: t('لازم instance عشان الـ metadata.', 'An instance is needed for the metadata.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Deprecation interceptor', 'A deprecation interceptor'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('`@Deprecated(\'2027-01-01\')` decorator على أي endpoint', 'A `@Deprecated(\'2027-01-01\')` decorator for any endpoint'),
+          t('الـ interceptor يضيف headers `Deprecation: true` و `Sunset: <date>` ويسجل warning', 'The interceptor adds `Deprecation: true` and `Sunset: <date>` headers and logs a warning'),
+        ],
+        solution: {
+          lang: 'typescript',
+          code: `export const Deprecated = Reflector.createDecorator<string>();
+
+@Injectable()
+export class DeprecationInterceptor implements NestInterceptor {
+  private readonly logger = new Logger('Deprecation');
+  constructor(private readonly reflector: Reflector) {}
+
+  intercept(ctx: ExecutionContext, next: CallHandler) {
+    const sunset = this.reflector.getAllAndOverride(Deprecated, [ctx.getHandler(), ctx.getClass()]);
+    if (!sunset) return next.handle();
+    const http = ctx.switchToHttp();
+    const res = http.getResponse<Response>();
+    res.setHeader('Deprecation', 'true');
+    res.setHeader('Sunset', new Date(sunset).toUTCString());
+    this.logger.warn('Deprecated endpoint hit: ' + http.getRequest<Request>().originalUrl);
+    return next.handle();
+  }
+}`,
+        },
+        explanation: t('الـ headers بتتحط "قبل" عشان تظهر حتى لو الـ handler رمى exception.', 'Headers are set in the "before" phase so they appear even if the handler throws.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('إيه الفرق بين interceptor و middleware؟', 'What is the difference between an interceptor and middleware?'),
+        a: t('الـ middleware بيتنفذ قبل الـ routing ومابيشوفش الـ response value ولا الـ handler. الـ interceptor بيلف الـ handler بـ Observable، يعرف الـ handler والـ metadata، ويقدر يعدل/يستبدل النتيجة، يعمل timing، أو يعمل short-circuit — وبيشتغل على WS و RPC كمان.', 'Middleware runs before routing and sees neither the response value nor the handler. An interceptor wraps the handler as an Observable, knows the handler and metadata, and can modify/replace the result, time it, or short-circuit — and it works on WS and RPC too.'),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('ليه Nest بيستخدم RxJS في الـ interceptors؟', 'Why does Nest use RxJS in interceptors?'),
+        a: t('عشان الـ handler ممكن يرجع قيمة أو Promise أو stream (SSE/microservices)، والـ Observable بيوحدهم. والـ operators (`map`، `timeout`، `retry`، `catchError`) بتخلي الـ cross-cutting logic composable من غير callbacks متداخلة.', 'Because a handler may return a value, a Promise, or a stream (SSE/microservices), and the Observable unifies them. Operators (`map`, `timeout`, `retry`, `catchError`) make cross-cutting logic composable without nested callbacks.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+    ],
+    related: ['nestjs-request-pipeline', 'nestjs-pipes-exception-filters', 'nestjs-advanced-health-cache-schedule', 'nestjs-advanced-logging-swagger'],
+    realWorld: [
+      t('Public APIs بتستخدم envelope interceptor عشان كل response فيه `requestId` للـ debugging.', 'Public APIs use an envelope interceptor so every response carries a `requestId` for debugging.'),
+      t('Metrics لـ Prometheus: interceptor بيسجل الـ latency لكل route في histogram.', 'Prometheus metrics: an interceptor records per-route latency in a histogram.'),
+    ],
+  },
 ];
 
 export default lessons;

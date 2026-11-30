@@ -236,10 +236,10 @@ const lesson: Lesson = {
         ["Production: React static على CDN، Laravel ورا Nginx + PHP-FPM، والاتنين subdomains لنفس الـ domain.", "Production: React static on a CDN, Laravel behind Nginx + PHP-FPM, both as subdomains of one domain."],
       ),
       ol(
-        ["`GET /sanctum/csrf-cookie`", "`GET /sanctum/csrf-cookie`"],
-        ["`POST /login`", "`POST /login`"],
+        ["هات الـ CSRF cookie: `GET /sanctum/csrf-cookie`", "Fetch the CSRF cookie: `GET /sanctum/csrf-cookie`"],
+        ["اعمل login: `POST /login`", "Log in: `POST /login`"],
         ["`GET /api/user` لتحميل المستخدم", "`GET /api/user` to load the user"],
-        ["`POST /logout` + `queryClient.clear()`", "`POST /logout` + `queryClient.clear()`"],
+        ["الخروج: `POST /logout` + `queryClient.clear()`", "Log out: `POST /logout` + `queryClient.clear()`"],
       ),
     ]),
   ],

@@ -346,7 +346,7 @@ const lesson: Lesson = {
       title: t('صمم REST API لنظام حجز عيادة', 'Design a REST API for a clinic booking system'),
       difficulty: 'beginner',
       requirements: [
-        t('Resources: doctors, slots, appointments', 'Resources: doctors, slots, appointments'),
+        t('الـ Resources هي: doctors و slots و appointments', 'Resources: doctors, slots, appointments'),
         t('اعرض المواعيد المتاحة لدكتور، احجز موعد، الغي موعد، اعرض مواعيدي', 'List a doctor\'s available slots, book, cancel, list my appointments'),
         t('حدد الـ method والـ URL والـ status code للنجاح ولحالة الموعد محجوز بالفعل', 'Specify method, URL and status for success and for an already-booked slot'),
       ],

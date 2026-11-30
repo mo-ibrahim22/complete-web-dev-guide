@@ -10,6 +10,7 @@ import advanced from './laravel/advanced';
 import advancedServices from './laravel/advanced-services';
 import architecture from './laravel/architecture';
 import security from './laravel/security';
+import performance from './laravel/performance';
 import deployment from './laravel/deployment';
 import projectsA from './laravel/projects-a';
 import projectsB from './laravel/projects-b';
@@ -29,6 +30,7 @@ const mod: ModuleContent = {
     ...advancedServices,
     ...architecture,
     ...security,
+    ...performance,
     ...deployment,
     ...projectsA,
     ...projectsB,

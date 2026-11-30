@@ -236,5 +236,241 @@ git log --oneline --graph main..feature` },
       t('VS Code و JetBrains فيهم 3-way merge editor بيعرض الـ base والجانبين والنتيجة.', 'VS Code and JetBrains ship a 3-way merge editor showing base, both sides and the result.'),
     ],
   },
+  {
+    id: 'git-remotes-pull-requests',
+    title: t('الـ Remotes والـ Pull Requests والـ Code Review', 'Remotes, Pull Requests and Code Review'),
+    summary: t(
+      'إزاي الـ remotes والـ remote-tracking branches شغالين، الفرق بين fetch و pull و push، دورة حياة الـ Pull Request على GitHub، وإزاي تكتب PR كويس وتعمل code review محترم.',
+      'How remotes and remote-tracking branches work, fetch vs pull vs push, the GitHub Pull Request lifecycle, and how to write a good PR and give a respectful code review.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 20,
+    prerequisites: ['git-branches', 'git-merge-rebase'],
+    objectives: [
+      t('تفهم `origin/main` وعلاقته بـ `main` المحلي', 'Understand `origin/main` and how it relates to local `main`'),
+      t('تستخدم fetch و pull و push بأمان (بما فيه `--force-with-lease`)', 'Use fetch, pull and push safely (including `--force-with-lease`)'),
+      t('تفتح PR صغير وواضح وتتعامل مع الـ review feedback', 'Open a small, clear PR and handle review feedback'),
+      t('تعمل code review بيركز على الحاجات المهمة', 'Give code reviews that focus on what matters'),
+    ],
+    sections: [
+      sec('remotes', t('الـ Remotes و remote-tracking branches', 'Remotes and remote-tracking branches'), [
+        p(
+          "الـ remote ببساطة **اسم مختصر لـ URL** لنسخة تانية من الـ repo (غالبًا على GitHub). لما تعمل `clone` بيتعمل remote اسمه `origin`. الـ `origin/main` هو **remote-tracking branch**: صورة محلية لآخر حاجة **شفتها** من `main` على السيرفر وقت آخر `fetch`. مش live! لو زميلك عمل push دلوقتي، `origin/main` عندك مش هيتغير لحد ما تعمل fetch.",
+          'A remote is simply a **short name for the URL** of another copy of the repo (usually on GitHub). `clone` creates a remote called `origin`. `origin/main` is a **remote-tracking branch**: a local snapshot of what you last **saw** of `main` on the server at your last `fetch`. It is not live! If a teammate pushes now, your `origin/main` does not move until you fetch.',
+        ),
+        diagram(`
+          flowchart LR
+            subgraph Server["GitHub: origin"]
+              RM["main"]
+            end
+            subgraph Local["Your machine"]
+              OM["origin/main - remote-tracking"]
+              LM["main - local branch"]
+              WD["Working directory"]
+            end
+            RM -- "git fetch" --> OM
+            OM -- "git merge / rebase" --> LM
+            LM -- "git push" --> RM
+            LM --> WD
+        `, t('`pull` = `fetch` + `merge` (أو `rebase`).', '`pull` = `fetch` + `merge` (or `rebase`).')),
+        code('bash', `
+          git remote -v                          # list remotes
+          git remote add upstream https://github.com/org/project.git   # for forks
+          git fetch --prune                      # update origin/*, delete stale ones
+          git status                             # "Your branch is behind 'origin/main' by 3 commits"
+          git log --oneline main..origin/main    # what will I get?
+          git pull --rebase                      # fetch + rebase my local commits on top
+          git push -u origin feature/login       # first push: set upstream
+        `, {
+          notes: [
+            ['3', '`fetch` آمن 100% — مش بيلمس الـ working directory ولا الـ branches بتاعتك.', '`fetch` is 100% safe — it never touches your working directory or branches.'],
+            ['6', '`--rebase` بيمنع merge commits مالهاش لازمة زي "Merge branch main of github.com/...".', '`--rebase` avoids pointless merge commits like "Merge branch main of github.com/...".'],
+            ['7', '`-u` بيربط الـ branch بالـ remote، فبعد كده `git push` و `git pull` من غير arguments.', '`-u` links the branch to the remote, so later `git push` and `git pull` need no arguments.'],
+          ],
+        }),
+        tip(
+          'اعمل `git config --global pull.rebase true` و `git config --global fetch.prune true` مرة واحدة وارتاح.',
+          'Set `git config --global pull.rebase true` and `git config --global fetch.prune true` once and forget about it.',
+        ),
+      ]),
+      sec('push-safety', t('Push و force push بأمان', 'Pushing and force-pushing safely'), [
+        p(
+          "لو الـ remote فيه commits انت ماعندكش، الـ push بيترفض (`rejected — fetch first`). Git بيحميك من إنك تمسح شغل حد. بعد ما تعمل rebase لـ branch اتعمله push قبل كده، لازم force push لأن الـ hashes اتغيرت. **ماتستخدمش `--force`**؛ استخدم `--force-with-lease`: بيرفض لو حد ضاف commits على الـ remote من ساعة ما عملت fetch.",
+          'If the remote has commits you lack, the push is rejected (`rejected — fetch first`). Git protects you from erasing someone\'s work. After rebasing a branch you already pushed, you must force push because hashes changed. **Do not use `--force`**; use `--force-with-lease`: it refuses if someone added commits to the remote since your last fetch.',
+        ),
+        code('bash', `
+          git rebase origin/main
+          git push --force-with-lease        # safe: fails if the remote moved unexpectedly
+        `),
+        warn(
+          'عمرك ما تعمل force push على `main` أو أي branch مشترك. فعّل **branch protection** على GitHub: ممنوع force push، لازم PR، لازم reviews و CI أخضر.',
+          'Never force push to `main` or any shared branch. Enable GitHub **branch protection**: no force pushes, PR required, reviews and green CI required.',
+        ),
+      ]),
+      sec('pull-requests', t('الـ Pull Request', 'The pull request'), [
+        p(
+          "الـ PR (في GitLab اسمه Merge Request) مش feature في Git — ده feature في GitHub. هو طلب: \"راجعوا الـ branch ده وادمجوه في main\". بيجمع الـ diff، الـ discussion، الـ CI checks، والـ approvals في مكان واحد. الـ PR الكويس **صغير** (< 400 سطر تقريبًا)، **بيعمل حاجة واحدة**، وليه وصف بيشرح **ليه** مش بس **إيه**.",
+          'A PR (Merge Request in GitLab) is not a Git feature — it is a GitHub feature. It is a request: "review this branch and merge it into main". It gathers the diff, discussion, CI checks and approvals in one place. A good PR is **small** (roughly < 400 lines), **does one thing**, and has a description explaining **why**, not just **what**.',
+        ),
+        code('text', `
+          ## What
+          Add coupon codes to checkout (percent and fixed amount).
+
+          ## Why
+          Marketing campaign on Dec 1 needs coupons. Closes #482.
+
+          ## How
+          - New CouponService validates code + expiry
+          - Discount applied before tax (confirmed with finance)
+
+          ## Testing
+          - Unit tests for CouponService (12 cases)
+          - Manually tested expired / invalid / stacked coupons
+
+          ## Screenshots
+          (before / after of the checkout summary)
+        `),
+        code('bash', `
+          # GitHub CLI
+          gh pr create --fill --draft          # draft while still working
+          gh pr checks                         # CI status
+          gh pr ready                          # mark ready for review
+          gh pr checkout 482                   # check out someone's PR locally to test it
+          gh pr merge --squash --delete-branch
+        `),
+        table(
+          [t('طريقة الـ merge', 'Merge method'), t('الـ history', 'History'), t('مناسبة لـ', 'Good for')],
+          ['Merge commit', t('بيحافظ على كل commits + merge commit', 'Keeps every commit + a merge commit'), t('branches طويلة commits بتاعتها نضيفة', 'Long branches with clean commits')],
+          ['Squash and merge', t('commit واحد لكل PR', 'One commit per PR'), t('أغلب الفرق؛ main نضيف', 'Most teams; a clean main')],
+          ['Rebase and merge', t('commits خطية من غير merge commit', 'Linear commits, no merge commit'), t('commits atomic ومتراجعة كويس', 'Atomic, well-curated commits')],
+        ),
+      ]),
+      sec('code-review', t('الـ Code Review', 'Code review'), [
+        h('للـ reviewer', 'For the reviewer'),
+        ul(
+          ['ابدأ بالصورة الكبيرة: التصميم صح؟ ده المكان الصح للكود؟ وبعدين التفاصيل.', 'Start with the big picture: is the design right? Is this the right place for the code? Then details.'],
+          ['ركز على: correctness، security، edge cases، tests، readability. سيب الـ formatting للـ linter.', 'Focus on correctness, security, edge cases, tests and readability. Leave formatting to the linter.'],
+          ['اسأل بدل ما تأمر: "إيه رأيك لو استخدمنا Map هنا؟" أحسن من "غيّر ده".', 'Ask rather than order: "What do you think about a Map here?" beats "Change this".'],
+          ['وضّح الأهمية: `nit:` للحاجات الصغيرة الاختيارية، و blocking للي لازم يتغير.', 'Signal severity: `nit:` for small optional points, blocking for must-fix issues.'],
+          ['قول الحلو كمان — "حلو التقسيم ده" بيبني ثقة.', 'Point out the good parts too — "nice split here" builds trust.'],
+        ),
+        h('للـ author', 'For the author'),
+        ul(
+          ['راجع الـ diff بتاعك بنفسك الأول على GitHub قبل ما تطلب review.', 'Review your own diff on GitHub before requesting review.'],
+          ['رد على كل comment: اتعمل، أو اشرح ليه لأ. ماتاخدش الـ feedback بشكل شخصي — ده على الكود مش عليك.', 'Reply to every comment: done, or explain why not. Do not take feedback personally — it is about the code, not you.'],
+          ['ضيف commits للـ fixes أثناء الـ review (أسهل للـ reviewer)، واعمل squash في الآخر.', 'Add fix-up commits during review (easier for the reviewer) and squash at the end.'],
+        ),
+        code('text', `
+          nit: \`userList\` -> \`users\` reads a bit better, up to you.
+
+          blocking: this query runs inside the loop (N+1). With 500 orders that is
+          500 DB calls. Could we load them with one \`WHERE id IN (...)\`?
+
+          question: what happens if \`coupon.expiresAt\` is null?
+        `),
+        best(
+          'استخدم CODEOWNERS عشان الـ reviewers الصح يتضافوا أوتوماتيك، وPR template عشان الوصف يبقى موحد.',
+          'Use CODEOWNERS so the right reviewers are added automatically, and a PR template for consistent descriptions.',
+        ),
+        mistake(
+          'PR فيه 3000 سطر. محدش هيراجعه بجد — هياخد "LGTM" وال bugs هتعدي. قسّمه.',
+          'A 3000-line PR. Nobody will truly review it — it will get "LGTM" and bugs will slip through. Split it.',
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('`origin/main` بيتحدث إمتى؟', 'When is `origin/main` updated?'),
+        options: [t('live مع كل push من أي حد', 'Live on anyone\'s push'), t('لما تعمل fetch أو pull (أو push)', 'When you fetch or pull (or push)'), t('كل ساعة', 'Every hour'), t('عمره ما بيتحدث', 'Never')],
+        answer: 1,
+        explanation: t('ده snapshot محلي؛ مفيش اتصال بالسيرفر غير مع الأوامر دي.', 'It is a local snapshot; there is no server contact except through those commands.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('ليه `--force-with-lease` أحسن من `--force`؟', 'Why is `--force-with-lease` better than `--force`?'),
+        options: [t('أسرع', 'Faster'), t('بيرفض لو الـ remote اتغير من آخر fetch، فمش هتمسح شغل حد', 'It refuses if the remote changed since your last fetch, so you do not erase others\' work'), t('مش محتاج permissions', 'Needs no permissions'), t('بيعمل merge أوتوماتيك', 'Merges automatically')],
+        answer: 1,
+        explanation: t('بيتأكد إن الـ remote لسه عند القيمة اللي انت متوقعها.', 'It checks that the remote is still at the value you expect.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('أنسب comment في code review لمشكلة performance حقيقية؟', 'The best review comment for a real performance problem?'),
+        options: [
+          t('"ده غلط."', '"This is wrong."'),
+          t('"blocking: الـ query جوه الـ loop (N+1)… ممكن نجمعها في query واحدة؟"', '"blocking: the query is inside the loop (N+1)… could we batch it into one query?"'),
+          t('"nit: ممكن تحسن ده"', '"nit: maybe improve this"'),
+          t('تعمل approve وتصلحه بعدين', 'Approve and fix it later yourself'),
+        ],
+        answer: 1,
+        explanation: t('بيحدد الأهمية والسبب ويقترح حل.', 'It states severity and cause and proposes a fix.'),
+        difficulty: 'beginner',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Fork و PR لمشروع open source', 'Fork and PR to an open-source project'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('اعمل fork و clone، وضيف `upstream` remote.', 'Fork and clone, and add an `upstream` remote.'),
+          t('اعمل branch، غيّر حاجة صغيرة، وافتح PR.', 'Create a branch, make a small change, open a PR.'),
+          t('بعد ما upstream يتحرك، حدّث الـ branch من غير merge commits.', 'After upstream moves, update your branch without merge commits.'),
+        ],
+        hints: [t('`git rebase upstream/main` وبعدين `--force-with-lease` على الـ fork بتاعك.', '`git rebase upstream/main`, then `--force-with-lease` to your fork.')],
+        expected: t('PR بـ history خطي فوق آخر upstream/main.', 'A PR with linear history on top of the latest upstream/main.'),
+        solution: { lang: 'bash', code: `gh repo fork org/project --clone
+cd project
+git remote -v                       # origin = your fork, upstream = org/project
+git switch -c docs/fix-typo
+# edit README.md
+git commit -am "docs: fix typo in install section"
+git push -u origin docs/fix-typo
+gh pr create --fill
+
+# later, upstream moved:
+git fetch upstream
+git rebase upstream/main
+git push --force-with-lease` },
+        explanation: t('`gh repo fork --clone` بيضيف الـ `upstream` لوحده. الـ origin هو الـ fork بتاعك؛ ماعندكش push على upstream.', '`gh repo fork --clone` adds `upstream` automatically. origin is your fork; you have no push rights to upstream.'),
+      },
+      {
+        title: t('راجع PR', 'Review a PR'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('راجع الكود ده واكتب 3 comments بمستويات أهمية مختلفة: `function getUser(id){ return db.query("SELECT * FROM users WHERE id=" + id) }`', 'Review this code and write 3 comments of different severity: `function getUser(id){ return db.query("SELECT * FROM users WHERE id=" + id) }`'),
+        ],
+        hints: [t('فكر في security أولًا.', 'Think security first.')],
+        expected: t('comment blocking عن SQL injection، واحد عن `SELECT *`، و nit عن الـ formatting/naming.', 'A blocking comment on SQL injection, one on `SELECT *`, and a nit on formatting/naming.'),
+        solution: { lang: 'text', code: `blocking: string concatenation into SQL allows SQL injection
+(id = "1 OR 1=1"). Please use a parameterized query:
+db.query('SELECT ... FROM users WHERE id = $1', [id])
+
+suggestion: \`SELECT *\` also returns password_hash. Can we select only the
+columns the caller needs?
+
+nit: missing space before \`{\` — Prettier should fix this; is it running in CI?` },
+        explanation: t('ترتيب الأهمية مهم: الـ security blocking، الـ data exposure suggestion، والـ style nit — والـ nit نفسه بيشاور على حل منهجي (CI) بدل التعديل اليدوي.', 'Severity ordering matters: security is blocking, data exposure is a suggestion, style is a nit — and the nit points at a systemic fix (CI) rather than manual edits.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('إيه الفرق بين `git fetch` و `git pull`؟', 'What is the difference between `git fetch` and `git pull`?'),
+        a: t('`fetch` بينزّل الـ objects ويحدّث الـ remote-tracking branches بس — مابيلمسش شغلك. `pull` = `fetch` + merge (أو rebase) في الـ branch الحالي. أنا بعمل fetch وأبص على `git log main..origin/main` لو عايز أشوف قبل ما أدمج.', '`fetch` downloads objects and updates remote-tracking branches only — it never touches your work. `pull` = `fetch` + merge (or rebase) into the current branch. I fetch and inspect `git log main..origin/main` when I want to look before integrating.'),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('إيه اللي بتدوّر عليه لما تراجع PR؟', 'What do you look for when reviewing a PR?'),
+        a: t('بالترتيب: هل بيحل المشكلة الصح (الـ issue)؟ التصميم والمكان؟ correctness و edge cases (null، empty، concurrency)؟ security (input validation، auth، secrets)؟ tests بتغطي السلوك؟ readability والأسماء؟ performance لو في hot path. الـ formatting للـ tools.', 'In order: does it solve the right problem (the issue)? Design and placement? Correctness and edge cases (null, empty, concurrency)? Security (input validation, auth, secrets)? Do tests cover the behavior? Readability and naming? Performance on hot paths. Formatting is for tools.'),
+        level: 'mid',
+        kind: 'concept',
+        followUps: [t('إزاي تتعامل مع author مش موافق على comment بتاعك؟', 'How do you handle an author who disagrees with your comment?')],
+      },
+    ],
+    related: ['git-branches', 'git-merge-rebase', 'git-merge-conflicts', 'git-workflows-collaboration', 'git-conventional-commits'],
+    realWorld: [
+      t('Google بتطلب review على كل change، ودراساتهم لقت إن الـ reviews الصغيرة بتخلص في أقل من ساعة.', 'Google requires review on every change, and their studies found small reviews complete in under an hour.'),
+      t('الـ open source كله ماشي بنظام fork + PR.', 'All of open source runs on fork + PR.'),
+    ],
+  },
 ];
 export default lessons;

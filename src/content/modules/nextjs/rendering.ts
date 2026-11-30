@@ -442,4 +442,440 @@ export function LikeButton({ postId, initialLikes }: { postId: number; initialLi
       t('Dashboards بتجيب الداتا في Server Components وبتبعتها لـ chart components تفاعلية كـ props.', 'Dashboards fetch data in Server Components and pass it as props to interactive chart components.'),
     ],
   },
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // 5. nextjs-data-fetching
+  // ─────────────────────────────────────────────────────────────────────────────
+  {
+    id: 'nextjs-data-fetching',
+    title: t('الـ Data fetching واستراتيجيات الـ Rendering: SSG و SSR و ISR و CSR و Streaming', 'Data Fetching and Rendering Strategies: SSG, SSR, ISR, CSR and Streaming'),
+    summary: t(
+      'إزاي تجيب الداتا في الـ App Router من غير waterfalls، وإزاي Next.js بيقرر إن الـ route static ولا dynamic، ومقارنة كاملة بين SSG و SSR و ISR و CSR و Streaming و PPR.',
+      'How to fetch data in the App Router without waterfalls, how Next.js decides whether a route is static or dynamic, and a full comparison of SSG, SSR, ISR, CSR, streaming and PPR.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 25,
+    prerequisites: ['nextjs-server-client-components'],
+    objectives: [
+      t('تجيب داتا في Server Components بـ `fetch` أو ORM مباشرة، وتشغل الطلبات بالتوازي', 'Fetch data in Server Components with `fetch` or an ORM directly, running requests in parallel'),
+      t('تعرف إيه اللي بيخلي الـ route static أو dynamic وتقرا output الـ `next build`', 'Know what makes a route static or dynamic and read the `next build` output'),
+      t('تختار بين SSG و SSR و ISR و CSR و Streaming حسب طبيعة الصفحة', 'Choose between SSG, SSR, ISR, CSR and streaming based on the page'),
+      t('تستخدم `<Suspense>` للـ streaming و `generateStaticParams` للـ dynamic routes', 'Use `<Suspense>` for streaming and `generateStaticParams` for dynamic routes'),
+    ],
+    sections: [
+      sec('fetching-basics', t('الـ Data fetching في Server Components', 'Data fetching in Server Components'), [
+        p(
+          "بص، في الـ App Router مفيش `getServerSideProps` ولا `getStaticProps`. الـ Server Component نفسه `async` وبتعمل `await` للداتا جواه. تقدر تستخدم `fetch` لـ API خارجي، أو تكلم الـ DB بـ ORM مباشرة — الكود ده كله بيفضل على السيرفر.",
+          "In the App Router there is no `getServerSideProps` or `getStaticProps`. The Server Component itself is `async` and awaits its data. You can `fetch` an external API or query the DB through an ORM directly — all of that code stays on the server.",
+        ),
+        code('tsx', `
+          // app/restaurants/page.tsx
+          import { db } from '@/lib/db';
+
+          type Weather = { tempC: number };
+
+          export default async function RestaurantsPage() {
+            const [restaurants, weather] = await Promise.all([
+              db.restaurant.findMany({ where: { open: true }, take: 20 }),
+              fetch('https://api.example.com/weather?city=cairo').then((r) => r.json() as Promise<Weather>),
+            ]);
+
+            return (
+              <main>
+                <p>Cairo now: {weather.tempC}°C</p>
+                <ul>{restaurants.map((r) => <li key={r.id}>{r.name}</li>)}</ul>
+              </main>
+            );
+          }
+        `, {
+          notes: [
+            [7, '`Promise.all` بيشغل الطلبين مع بعض. لو كتبت `await` ورا `await` هتعمل waterfall: الوقت = مجموعهم بدل الأكبر فيهم.', '`Promise.all` runs both requests concurrently. Sequential `await`s create a waterfall: total time = the sum instead of the max.'],
+            [8, 'Query مباشرة — مفيش داعي تعمل Route Handler عشان الـ page بتاعتك تكلمه.', 'A direct query — no need to build a Route Handler just for your own page to call.'],
+          ],
+        }),
+        h('الـ Request memoization و `cache()`', 'Request memoization and `cache()`'),
+        p(
+          "لو الـ layout والـ page و `generateMetadata` محتاجين نفس الداتا، ماتعملش prop drilling. نادي نفس الـ function في كل مكان. `fetch` بـ GET بنفس الـ URL بيتعمله memoize تلقائيا خلال نفس الـ render، وللـ ORM استخدم `cache` من React عشان يتنفذ مرة واحدة لكل request.",
+          "If the layout, the page and `generateMetadata` need the same data, do not prop-drill. Call the same function everywhere. GET `fetch` calls to the same URL are automatically memoized within one render pass; for ORM calls, wrap them with React's `cache` so they run once per request.",
+        ),
+        code('typescript', `
+          // lib/queries.ts
+          import 'server-only';
+          import { cache } from 'react';
+          import { db } from './db';
+
+          export const getRestaurant = cache(async (slug: string) => {
+            console.log('DB hit', slug);
+            return db.restaurant.findUnique({ where: { slug } });
+          });
+        `, {
+          notes: [[6, '`cache` بيعمل dedupe جوه الـ request الواحد بس — مش cache بين المستخدمين.', '`cache` dedupes within a single request only — it is not a cross-user cache.']],
+          output: `
+            // generateMetadata + layout + page all call getRestaurant('abou-tarek')
+            DB hit abou-tarek     <- printed once per request
+          `,
+        }),
+      ]),
+      sec('static-vs-dynamic', t('Static ولا Dynamic؟ إزاي Next.js بيقرر', 'Static or dynamic? How Next.js decides'), [
+        p(
+          "وقت `next build`، Next.js بيحاول يعمل **prerender** لكل route. لو الـ route مااستخدمش أي حاجة خاصة بالـ request، بيتحفظ كـ HTML + RSC payload جاهز (Static). لو استخدم **Dynamic API**، بيبقى Dynamic ويتعمله render مع كل request.",
+          "During `next build`, Next.js tries to **prerender** every route. If a route uses nothing request-specific, it is saved as ready HTML plus RSC payload (static). If it uses a **Dynamic API**, it becomes dynamic and renders on every request.",
+        ),
+        table(
+          [t('بيخلي الـ route dynamic', 'Makes the route dynamic'), t('ملاحظة', 'Note')],
+          ['`await cookies()` / `await headers()`', t('بيانات الـ request الحالي', 'Current request data')],
+          [t('`searchParams` في الـ page', '`searchParams` in a page'), t('الـ query string مش معروف وقت الـ build', 'The query string is unknown at build time')],
+          ['`await connection()`', t('من `next/server` — \"استنى request حقيقي\"', 'From `next/server` — \"wait for a real request\"')],
+          ["`export const dynamic = 'force-dynamic'`", t('إجبار صريح', 'Explicit opt-in')],
+          [t('`params` في dynamic route من غير `generateStaticParams`', '`params` in a dynamic route without `generateStaticParams`'), t('بيتعمل render أول مرة يتطلب', 'Rendered on first request')],
+        ),
+        code('text', `
+          Route (app)                     Size     First Load JS
+          ┌ ○ /                           1.2 kB   104 kB
+          ├ ○ /about                      320 B    102 kB
+          ├ ● /blog/[slug]                890 B    103 kB
+          ├   ├ /blog/koshary-guide
+          ├   └ /blog/ful-medames
+          ├ ƒ /dashboard                  2.4 kB   110 kB
+          └ ○ /menu                       1.1 kB   104 kB   (ISR: 60 Seconds)
+
+          ○  (Static)   prerendered as static content
+          ●  (SSG)      prerendered as static HTML (uses generateStaticParams)
+          ƒ  (Dynamic)  server-rendered on demand
+        `, {
+          title: t('Output بتاع `next build`', '`next build` output'),
+          notes: [
+            [7, '`/dashboard` بيقرا `cookies()` فبقى dynamic.', '`/dashboard` reads `cookies()` so it is dynamic.'],
+            [8, '`/menu` static بس بيتجدد كل 60 ثانية — ده ISR.', '`/menu` is static but regenerated every 60 seconds — that is ISR.'],
+          ],
+        }),
+        version(
+          "Next.js 15: الـ `fetch` بقى **مش cached by default** (في 14 كان cached). بس خلي بالك: الـ route ممكن يفضل static ويتعمله prerender وقت الـ build لو مفيش Dynamic API — الـ fetch بيتنفذ مرة وقت الـ build ونتيجته بتبقى جوه الـ HTML. كمان `params` و `searchParams` و `cookies()` و `headers()` بقوا async، وفي Next.js 16 الـ sync access اتشال خالص.",
+          "Next.js 15: `fetch` is **no longer cached by default** (it was in 14). But note: a route can still be static and prerendered at build if it uses no Dynamic API — the fetch runs once at build time and its result is baked into the HTML. Also `params`, `searchParams`, `cookies()` and `headers()` became async, and Next.js 16 removed synchronous access entirely.",
+        ),
+      ]),
+      sec('strategies', t('استراتيجيات الـ Rendering', 'Rendering strategies'), [
+        h('SSG — Static Site Generation', 'SSG — Static Site Generation'),
+        p(
+          "الـ HTML بيتعمل مرة وقت الـ build ويتخدم من الـ CDN لكل الناس. أسرع حاجة ممكنة وأرخص حاجة. مناسب لصفحات About، الـ docs، المقالات. للـ dynamic routes استخدم `generateStaticParams` عشان تقول لـ Next.js أنهي slugs يبنيها.",
+          "HTML is built once at build time and served from a CDN to everyone. The fastest and cheapest option. Ideal for About pages, docs and articles. For dynamic routes, use `generateStaticParams` to tell Next.js which slugs to build.",
+        ),
+        code('tsx', `
+          // app/blog/[slug]/page.tsx
+          import { notFound } from 'next/navigation';
+          import { getAllSlugs, getPost } from '@/lib/posts';
+
+          export async function generateStaticParams() {
+            const slugs = await getAllSlugs();
+            return slugs.map((slug) => ({ slug }));
+          }
+
+          export const dynamicParams = true;
+
+          export default async function Post({ params }: { params: Promise<{ slug: string }> }) {
+            const { slug } = await params;
+            const post = await getPost(slug);
+            if (!post) notFound();
+            return <article><h1>{post.title}</h1>{post.body}</article>;
+          }
+        `, {
+          notes: [
+            ['5-8', 'بيرجع array من الـ params — كل عنصر بيتحول لصفحة HTML وقت الـ build.', 'Returns an array of params — each becomes an HTML page at build time.'],
+            [10, '`true` (الافتراضي): slug جديد مش في القايمة بيتعمله render أول مرة ويتحفظ. `false`: يرجع 404.', '`true` (default): an unknown slug is rendered on first request and cached. `false`: returns 404.'],
+          ],
+        }),
+        h('ISR — Incremental Static Regeneration', 'ISR — Incremental Static Regeneration'),
+        p(
+          "Static بس بيتجدد. بتحدد `revalidate`: بعد المدة دي، أول زائر بياخد النسخة القديمة (stale) فورا، و Next.js بيعيد البناء في الخلفية، والزوار اللي بعده ياخدوا الجديدة. ده نمط **stale-while-revalidate**. ممكن كمان تجدد on-demand بـ `revalidatePath` / `revalidateTag` (الدرس الجاي).",
+          "Static, but refreshed. You set `revalidate`: after that window, the first visitor instantly gets the stale copy while Next.js rebuilds in the background, and later visitors get the fresh one. This is **stale-while-revalidate**. You can also refresh on demand with `revalidatePath` / `revalidateTag` (next lesson).",
+        ),
+        code('tsx', `
+          // app/menu/page.tsx
+          export const revalidate = 60; // seconds
+
+          export default async function MenuPage() {
+            const menu = await fetch('https://cms.example.com/menu').then((r) => r.json());
+            return <MenuList items={menu.items} />;
+          }
+        `, {
+          notes: [[2, 'route segment config: أقصى عمر للصفحة 60 ثانية. ممكن بدلها `fetch(url, { next: { revalidate: 60 } })` على مستوى الطلب.', 'Route segment config: the page lives at most 60 seconds. Alternatively `fetch(url, { next: { revalidate: 60 } })` per request.']],
+        }),
+        h('SSR — Server-Side Rendering (dynamic)', 'SSR — Server-Side Rendering (dynamic)'),
+        p(
+          "الصفحة بتتعمل من الأول مع كل request. لازم لما المحتوى خاص بالمستخدم (dashboard، سلة)، أو بيعتمد على الـ query string (نتايج بحث)، أو لازم يبقى live. التكلفة: كل request بيستهلك CPU على السيرفر، والـ TTFB بيعتمد على أبطأ داتا — وده اللي الـ streaming بيحله.",
+          "The page is rendered fresh for every request. Required when content is user-specific (dashboard, cart), depends on the query string (search results) or must be live. The cost: every request uses server CPU, and TTFB depends on the slowest data — which streaming solves.",
+        ),
+        code('tsx', `
+          // app/dashboard/page.tsx
+          import { cookies } from 'next/headers';
+          import { getOrdersForSession } from '@/lib/orders';
+
+          export default async function Dashboard() {
+            const session = (await cookies()).get('session')?.value;
+            const orders = await getOrdersForSession(session);
+            return <OrdersTable orders={orders} />;
+          }
+        `, { notes: [[6, '`cookies()` Dynamic API، فالـ route بقى `ƒ` تلقائيا.', '`cookies()` is a Dynamic API, so the route automatically becomes `ƒ`.']] }),
+        h('CSR — Client-Side Rendering', 'CSR — Client-Side Rendering'),
+        p(
+          "الداتا بتتجاب في الـ browser بعد الـ hydration (SWR، TanStack Query). في Next.js بنستخدمه بس للحاجات اللي بتتغير بتفاعل المستخدم أو محتاجة polling (إشعارات، حالة توصيل الأوردر live)، أو داتا مش مهمة للـ SEO. مش للمحتوى الأساسي للصفحة.",
+          "Data is fetched in the browser after hydration (SWR, TanStack Query). In Next.js we use it only for things that change with user interaction or need polling (notifications, live delivery status), or data irrelevant to SEO — not for a page's main content.",
+        ),
+        code('tsx', `
+          'use client';
+          import useSWR from 'swr';
+
+          const fetcher = (url: string) => fetch(url).then((r) => r.json());
+
+          export function DeliveryStatus({ orderId }: { orderId: string }) {
+            const { data, isLoading } = useSWR(\`/api/orders/\${orderId}/status\`, fetcher, { refreshInterval: 5000 });
+            if (isLoading) return <p>Checking…</p>;
+            return <p>Status: {data.status}</p>;
+          }
+        `, { notes: [[7, 'Polling كل 5 ثواني من الـ browser لـ Route Handler.', 'Polls a Route Handler from the browser every 5 seconds.']] }),
+      ]),
+      sec('streaming', t('الـ Streaming بـ Suspense', 'Streaming with Suspense'), [
+        p(
+          "في SSR العادي، لو جزء واحد بطيء (التوصيات بتاخد 2 ثانية)، الصفحة كلها بتستنى. الـ **streaming** بيحل ده: السيرفر بيبعت الـ HTML على دفعات. اللف الجزء البطيء في `<Suspense>`، والباقي يتبعت فورا مع الـ fallback، ولما الجزء البطيء يخلص بيتبعت في نفس الـ response ويتحط مكانه.",
+          "In plain SSR, if one part is slow (recommendations take 2 seconds), the whole page waits. **Streaming** fixes this: the server sends HTML in chunks. Wrap the slow part in `<Suspense>`; everything else is sent immediately with the fallback, and when the slow part finishes it is streamed in the same response and swapped in.",
+        ),
+        code('tsx', `
+          import { Suspense } from 'react';
+
+          export default async function ProductPage({ params }: { params: Promise<{ id: string }> }) {
+            const { id } = await params;
+            const product = await getProduct(id); // fast, ~50ms
+
+            return (
+              <main>
+                <ProductInfo product={product} />
+                <Suspense fallback={<ReviewsSkeleton />}>
+                  <Reviews productId={id} />        {/* ~800ms */}
+                </Suspense>
+                <Suspense fallback={<RecsSkeleton />}>
+                  <Recommendations productId={id} /> {/* ~2000ms */}
+                </Suspense>
+              </main>
+            );
+          }
+
+          async function Reviews({ productId }: { productId: string }) {
+            const reviews = await getReviews(productId);
+            return <ReviewList reviews={reviews} />;
+          }
+        `, {
+          notes: [
+            [5, 'الداتا الأساسية بتتجاب قبل أي حاجة — مهمة للـ SEO والـ status code.', 'Critical data is awaited first — important for SEO and the status code.'],
+            ['10-15', 'كل boundary مستقل: الـ reviews تظهر بعد 800ms من غير ما تستنى التوصيات.', 'Each boundary is independent: reviews appear after 800ms without waiting for recommendations.'],
+            [20, 'الـ component نفسه بيعمل الـ await — ده اللي بيخلي الـ Suspense يشتغل.', 'The component itself awaits — that is what makes Suspense kick in.'],
+          ],
+          output: `
+            t=50ms    HTML: product info + 2 skeletons  (user sees the page)
+            t=800ms   streamed chunk: reviews replace skeleton
+            t=2000ms  streamed chunk: recommendations replace skeleton
+          `,
+        }),
+        tip(
+          "تقدر كمان تبعت Promise من Server Component لـ Client Component من غير `await`، وتفكها في الـ client بـ `use(promise)` جوه `<Suspense>`. كده الطلب بيبدأ على السيرفر بدري والـ client component يستلمه لما يخلص.",
+          "You can also pass an un-awaited Promise from a Server Component to a Client Component and unwrap it with `use(promise)` inside `<Suspense>`. The request starts early on the server and the client component receives it when ready.",
+        ),
+      ]),
+      sec('comparison', t('مقارنة الاستراتيجيات', 'Strategy comparison'), [
+        table(
+          [t('الاستراتيجية', 'Strategy'), t('الـ HTML بيتعمل إمتى', 'When HTML is produced'), t('حداثة الداتا', 'Data freshness'), 'TTFB', 'SEO', t('مثال', 'Example'), t('إزاي في الـ App Router', 'How in the App Router')],
+          ['SSG', t('وقت الـ build', 'At build time'), t('لحد الـ deploy الجاي', 'Until next deploy'), t('الأسرع (CDN)', 'Fastest (CDN)'), '✅', t('About، docs', 'About, docs'), t('الافتراضي لو مفيش Dynamic API', 'Default when no Dynamic API is used')],
+          ['ISR', t('build + تجديد في الخلفية', 'Build + background regeneration'), t('قديمة بحد أقصى N ثانية أو لحد revalidate', 'At most N seconds stale or until revalidated'), t('سريع جدا', 'Very fast'), '✅', t('منيو، منتجات، أخبار', 'Menus, products, news'), '`revalidate`, `revalidateTag`'],
+          ['SSR', t('مع كل request', 'Per request'), t('لحظية', 'Live'), t('أبطأ (حسب الداتا)', 'Slower (data-bound)'), '✅', t('Dashboard، بحث', 'Dashboard, search'), t('Dynamic APIs أو `force-dynamic`', 'Dynamic APIs or `force-dynamic`')],
+          ['Streaming SSR', t('مع كل request على دفعات', 'Per request, in chunks'), t('لحظية', 'Live'), t('سريع (shell فورا)', 'Fast (shell immediately)'), '✅', t('صفحة منتج فيها reviews بطيئة', 'Product page with slow reviews'), '`<Suspense>`, `loading.tsx`'],
+          ['CSR', t('في الـ browser بعد الـ JS', 'In the browser after JS'), t('لحظية', 'Live'), t('سريع للـ shell، المحتوى متأخر', 'Fast shell, late content'), t('❌ ضعيف للمحتوى ده', '❌ weak for that content'), t('إشعارات، polling', 'Notifications, polling'), t('Client Component + SWR/Query', 'Client Component + SWR/Query')],
+          ['PPR', t('shell static + أجزاء dynamic بتعمل stream', 'Static shell + streamed dynamic holes'), t('مختلطة', 'Mixed'), t('الأسرع + live', 'Fastest + live'), '✅', t('متجر فيه سلة المستخدم', 'Store page with user cart'), t('Next.js 16: `cacheComponents`', 'Next.js 16: `cacheComponents`')],
+        ),
+        diagram(t(`
+          flowchart TD
+            Q1{"المحتوى نفسه لكل الزوار؟"} -->|"لا - خاص بالمستخدم"| Q4{"جزء من الصفحة بس؟"}
+            Q1 -->|"أيوه"| Q2{"بيتغير بعد الـ deploy؟"}
+            Q2 -->|"لا"| SSG["SSG"]
+            Q2 -->|"أيوه"| Q3{"لازم يبان فورا لحظة التغيير؟"}
+            Q3 -->|"لا - تأخير ثواني مقبول"| ISR["ISR بـ revalidate"]
+            Q3 -->|"أيوه"| ODR["ISR + revalidateTag on-demand"]
+            Q4 -->|"أيوه"| PPR["Static shell + Suspense / PPR"]
+            Q4 -->|"لا"| Q5{"مهم للـ SEO أو أول عرض؟"}
+            Q5 -->|"أيوه"| SSR["SSR + Streaming"]
+            Q5 -->|"لا - تفاعلي أو polling"| CSR["CSR بـ SWR أو TanStack Query"]
+        `, `
+          flowchart TD
+            Q1{"Same content for every visitor?"} -->|"No - user-specific"| Q4{"Only part of the page?"}
+            Q1 -->|"Yes"| Q2{"Changes after deploy?"}
+            Q2 -->|"No"| SSG["SSG"]
+            Q2 -->|"Yes"| Q3{"Must appear the instant it changes?"}
+            Q3 -->|"No - seconds of delay OK"| ISR["ISR with revalidate"]
+            Q3 -->|"Yes"| ODR["ISR + on-demand revalidateTag"]
+            Q4 -->|"Yes"| PPR["Static shell + Suspense / PPR"]
+            Q4 -->|"No"| Q5{"Matters for SEO or first paint?"}
+            Q5 -->|"Yes"| SSR["SSR + streaming"]
+            Q5 -->|"No - interactive or polling"| CSR["CSR with SWR or TanStack Query"]
+        `), t('شجرة قرار لاختيار استراتيجية الـ rendering', 'Decision tree for choosing a rendering strategy')),
+        info(
+          "الاستراتيجية في الـ App Router مش على مستوى الأبلكيشن — على مستوى الـ route، بل وعلى مستوى الـ component مع Suspense و PPR. صفحة واحدة ممكن يبقى فيها header static، ومنتجات ISR، وسلة dynamic.",
+          "In the App Router the strategy is not app-wide — it is per route, and even per component with Suspense and PPR. A single page can have a static header, ISR products and a dynamic cart.",
+        ),
+      ]),
+      sec('pitfalls', t('أخطاء شائعة وأفضل الممارسات', 'Common mistakes and best practices'), [
+        ul(
+          ["تعمل Route Handler (`/api/products`) وتعمل له `fetch` من Server Component في نفس الأبلكيشن — hop زيادة على الشبكة، ووقت الـ build مفيش سيرفر شغال أصلا. نادي الـ function مباشرة.", "Creating a Route Handler (`/api/products`) and fetching it from a Server Component in the same app — an extra network hop, and at build time there is no server running. Call the function directly."],
+          ["`await` ورا بعض لطلبات مستقلة — waterfall. استخدم `Promise.all` أو اقسمهم في components منفصلة كل واحد في Suspense.", "Sequential `await`s for independent requests — a waterfall. Use `Promise.all` or split them into separate components each in Suspense."],
+          ["تقرا `cookies()` في الـ root layout — كل الأبلكيشن بقى dynamic. اقراها في المكان اللي محتاجها بس.", "Reading `cookies()` in the root layout — the whole app becomes dynamic. Read it only where needed."],
+          ["تحط Suspense حوالين الداتا الأساسية اللي بتحدد الـ 404 — الـ status هيطلع 200 لأن الـ headers اتبعتت.", "Wrapping the critical data that determines a 404 in Suspense — the status ends up 200 because headers were already sent."],
+        ),
+        best(
+          "ابدأ static، وخلي الـ dynamic استثناء بسبب واضح. اجمع الداتا الأساسية في أعلى الصفحة، والبطيئة والثانوية في Suspense boundaries. واقرا output الـ build في كل PR عشان تتأكد إن مفيش route بقى `ƒ` بالغلط.",
+          "Start static and make dynamic the exception with a clear reason. Fetch critical data at the top of the page and slow, secondary data inside Suspense boundaries. Read the build output on every PR to catch routes accidentally turning `ƒ`.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('Page بتعمل `fetch` لـ API من غير أي options ومابتستخدمش أي Dynamic API، في Next.js 15. إيه اللي هيحصل وقت `next build`؟', 'A page calls `fetch` with no options and uses no Dynamic API, in Next.js 15. What happens at `next build`?'),
+        options: [t('الصفحة dynamic لأن الـ fetch مش cached', 'The page is dynamic because fetch is uncached'), t('الصفحة بتتعمل prerender static والـ fetch بيتنفذ وقت الـ build', 'The page is prerendered statically and the fetch runs at build time'), t('Build error', 'Build error'), t('CSR', 'CSR')],
+        answer: 1,
+        explanation: t('عدم الـ caching في الـ fetch مش بيخلي الـ route dynamic لوحده؛ الـ Dynamic APIs هي اللي بتعمل كده.', 'An uncached fetch alone does not make the route dynamic; Dynamic APIs do.'),
+        difficulty: 'advanced',
+      },
+      {
+        q: t('ISR بـ `revalidate = 60`. زائر جه بعد 90 ثانية من آخر build. هياخد إيه؟', 'ISR with `revalidate = 60`. A visitor arrives 90 seconds after the last build. What do they get?'),
+        options: [t('نسخة جديدة بعد ما تتبني', 'A fresh copy after it builds'), t('النسخة القديمة فورا، والتجديد بيحصل في الخلفية', 'The stale copy immediately; regeneration happens in the background'), t('404', '404'), t('خطأ', 'An error')],
+        answer: 1,
+        explanation: t('ده stale-while-revalidate: الزائر ده بياخد القديم، واللي بعده ياخد الجديد.', 'This is stale-while-revalidate: this visitor gets the old copy, the next one gets the new.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('إيه فايدة `generateStaticParams`؟', 'What does `generateStaticParams` do?'),
+        options: [t('بتعمل validation للـ params', 'Validates params'), t('بتحدد أنهي params يتبنى ليها HTML وقت الـ build في dynamic route', 'Lists which params to prebuild as HTML for a dynamic route'), t('بتعمل redirect', 'Redirects'), t('بتعمل cache للـ fetch', 'Caches fetches')],
+        answer: 1,
+        explanation: t('بترجع array من الـ params، وكل واحدة بتبقى صفحة static.', 'It returns an array of params, each becoming a static page.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('صفحة فيها جزء بياخد 3 ثواني والباقي سريع. أحسن حل؟', 'A page has one part taking 3 seconds; the rest is fast. Best fix?'),
+        options: [t('تحول الصفحة كلها CSR', 'Make the whole page CSR'), t('تلف الجزء البطيء في `<Suspense>` عشان يعمل stream', 'Wrap the slow part in `<Suspense>` so it streams'), t('`force-dynamic`', '`force-dynamic`'), t('تزود الـ timeout', 'Increase the timeout')],
+        answer: 1,
+        explanation: t('الـ shell بيوصل فورا والجزء البطيء بيتبعت لما يخلص في نفس الـ response.', 'The shell arrives immediately and the slow part is streamed in the same response when ready.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('صفحة مطعم بثلاث استراتيجيات', 'A restaurant page with three strategies'),
+        difficulty: 'advanced',
+        requirements: [
+          t('`/restaurants/[slug]`: الـ slugs الأشهر يتبنوا وقت الـ build، والباقي on-demand', '`/restaurants/[slug]`: the most popular slugs are prebuilt, the rest on demand'),
+          t('بيانات المطعم تتجدد كل 5 دقايق (ISR)', 'Restaurant data refreshes every 5 minutes (ISR)'),
+          t('الـ reviews (بطيئة) تعمل stream في Suspense', 'Reviews (slow) stream inside Suspense'),
+          t('\"وقت التوصيل الحالي\" يتحدث كل 30 ثانية في الـ client', '\"Current delivery time\" updates every 30 seconds on the client'),
+        ],
+        hints: [
+          t('الـ revalidate ممكن على مستوى الـ fetch بدل الصفحة عشان ماتأثرش على أجزاء تانية.', 'Revalidate can be set per fetch rather than per page so it does not affect other parts.'),
+          t('الـ polling محتاج Client Component و Route Handler.', 'Polling needs a Client Component and a Route Handler.'),
+        ],
+        expected: t('`next build` يطلع الـ route كـ ● مع الـ slugs المبنية، والصفحة تظهر فورا ثم الـ reviews ثم وقت التوصيل يتحدث.', '`next build` shows the route as ● with prebuilt slugs; the page appears instantly, then reviews, and delivery time keeps updating.'),
+        solution: {
+          lang: 'tsx',
+          code: `// app/restaurants/[slug]/page.tsx
+import { Suspense } from 'react';
+import { notFound } from 'next/navigation';
+import { DeliveryEta } from './delivery-eta';
+
+async function getRestaurant(slug: string) {
+  const res = await fetch(\`https://api.example.com/restaurants/\${slug}\`, {
+    next: { revalidate: 300, tags: [\`restaurant:\${slug}\`] },
+  });
+  if (res.status === 404) return null;
+  return res.json() as Promise<{ slug: string; name: string; cuisine: string }>;
+}
+
+export async function generateStaticParams() {
+  const top = await fetch('https://api.example.com/restaurants/top?limit=50', {
+    next: { revalidate: 3600 },
+  }).then((r) => r.json() as Promise<{ slug: string }[]>);
+  return top.map(({ slug }) => ({ slug }));
+}
+
+export default async function RestaurantPage({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  const restaurant = await getRestaurant(slug);
+  if (!restaurant) notFound();
+
+  return (
+    <main>
+      <h1>{restaurant.name}</h1>
+      <p>{restaurant.cuisine}</p>
+      <DeliveryEta slug={slug} />
+      <Suspense fallback={<p>Loading reviews…</p>}>
+        <Reviews slug={slug} />
+      </Suspense>
+    </main>
+  );
+}
+
+async function Reviews({ slug }: { slug: string }) {
+  const reviews = await fetch(\`https://api.example.com/restaurants/\${slug}/reviews\`, {
+    next: { revalidate: 300 },
+  }).then((r) => r.json() as Promise<{ id: string; text: string }[]>);
+  return <ul>{reviews.map((r) => <li key={r.id}>{r.text}</li>)}</ul>;
+}
+
+// app/restaurants/[slug]/delivery-eta.tsx
+'use client';
+import useSWR from 'swr';
+
+export function DeliveryEta({ slug }: { slug: string }) {
+  const { data } = useSWR(\`/api/restaurants/\${slug}/eta\`, (u: string) => fetch(u).then((r) => r.json()), {
+    refreshInterval: 30_000,
+  });
+  return <p>Delivery: {data ? \`\${data.minutes} min\` : '…'}</p>;
+}`,
+        },
+        explanation: t(
+          'الصفحة ISR (● في الـ build) والـ revalidate على مستوى الـ fetch، والـ 404 بيتحدد قبل أي Suspense، والـ reviews بتعمل stream، والـ ETA هو الجزء الوحيد اللي CSR لأنه live ومش مهم للـ SEO.',
+          'The page is ISR (● in the build) with per-fetch revalidation, the 404 is decided before any Suspense, reviews stream in, and the ETA is the only CSR part because it is live and irrelevant to SEO.',
+        ),
+      },
+    ],
+    interview: [
+      {
+        q: t('اشرح الفرق بين SSR و SSG و ISR و CSR وإمتى تستخدم كل واحد.', 'Explain SSR vs SSG vs ISR vs CSR and when to use each.'),
+        a: t(
+          'SSG: HTML وقت الـ build من CDN — محتوى ثابت. ISR: SSG + تجديد بعد مدة أو on-demand بنمط stale-while-revalidate — كتالوج، أخبار. SSR: render مع كل request — محتوى خاص بالمستخدم أو بيعتمد على الـ request. CSR: الداتا في الـ browser بعد الـ JS — تفاعلي أو polling ومش مهم للـ SEO. في الـ App Router بتختار على مستوى الـ route والـ component، و streaming و PPR بيخلطوهم.',
+          'SSG: HTML at build time served from a CDN — static content. ISR: SSG plus time-based or on-demand regeneration using stale-while-revalidate — catalogs, news. SSR: render per request — user-specific or request-dependent content. CSR: data fetched in the browser after JS — interactive or polling data not needed for SEO. In the App Router you choose per route and component, and streaming and PPR mix them.',
+        ),
+        level: 'junior',
+        kind: 'concept',
+        followUps: [t('إيه اللي بيخلي route يبقى dynamic في الـ App Router؟', 'What makes a route dynamic in the App Router?')],
+      },
+      {
+        q: t('صفحة الـ marketing بقت `ƒ` بعد ما حد ضاف banner \"أهلا يا فلان\" في الـ layout. إيه اللي حصل وإزاي تصلحه؟', 'The marketing pages turned `ƒ` after someone added a \"Hello, name\" banner to the layout. What happened and how do you fix it?'),
+        a: t(
+          'الـ banner بيقرا `cookies()` في الـ layout، وده Dynamic API فكل الـ routes تحته بقت dynamic. الحلول: انقل الـ banner لـ Client Component يجيب الاسم بعد الـ hydration، أو حطه في `<Suspense>` مع PPR / Cache Components في Next.js 16 عشان الـ shell يفضل static والـ banner بس يبقى dynamic، أو اعزل الـ marketing pages في route group ليه layout من غير cookies.',
+          'The banner reads `cookies()` in the layout, a Dynamic API, so every route below became dynamic. Fixes: move the banner into a Client Component that loads the name after hydration, or wrap it in `<Suspense>` with PPR / Cache Components in Next.js 16 so the shell stays static and only the banner is dynamic, or isolate marketing pages in a route group with a cookie-free layout.',
+        ),
+        level: 'advanced',
+        kind: 'debugging',
+      },
+      {
+        q: t('إزاي تمنع الـ waterfalls في الـ data fetching؟', 'How do you prevent data-fetching waterfalls?'),
+        a: t(
+          'ابدأ الطلبات المستقلة مع بعض بـ `Promise.all`، أو ابدأ الـ promise بدري ومرره من غير `await`. اقسم الصفحة لـ components مستقلة كل واحد بيجيب داتته في Suspense boundary. اجلب على السيرفر بدل الـ browser (مفيش رحلة browser → API → DB). واستخدم `cache()` عشان الـ layout والـ page ميكرروش نفس الـ query.',
+          'Start independent requests together with `Promise.all`, or start a promise early and pass it without awaiting. Split the page into independent components each fetching its own data inside a Suspense boundary. Fetch on the server instead of the browser (no browser → API → DB round trip). Use `cache()` so the layout and page do not repeat the same query.',
+        ),
+        level: 'mid',
+        kind: 'concept',
+      },
+    ],
+    related: ['nextjs-server-client-components', 'nextjs-caching-revalidation', 'nextjs-special-files', 'react'],
+    realWorld: [
+      t('مواقع الأخبار: المقالات ISR بتتجدد on-demand لما المحرر ينشر تعديل.', 'News sites: articles are ISR and revalidated on demand when an editor publishes a change.'),
+      t('المتاجر: صفحات المنتجات static/ISR، والسلة والأسعار الشخصية dynamic في Suspense.', 'Stores: product pages are static/ISR while the cart and personalized prices are dynamic inside Suspense.'),
+      t('تطبيقات التوصيل: حالة الأوردر live بـ CSR polling أو SSE، والمنيو ISR.', 'Delivery apps: live order status via CSR polling or SSE, while menus are ISR.'),
+    ],
+  },
 ];

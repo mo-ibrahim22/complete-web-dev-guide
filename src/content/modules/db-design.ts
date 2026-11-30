@@ -6,9 +6,10 @@ import indexingStrategies from './db-design/indexing-strategies';
 import queryOptimization from './db-design/query-optimization';
 import transactionsConcurrency from './db-design/transactions-concurrency';
 import scaling from './db-design/scaling';
+import poolingCaching from './db-design/pooling-caching';
 
 const mod: ModuleContent = {
   id: 'db-design',
-  lessons: [choosingDatabase, relationalModeling, documentModeling, indexingStrategies, queryOptimization, transactionsConcurrency, scaling].flat(),
+  lessons: [choosingDatabase, relationalModeling, documentModeling, indexingStrategies, queryOptimization, transactionsConcurrency, scaling, poolingCaching].flat(),
 };
 export default mod;

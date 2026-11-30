@@ -485,6 +485,234 @@ export class AllExceptionsFilter implements ExceptionFilter {
       t('Take-home assignments كتير بتتقيّم على: DTO validation، error filter موحد، وعدم إرجاع الـ entities مباشرة.', 'Many take-home assignments are graded on DTO validation, a uniform error filter, and not returning entities directly.'),
     ],
   },
+  // ───────────────────────────────────────────────────────────── 3. Auth, distributed, testing, performance
+  {
+    id: 'nestjs-interview-advanced',
+    title: t('أسئلة Interview: Auth و Microservices و WebSockets و Testing و Performance', 'Interview Questions: Auth, Microservices, WebSockets, Testing and Performance'),
+    summary: t(
+      'أسئلة الـ mid/senior: JWT و refresh rotation، RBAC، microservices و message patterns، WebSocket auth و scaling، testing strategy، performance و architecture — مع scenario questions.',
+      'Mid/senior questions: JWT and refresh rotation, RBAC, microservices and message patterns, WebSocket auth and scaling, testing strategy, performance and architecture — with scenario questions.',
+    ),
+    difficulty: 'advanced',
+    minutes: 24,
+    group: G,
+    prerequisites: ['nestjs-interview-core', 'nestjs-interview-pipeline-data', 'nestjs-auth-jwt-refresh'],
+    objectives: [
+      t('تجاوب أسئلة الـ system design الخاصة بـ Nest بهيكل واضح', 'Answer Nest-flavoured system design questions with a clear structure'),
+      t('تشرح trade-offs الـ auth والـ messaging بوضوح', 'Explain auth and messaging trade-offs clearly'),
+      t('تقدّم testing strategy مقنعة', 'Present a convincing testing strategy'),
+    ],
+    sections: [
+      sec('scenario-framework', t('إزاي تجاوب الـ scenario questions', 'How to answer scenario questions'), [
+        p(
+          "أسئلة زي \"الـ API بقى بطيء، هتعمل إيه؟\" مش عايزة إجابة واحدة — عايزة **منهج**. الإجابة الضعيفة بتقفز للحل (\"هحط Redis\"). الإجابة القوية: أقيس الأول، أحدد الـ bottleneck، أصلّح الأرخص الأول، وأتأكد بالأرقام.",
+          "Questions like \"the API got slow, what do you do?\" do not want a single answer — they want a **method**. A weak answer jumps to a fix (\"I'll add Redis\"). A strong answer: measure first, find the bottleneck, fix the cheapest thing first, and confirm with numbers.",
+        ),
+        diagram(`
+          flowchart LR
+            A["Clarify: which endpoints, since when, p95 or p50"] --> B["Measure: traces, slow query log, event-loop lag"]
+            B --> C{"Bottleneck"}
+            C -->|"DB"| D["indexes, N+1, pagination, read replica"]
+            C -->|"CPU / event loop"| E["move work to workers, worker_threads"]
+            C -->|"external API"| F["timeouts, cache, circuit breaker, queue"]
+            D --> G["Verify with load test"]
+            E --> G
+            F --> G
+        `),
+      ]),
+      sec('perf', t('Performance cheat sheet', 'Performance cheat sheet'), [
+        table(
+          [t('العَرَض', 'Symptom'), t('السبب المحتمل', 'Likely cause'), t('الأداة', 'Tool')],
+          [t('p95 عالي و CPU واطي', 'High p95, low CPU'), t('DB أو API خارجي', 'DB or external API'), t('OpenTelemetry traces، `pg_stat_statements`', 'OpenTelemetry traces, `pg_stat_statements`')],
+          [t('كل الـ requests بتبطأ مع بعض', 'All requests slow down together'), t('event loop blocked (JSON ضخم، bcrypt sync، regex)', 'Blocked event loop (huge JSON, sync bcrypt, regex)'), t('`monitorEventLoopDelay`، clinic.js، `--cpu-prof`', '`monitorEventLoopDelay`, clinic.js, `--cpu-prof`')],
+          [t('الـ memory بتزيد لحد crash', 'Memory grows until crash'), t('leak: cache من غير حد، listeners، request-scoped', 'Leak: unbounded cache, listeners, request scope'), t('heap snapshots', 'Heap snapshots')],
+          [t('أخطاء connection تحت الحمل', 'Connection errors under load'), t('DB pool صغير أو instances كتير على DB واحدة', 'Pool too small or too many instances per DB'), t('PgBouncer، pool sizing', 'PgBouncer, pool sizing')],
+        ),
+        code('typescript', `
+          import { monitorEventLoopDelay } from 'node:perf_hooks';
+          const h = monitorEventLoopDelay({ resolution: 20 });
+          h.enable();
+          setInterval(() => {
+            metrics.gauge('event_loop_p99_ms', h.percentile(99) / 1e6);
+            h.reset();
+          }, 10_000).unref();
+        `, {
+          notes: [
+            [5, 'الـ histogram بالـ nanoseconds. p99 فوق 100ms معناه إن فيه code sync تقيل.', 'The histogram is in nanoseconds. A p99 above 100ms means heavy synchronous code.'],
+          ],
+        }),
+        tip(
+          "قول \"I would measure first\" في أول 10 ثواني من أي سؤال performance. الـ interviewers بيدوروا على الجملة دي.",
+          "Say \"I would measure first\" in the first 10 seconds of any performance question. Interviewers look for that sentence.",
+        ),
+      ]),
+      sec('red-flags', t('Red flags تتجنبها', 'Red flags to avoid'), [
+        ul(
+          ["تقول إن الـ JWT \"encrypted\" — هو signed بس، والـ payload base64 أي حد يقراه.", "Saying a JWT is \"encrypted\" — it is only signed; the payload is base64 anyone can read."],
+          ["تخزن refresh token في localStorage من غير ما تذكر XSS.", "Storing refresh tokens in localStorage without mentioning XSS."],
+          ["تقترح microservices لـ MVP عنده فريق من 3.", "Proposing microservices for an MVP with a team of three."],
+          ["\"بنعمل mock لكل حاجة\" كـ testing strategy كاملة.", "\"We mock everything\" as an entire testing strategy."],
+          ["تنسى الـ idempotency لما تتكلم عن queues أو events.", "Forgetting idempotency when discussing queues or events."],
+        ),
+        best(
+          "اربط كل إجابة بتجربة حقيقية: \"في مشروع X كان عندنا N+1 في endpoint الـ orders، نزّلنا الـ p95 من 900ms لـ 120ms\". رقم واحد حقيقي أقوى من 5 تعريفات.",
+          "Tie each answer to real experience: \"In project X we had an N+1 on the orders endpoint; we took p95 from 900ms to 120ms.\" One real number beats five definitions.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('`@MessagePattern` vs `@EventPattern`؟', '`@MessagePattern` vs `@EventPattern`?'),
+        options: [t('مفيش فرق', 'No difference'), t('الأول request-response بيستنى رد، التاني fire-and-forget', 'The first is request-response awaiting a reply; the second is fire-and-forget'), t('التاني أسرع بس', 'The second is just faster'), t('الأول لـ Kafka بس', 'The first is Kafka-only')],
+        answer: 1,
+        explanation: t('`client.send()` مع `@MessagePattern`، و `client.emit()` مع `@EventPattern`.', '`client.send()` pairs with `@MessagePattern`, `client.emit()` with `@EventPattern`.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('في Socket.IO على 3 instances، إيه اللازم عشان `server.to(room).emit` يوصل للكل؟', 'With Socket.IO on 3 instances, what is required for `server.to(room).emit` to reach everyone?'),
+        options: [t('ولا حاجة', 'Nothing'), t('Redis adapter (أو adapter مشابه)', 'The Redis adapter (or similar)'), t('HTTP/2', 'HTTP/2'), t('Request scope', 'Request scope')],
+        answer: 1,
+        explanation: t('من غير adapter كل instance يعرف الـ sockets بتاعته بس.', 'Without an adapter each instance knows only its own sockets.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('`overrideProvider` بيستخدم في إيه؟', 'What is `overrideProvider` used for?'),
+        options: [t('تغيير الـ scope', 'Changing scope'), t('استبدال provider بـ mock في الـ testing module', 'Replacing a provider with a mock in the testing module'), t('Hot reload', 'Hot reload'), t('Lazy loading', 'Lazy loading')],
+        answer: 1,
+        explanation: t('بتكتب `Test.createTestingModule({...}).overrideProvider(X).useValue(mock).compile()`.', '`Test.createTestingModule({...}).overrideProvider(X).useValue(mock).compile()`.'),
+        difficulty: 'beginner',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Mock interview: اكتب إجاباتك', 'Mock interview: write your answers'),
+        difficulty: 'advanced',
+        requirements: [
+          t('اختار 5 أسئلة من الـ interview section، واكتب إجابة كل واحد في 60-90 ثانية كلام', 'Pick 5 questions from the interview section and write a 60–90-second spoken answer for each'),
+          t('كل إجابة: تعريف، internal، مثال من مشروعك، trade-off', 'Each answer: definition, internals, an example from your project, a trade-off'),
+        ],
+        solution: {
+          lang: 'text',
+          code: `Q: How do you implement refresh-token rotation?
+Definition: each refresh returns a new refresh token and invalidates the old one.
+Internals: store a hash of each refresh token with a familyId; on refresh,
+  look up the hash -> if already used, revoke the whole family (reuse detected);
+  otherwise mark it used and issue a new pair in the same family.
+Example: in our mobile app, stolen tokens from a rooted device were detected
+  within one refresh cycle because the legitimate client reused the old token.
+Trade-off: one DB write per refresh, and race conditions when two tabs refresh
+  at once -> allow a short grace window or serialize refresh on the client.`,
+        },
+        explanation: t('الهيكل الثابت بيخليك ماتتوهش وبيوري عمق من غير ما تطوّل.', 'A fixed structure keeps you on track and shows depth without rambling.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('اشرح flow الـ authentication بـ JWT access و refresh tokens.', 'Explain the authentication flow with JWT access and refresh tokens.'),
+        a: t('Login بيرجع access token قصير (5-15 دقيقة) و refresh token طويل (أيام) متخزن hashed في الـ DB. الـ access بيتبعت في `Authorization: Bearer` وبيتحقق منه stateless بالـ signature. لما يخلص، الـ client يبعت الـ refresh لـ `/auth/refresh` فيرجع pair جديد ويتلغى القديم (rotation)؛ لو refresh قديم اتستخدم تاني ← reuse ← نلغي الـ family كلها. في الـ web الأفضل الـ refresh في cookie `httpOnly; Secure; SameSite`.', 'Login returns a short access token (5–15 min) and a long refresh token (days) stored hashed in the DB. The access token goes in `Authorization: Bearer` and is verified statelessly by signature. When it expires, the client sends the refresh token to `/auth/refresh`, gets a new pair, and the old one is revoked (rotation); if an old refresh token is replayed → reuse → revoke the whole family. On the web, keep the refresh token in an `httpOnly; Secure; SameSite` cookie.'),
+        level: 'mid',
+        kind: 'concept',
+        followUps: [t('إزاي تعمل logout فوري للـ access token؟', 'How do you log out an access token immediately?')],
+      },
+      {
+        q: t('Authentication vs Authorization، وفين كل واحد في Nest؟', 'Authentication vs authorization, and where does each live in Nest?'),
+        a: t('Authentication = إنت مين (JwtAuthGuard / Passport strategy بيحط `req.user`). Authorization = مسموحلك تعمل إيه (RolesGuard / PermissionsGuard بيقرا metadata، و ownership checks في الـ service أو CASL). الاتنين guards، والـ authn قبل الـ authz في الترتيب.', 'Authentication = who you are (JwtAuthGuard / Passport strategy sets `req.user`). Authorization = what you may do (RolesGuard / PermissionsGuard reading metadata, plus ownership checks in the service or CASL). Both are guards, with authn ordered before authz.'),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('إزاي تخلي كل الـ routes محمية by default؟', 'How do you make every route protected by default?'),
+        a: t('سجّل الـ JwtAuthGuard كـ `APP_GUARD` global، واعمل `@Public()` decorator بيحط metadata، والـ guard بيعمل `reflector.getAllAndOverride(IS_PUBLIC, [handler, class])` ويرجع true لو public. كده نسيان الـ decorator بيقفل مش بيفتح.', 'Register JwtAuthGuard as a global `APP_GUARD`, create a `@Public()` decorator that sets metadata, and have the guard call `reflector.getAllAndOverride(IS_PUBLIC, [handler, class])` returning true when public. Forgetting the decorator then fails closed, not open.'),
+        level: 'mid',
+        kind: 'coding',
+      },
+      {
+        q: t('Monolith ولا microservices؟ وإزاي Nest بيساعد في الاتنين؟', 'Monolith or microservices? And how does Nest help with both?'),
+        a: t('ابدأ modular monolith: modules بحدود واضحة، communication عبر exported services أو events، ومن غير shared tables بين الـ modules. افصل service لما فيه سبب: scaling مختلف، فريق مستقل، عزل أمني. Nest بيسهّل ده لأن نفس الـ controllers ممكن تبقى `@MessagePattern` handlers، والـ transports (TCP, Redis, RMQ, Kafka, gRPC, NATS) بتتغير بالـ config.', 'Start with a modular monolith: modules with clear boundaries, communication via exported services or events, and no shared tables between modules. Extract a service when there is a reason: different scaling, an independent team, security isolation. Nest eases this because the same handlers can become `@MessagePattern` handlers and the transports (TCP, Redis, RMQ, Kafka, gRPC, NATS) change by config.'),
+        level: 'mid',
+        kind: 'system-design',
+      },
+      {
+        q: t('إزاي تتعامل مع errors في Nest microservices؟', 'How do you handle errors in Nest microservices?'),
+        a: t('ارمي `RpcException` في الـ handler (الـ HttpException مش هتتترجم صح عبر الـ transport)، واعمل `@Catch(RpcException)` filter لو محتاج shape معين. في الـ gateway اعمل `catchError` يحوّل الـ RPC error لـ HttpException مناسب، ودايماً `timeout()`. للـ events: manual ack، retry محدود، و DLQ.', 'Throw `RpcException` in handlers (HttpException will not translate correctly across the transport), and add an `@Catch(RpcException)` filter for a custom shape. In the gateway, `catchError` maps RPC errors to an appropriate HttpException, always with `timeout()`. For events: manual ack, bounded retries and a DLQ.'),
+        level: 'advanced',
+        kind: 'concept',
+      },
+      {
+        q: t('Kafka ولا RabbitMQ؟', 'Kafka or RabbitMQ?'),
+        a: t('RabbitMQ: message broker تقليدي، routing مرن (exchanges)، ack لكل رسالة، ممتاز للـ task queues والـ commands. Kafka: distributed log، retention و replay، ordering جوه الـ partition، throughput عالي جداً — مناسب للـ event streaming والـ analytics ولما أكتر من consumer group يقرا نفس الـ events. والتمن: Kafka أعقد في التشغيل.', 'RabbitMQ: a classic broker with flexible routing (exchanges) and per-message acks — great for task queues and commands. Kafka: a distributed log with retention and replay, ordering within a partition and very high throughput — suited to event streaming, analytics, and multiple consumer groups reading the same events. The cost: Kafka is harder to operate.'),
+        level: 'advanced',
+        kind: 'concept',
+      },
+      {
+        q: t('إزاي تعمل authentication لـ WebSocket gateway؟', 'How do you authenticate a WebSocket gateway?'),
+        a: t('في `handleConnection` اقرا الـ token من `socket.handshake.auth.token` (مش query string)، اعمل verify، حط الـ user في `socket.data`، وافصل لو غلط. الـ guards في Nest بتشتغل على الـ `@SubscribeMessage` handlers مش على الـ connection نفسه، فاستخدم WS guard للـ authz لكل event. وخلي بالك إن الـ token ممكن يخلص والـ socket لسه مفتوح.', 'In `handleConnection`, read the token from `socket.handshake.auth.token` (not the query string), verify it, store the user in `socket.data`, and disconnect on failure. Nest guards run on `@SubscribeMessage` handlers, not the connection itself, so use a WS guard for per-event authz. Remember the token can expire while the socket is still open.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+      {
+        q: t('إيه الـ testing strategy بتاعتك لـ Nest API؟', 'What is your testing strategy for a Nest API?'),
+        a: t('Unit tests للـ business logic في الـ services والـ guards والـ pipes بـ mocked dependencies (سريعة، كتير). Integration tests للـ repositories والـ queries على DB حقيقية بـ Testcontainers (مش SQLite — features مختلفة). E2E بـ supertest على `app.getHttpServer()` للـ flows المهمة: auth، الـ happy path، والـ authz failures. كلهم في CI، والـ e2e بتعمل `app.init()` بنفس الـ global pipes والـ filters بتوع `main.ts`.', 'Unit tests for business logic in services, guards and pipes with mocked dependencies (fast, many). Integration tests for repositories and queries against a real DB via Testcontainers (not SQLite — different features). E2E with supertest on `app.getHttpServer()` for critical flows: auth, the happy path and authz failures. All in CI, with e2e calling `app.init()` using the same global pipes and filters as `main.ts`.'),
+        level: 'mid',
+        kind: 'concept',
+        mistakes: [t('إن الـ e2e app ماتطبّقش الـ ValidationPipe اللي في `main.ts` فالـ tests تعدّي و production يفشل.', 'The e2e app not applying the ValidationPipe from `main.ts`, so tests pass while production fails.')],
+      },
+      {
+        q: t('اكتب unit test لـ service بيعتمد على repository.', 'Write a unit test for a service that depends on a repository.'),
+        a: t('`Test.createTestingModule` بالـ service و provider للـ repository token (`getRepositoryToken(User)`) بـ `useValue` فيه jest mocks. بعدين اختبر السلوك مش الـ implementation.', '`Test.createTestingModule` with the service and a provider for the repository token (`getRepositoryToken(User)`) using `useValue` with jest mocks. Then test behaviour, not implementation.'),
+        level: 'junior',
+        kind: 'coding',
+        code: { lang: 'typescript', code: `describe('UsersService', () => {
+  let service: UsersService;
+  const repo = { findOneBy: jest.fn(), save: jest.fn() };
+
+  beforeEach(async () => {
+    const mod = await Test.createTestingModule({
+      providers: [UsersService, { provide: getRepositoryToken(User), useValue: repo }],
+    }).compile();
+    service = mod.get(UsersService);
+    jest.clearAllMocks();
+  });
+
+  it('throws ConflictException when the email exists', async () => {
+    repo.findOneBy.mockResolvedValue({ id: 'u1' });
+    await expect(service.register({ email: 'a@b.com', password: 'x'.repeat(12) }))
+      .rejects.toBeInstanceOf(ConflictException);
+    expect(repo.save).not.toHaveBeenCalled();
+  });
+});` },
+      },
+      {
+        q: t('الـ API بقى بطيء بعد deploy. خطواتك؟', 'The API became slow after a deploy. Your steps?'),
+        a: t('أحدد النطاق (كل الـ endpoints ولا واحد؟ p50 ولا p95؟)، أقارن الـ traces قبل وبعد، أبص على slow query log (query جديدة من غير index؟ N+1 جديد؟)، event-loop lag (code sync جديد؟)، والـ dependencies الخارجية. لو خطير أعمل rollback الأول وبعدين أحقق. الحل بعدها: index، eager load، cache، أو نقل شغل لـ queue — وأتأكد بـ load test.', 'Scope it (all endpoints or one? p50 or p95?), compare traces before and after, check the slow query log (a new unindexed query? a new N+1?), event-loop lag (new synchronous code?), and external dependencies. If severe, roll back first and investigate afterwards. Then fix: an index, eager loading, caching or moving work to a queue — and confirm with a load test.'),
+        level: 'advanced',
+        kind: 'scenario',
+      },
+      {
+        q: t('إزاي تعمل scale لـ Nest app أفقياً؟', 'How do you scale a Nest app horizontally?'),
+        a: t('الـ app stateless: مفيش sessions في الـ memory (Redis)، مفيش ملفات على الـ disk (S3)، الـ cron jobs بـ lock أو في worker واحد، WebSockets بـ Redis adapter. بعدها instances كتير ورا load balancer، health checks بـ Terminus، graceful shutdown، و DB connection pooling (PgBouncer) عشان الـ instances ماتخلّصش الـ connections.', 'Make the app stateless: no in-memory sessions (Redis), no files on local disk (S3), cron jobs behind a lock or in a single worker, WebSockets with the Redis adapter. Then many instances behind a load balancer, Terminus health checks, graceful shutdown, and DB connection pooling (PgBouncer) so instances do not exhaust connections.'),
+        level: 'advanced',
+        kind: 'system-design',
+      },
+      {
+        q: t('إزاي تمنع fat controllers و fat services؟', 'How do you avoid fat controllers and fat services?'),
+        a: t('الـ controller بيعمل HTTP بس: يستقبل DTO، ينادي use case، يرجّع response. الـ service اللي بيكبر يتقسم حسب الـ use case (`PlaceOrderService`, `CancelOrderService`) بدل `OrdersService` بـ 40 method. الـ cross-cutting (logging، caching، auth) في interceptors و guards. الـ domain logic في entities/value objects. واختبارات الـ unit بتكشف الـ service اللي محتاج 9 mocks.', 'The controller only does HTTP: accept a DTO, call a use case, return a response. A growing service is split by use case (`PlaceOrderService`, `CancelOrderService`) instead of an `OrdersService` with 40 methods. Cross-cutting concerns (logging, caching, auth) live in interceptors and guards. Domain logic lives in entities/value objects. Unit tests expose the service needing 9 mocks.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+      {
+        q: t('إيه أهم 5 حاجات security في Nest API قبل production؟', 'What are the top 5 security items for a Nest API before production?'),
+        a: t('(1) Global ValidationPipe بـ `whitelist` و `forbidNonWhitelisted`. (2) Global auth guard deny-by-default + authz على مستوى الـ resource (منع IDOR). (3) `helmet`، CORS بـ origins محددة، و `@nestjs/throttler` على auth. (4) Secrets من env/secret manager مع validation وقت الـ boot، ومفيش secrets في الـ logs. (5) Error filter مايسرّبش stack traces، و dependency scanning (`npm audit`) في الـ CI.', '(1) A global ValidationPipe with `whitelist` and `forbidNonWhitelisted`. (2) A deny-by-default global auth guard plus resource-level authz (prevent IDOR). (3) `helmet`, CORS with explicit origins, and `@nestjs/throttler` on auth. (4) Secrets from env/secret manager validated at boot, never in logs. (5) An error filter that never leaks stack traces, and dependency scanning (`npm audit`) in CI.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+    ],
+    related: ['nestjs-interview-core', 'nestjs-interview-pipeline-data', 'nestjs-auth-jwt-refresh', 'nestjs-microservices-transports', 'nestjs-testing-e2e', 'sd-interview'],
+    realWorld: [
+      t('Senior interviews بتبقى غالباً scenario: "صمم notification system" أو "الـ API بطيء" — مش تعريفات.', 'Senior interviews are mostly scenarios — "design a notification system" or "the API is slow" — not definitions.'),
+      t('المشاريع في قسم Projects في الـ module ده بتدّيك قصص حقيقية تحكيها في الـ interview.', 'The projects in this module\'s Projects section give you real stories to tell in the interview.'),
+    ],
+  },
 ];
 
 export default lessons;

@@ -380,4 +380,281 @@ test('hides unavailable and sorts by price', () => {
       t('الـ code review في الشركات بيرفض fetch جوه `shared/ui` بقاعدة lint.', 'Code review in many companies rejects fetching in `shared/ui` via a lint rule.'),
     ],
   },
+  // ───────────────────────────────────────────── 2. fe-arch-folder-structure
+  {
+    id: 'fe-arch-folder-structure',
+    title: t('الـ Feature-based architecture وهيكلة الفولدرات', 'Feature-Based Architecture and Folder Structure'),
+    summary: t(
+      'ليه التقسيم حسب النوع (`components/`، `hooks/`، `services/`) بيقع في المشاريع الكبيرة، وإزاي تبني هيكل حسب الـ feature بـ public API لكل feature وحدود بتتفرض بالـ lint.',
+      'Why grouping by type (`components/`, `hooks/`, `services/`) collapses in large projects, and how to build a feature-based structure with a public API per feature and boundaries enforced by lint.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 18,
+    group,
+    prerequisites: ['fe-arch-component-architecture'],
+    objectives: [
+      t('تقارن بين التقسيم by-type والتقسيم by-feature', 'Compare by-type and by-feature organization'),
+      t('تصمم فولدر feature بـ public API (`index.ts`) واضح', 'Design a feature folder with a clear public API (`index.ts`)'),
+      t('تفرض حدود الـ imports بـ ESLint', 'Enforce import boundaries with ESLint'),
+      t('تعرف مشاكل الـ barrel files وإمتى تستخدم monorepo', 'Know the pitfalls of barrel files and when a monorepo helps'),
+    ],
+    sections: [
+      sec('by-type-vs-feature', t('By type ولا by feature؟', 'By type or by feature?'), [
+        p(
+          "أغلب الـ tutorials بتبدأ بالتقسيم حسب النوع: كل الـ components في فولدر، وكل الـ hooks في فولدر. ده ماشي في مشروع فيه 15 ملف. لكن في مشروع فيه 400 ملف، تعديل واحد في \"الـ checkout\" بيخليك تفتح 6 فولدرات، ومحدش يعرف أنهي hook بيستخدمه مين، ومسح feature قديمة بقى مستحيل.",
+          "Most tutorials start by grouping by type: all components in one folder, all hooks in another. That works with 15 files. With 400 files, one change to \"checkout\" has you opening six folders, nobody knows which hook is used by whom, and deleting an old feature becomes impossible.",
+        ),
+        code('text', `
+          # ❌ by type                     # ✅ by feature
+          src/                             src/
+            components/                      app/            # routing, providers, layout
+              CartItem.tsx                   features/
+              CheckoutForm.tsx                 cart/
+              ProductCard.tsx                    ui/CartItem.tsx
+              LoginForm.tsx                      model/useCart.ts
+            hooks/                               api/cartApi.ts
+              useCart.ts                         index.ts       # public API
+              useAuth.ts                       checkout/
+            services/                          auth/
+              cartApi.ts                     shared/
+              authApi.ts                       ui/  lib/  api/  config/
+        `),
+        table(
+          [t('المعيار', 'Criterion'), t('By type', 'By type'), t('By feature', 'By feature')],
+          [t('مشروع صغير', 'Small project'), t('ممتاز وبسيط', 'Simple and fine'), t('ممكن يبقى overkill', 'Can be overkill')],
+          [t('تعديل feature واحدة', 'Changing one feature'), t('ملفات متفرقة في كل حتة', 'Files scattered everywhere'), t('فولدر واحد', 'One folder')],
+          [t('مسح feature', 'Deleting a feature'), t('خطر وصعب', 'Risky and hard'), t('امسح الفولدر', 'Delete the folder')],
+          [t('Ownership بين الفرق', 'Team ownership'), t('مش واضح', 'Unclear'), t('فريق لكل feature (CODEOWNERS)', 'A team per feature (CODEOWNERS)')],
+          [t('Lazy loading', 'Lazy loading'), t('صعب تحدد الحدود', 'Hard to find boundaries'), t('الـ feature = chunk طبيعي', 'A feature is a natural chunk')],
+        ),
+        tip(
+          "مش لازم تبدأ بالـ feature structure من أول يوم. ابدأ بسيط، ولما توصل لـ 3-4 features واضحة، اعمل الـ refactor. المهم ماتستناش لحد ما المشروع يبقى 1000 ملف.",
+          "You do not need a feature structure on day one. Start simple, and once you have 3–4 clear features, refactor. Just do not wait until the project has 1000 files.",
+        ),
+      ]),
+      sec('feature-anatomy', t('تشريح الـ feature والـ public API', 'Anatomy of a feature and its public API'), [
+        p(
+          "كل feature عبارة عن \"module صغير\" ليه داخل وخارج. الداخل (`ui/`، `model/`، `api/`، `lib/`) حر يتغير. الخارج هو `index.ts` بس — ده الـ contract مع باقي التطبيق. زي الـ restaurant: الزبون بيتعامل مع المنيو والكاشير، مايدخلش المطبخ.",
+          "Each feature is a \"small module\" with an inside and an outside. The inside (`ui/`, `model/`, `api/`, `lib/`) is free to change. The outside is `index.ts` only — the contract with the rest of the app. Like a restaurant: customers deal with the menu and the cashier, never the kitchen.",
+        ),
+        code('typescript', `
+          // features/cart/index.ts — the ONLY file others may import
+          export { CartButton } from './ui/CartButton';
+          export { CartDrawer } from './ui/CartDrawer';
+          export { useCartCount } from './model/useCartCount';
+          export type { CartItem } from './model/types';
+          // NOT exported: cartApi, cartReducer, internal helpers
+        `, {
+          notes: [
+            ['2-4', 'بس اللي الصفحات والـ features التانية محتاجاه فعلاً.', 'Only what pages and other features actually need.'],
+            [6, 'التفاصيل الداخلية مخفية، فتقدر تغير الـ API client من غير ما حد يتأثر.', 'Internals stay hidden, so you can swap the API client without affecting anyone.'],
+          ],
+        }),
+        code('tsx', `
+          // app/routes/checkout.tsx
+          import { CartDrawer } from '@/features/cart';              // ✅ public API
+          import { cartApi } from '@/features/cart/api/cartApi';     // ❌ deep import
+        `),
+        h('الـ Segments جوه الـ feature', 'Segments inside a feature'),
+        ul(
+          ["`ui/` — الـ components الخاصة بالـ feature.", "`ui/` — the feature's components."],
+          ["`model/` — الـ state والـ hooks والـ types والـ business rules.", "`model/` — state, hooks, types and business rules."],
+          ["`api/` — نداءات الـ backend والـ mapping من DTO لـ model ([[fe-arch-api-layer]]).", "`api/` — backend calls and DTO-to-model mapping ([[fe-arch-api-layer]])."],
+          ["`lib/` — helpers خاصة بالـ feature.", "`lib/` — feature-specific helpers."],
+        ),
+      ]),
+      sec('layers', t('الطبقات: من app لـ shared', 'Layers: from app down to shared'), [
+        p(
+          "منهجيات زي **Feature-Sliced Design** بتقسم المشروع لطبقات، وكل طبقة مسموح لها تستورد من اللي تحتها بس. مش لازم تاخدها بالحرف، بس الفكرة مفيدة جداً:",
+          "Methodologies such as **Feature-Sliced Design** split the project into layers, each allowed to import only from layers below it. You need not adopt it literally, but the idea is very useful:",
+        ),
+        table(
+          [t('الطبقة', 'Layer'), t('فيها إيه', 'Contains'), t('مثال', 'Example')],
+          ['`app`', t('الـ providers والـ routing والـ global styles', 'Providers, routing, global styles'), '`QueryClientProvider`, router'],
+          ['`pages`', t('صفحة لكل route بتجمع widgets و features', 'One page per route composing widgets and features'), '`CheckoutPage`'],
+          ['`widgets`', t('بلوكات UI كبيرة مركبة', 'Large composite UI blocks'), '`Header`, `ProductGallery`'],
+          ['`features`', t('أفعال المستخدم اللي ليها قيمة', 'User actions with business value'), '`add-to-cart`, `apply-coupon`'],
+          ['`entities`', t('الـ business entities', 'Business entities'), '`product`, `user`, `order`'],
+          ['`shared`', t('حاجات مالهاش علاقة بالـ domain', 'Domain-agnostic code'), '`ui/Button`, `lib/date`, `api/http`'],
+        ),
+        diagram(`
+          flowchart TB
+            app --> pages --> widgets --> features --> entities --> shared
+        `, t('كل طبقة تستورد من اللي تحتها بس. نفس الطبقة (feature من feature) ممنوع.', 'Each layer imports only from layers below. Same-layer imports (feature from feature) are forbidden.')),
+        info(
+          "لو feature `apply-coupon` محتاج يعرف إجمالي الـ cart: الإجمالي ده entity logic ينزل لـ `entities/cart`، أو الـ page تجيبه وتمرره. ده بيمنع شبكة imports بين الـ features بتخلي أي تغيير يكسر حاجة بعيدة.",
+          "If `apply-coupon` needs the cart total, that total is entity logic that moves down to `entities/cart`, or the page reads it and passes it in. This prevents a web of cross-feature imports where any change breaks something far away.",
+        ),
+      ]),
+      sec('enforcing', t('فرض الحدود بالـ tooling', 'Enforcing boundaries with tooling'), [
+        p(
+          "الحدود اللي في الـ README بس بتتكسر في أول deadline. خليها lint error:",
+          "Boundaries that live only in the README break at the first deadline. Make them lint errors:",
+        ),
+        code('javascript', `
+          // eslint.config.js (flat config)
+          export default [
+            {
+              files: ['src/**/*.{ts,tsx}'],
+              rules: {
+                'no-restricted-imports': ['error', {
+                  patterns: [
+                    { group: ['@/features/*/*'], message: 'Import from the feature public API (index.ts).' },
+                  ],
+                }],
+              },
+            },
+            {
+              files: ['src/shared/**'],
+              rules: {
+                'no-restricted-imports': ['error', {
+                  patterns: [{ group: ['@/features/*', '@/pages/*', '@/app/*'], message: 'shared must not depend on upper layers.' }],
+                }],
+              },
+            },
+          ];
+        `, {
+          notes: [
+            [8, 'بيمنع الـ deep imports: `@/features/cart/api/x` ممنوع، `@/features/cart` مسموح.', 'Blocks deep imports: `@/features/cart/api/x` is forbidden, `@/features/cart` is allowed.'],
+            ['14-19', 'قاعدة خاصة لـ shared: مايعرفش أي حاجة فوقه.', 'A dedicated rule for shared: it must know nothing above it.'],
+          ],
+        }),
+        ul(
+          ["`eslint-plugin-boundaries` أو `eslint-plugin-import` (`import/no-restricted-paths`) لقواعد أدق بين الطبقات.", "`eslint-plugin-boundaries` or `eslint-plugin-import` (`import/no-restricted-paths`) for finer layer rules."],
+          ["`madge --circular src` أو `dependency-cruiser` لاكتشاف الـ circular dependencies في الـ CI.", "`madge --circular src` or `dependency-cruiser` to detect circular dependencies in CI."],
+          ["في Nx: `@nx/enforce-module-boundaries` مع tags زي `scope:cart` و `type:ui`.", "In Nx: `@nx/enforce-module-boundaries` with tags such as `scope:cart` and `type:ui`."],
+        ),
+      ]),
+      sec('barrels-monorepos', t('الـ Barrel files والـ Monorepos', 'Barrel files and monorepos'), [
+        p(
+          "الـ `index.ts` اللي بيعمل re-export اسمه **barrel**. مفيد كـ public API للـ feature، بس فيه فخين: (1) لو عملت barrel ضخم لـ `shared/ui` كله، بعض الـ bundlers والـ dev servers والـ test runners بيحملوا كل الملفات حتى لو استخدمت `Button` بس — ده بيبطأ الـ HMR والـ tests. (2) الـ barrels بتسهل الـ circular imports: `a/index` → `b` → `a/index`.",
+          "An `index.ts` that re-exports is called a **barrel**. It is great as a feature public API, but has two traps: (1) a huge barrel for all of `shared/ui` can make some bundlers, dev servers and test runners load every file even if you use only `Button`, slowing HMR and tests. (2) Barrels make circular imports easy: `a/index` → `b` → `a/index`.",
+        ),
+        best(
+          "barrel واحد صغير لكل feature (public API). للـ `shared/ui` استورد من الملف مباشرة (`@/shared/ui/button`) أو اتأكد إن الـ package فيه `\"sideEffects\": false` عشان الـ tree shaking ([[fe-arch-bundle-optimization]]).",
+          "One small barrel per feature (its public API). For `shared/ui`, import files directly (`@/shared/ui/button`) or make sure the package declares `\"sideEffects\": false` for tree shaking ([[fe-arch-bundle-optimization]]).",
+        ),
+        p(
+          "لما يبقى عندك أكتر من تطبيق (web + admin + mobile web) بيتشاركوا design system و API client، الـ **monorepo** (Nx أو Turborepo مع pnpm workspaces) بيخلي الـ shared code packages حقيقية بحدود و versions، مع build cache و \"affected\" builds.",
+          "When several apps (web + admin + mobile web) share a design system and an API client, a **monorepo** (Nx or Turborepo with pnpm workspaces) turns shared code into real packages with boundaries and versions, plus build caching and \"affected\" builds.",
+        ),
+        code('text', `
+          repo/
+            apps/
+              storefront/        # Next.js
+              admin/             # React + Vite
+            packages/
+              ui/                # design system
+              api-client/        # typed client generated from OpenAPI
+              config-eslint/
+            pnpm-workspace.yaml
+            turbo.json
+        `),
+        h('نفس الأفكار في Angular و Next.js', 'The same ideas in Angular and Next.js'),
+        ul(
+          ["**Angular**: فولدر لكل feature فيه `*.routes.ts` و components و services، ويتعمله lazy load بـ `loadChildren`. الـ Angular CLI و Nx بيدعموا ده مباشرة.", "**Angular**: one folder per feature with `*.routes.ts`, components and services, lazy loaded via `loadChildren`. The Angular CLI and Nx support this directly."],
+          ["**Next.js**: الفولدر `app/` للـ routing بس، والـ features في `src/features`، والـ private folders `_components` للـ colocation جوه الـ route.", "**Next.js**: keep `app/` for routing only, features in `src/features`, and private `_components` folders for colocation inside a route."],
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('إيه أكبر ميزة للتقسيم by feature في مشروع كبير؟', 'What is the biggest benefit of by-feature organization in a large project?'),
+        options: [
+          t('ملفات أقل', 'Fewer files'),
+          t('الحاجات اللي بتتغير مع بعض بتبقى جنب بعض (cohesion)', 'Things that change together live together (cohesion)'),
+          t('أسرع في الـ runtime', 'Faster at runtime'),
+          t('مش محتاج TypeScript', 'No TypeScript needed'),
+        ],
+        answer: 1,
+        explanation: t('الـ cohesion بيقلل الملفات اللي تلمسها في كل تغيير ويسهل الـ ownership والمسح.', 'Cohesion reduces the files touched per change and simplifies ownership and deletion.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('`features/coupon` محتاج إجمالي الـ cart من `features/cart`. الحل الأنضف؟', '`features/coupon` needs the cart total from `features/cart`. Cleanest fix?'),
+        options: [
+          t('deep import من `features/cart/model`', 'Deep import from `features/cart/model`'),
+          t('ننقل منطق الإجمالي لـ `entities/cart` أو الـ page تمرره', 'Move total logic to `entities/cart`, or let the page pass it in'),
+          t('ننسخ الكود', 'Copy the code'),
+          t('global variable', 'A global variable'),
+        ],
+        answer: 1,
+        explanation: t('الـ features مايستوردوش من بعض؛ المنطق المشترك ينزل طبقة.', 'Features do not import each other; shared logic moves down a layer.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('مشكلة barrel ضخم لـ `shared/ui` في الـ dev؟', 'The problem with a huge `shared/ui` barrel in development?'),
+        options: [
+          t('بيمنع TypeScript', 'It breaks TypeScript'),
+          t('ممكن يخلي الأدوات تحمل كل الملفات ويسهل الـ circular imports', 'Tools may load every file, and it makes circular imports easy'),
+          t('بيكسر الـ CSS', 'It breaks CSS'),
+          t('مفيش مشكلة', 'No problem'),
+        ],
+        answer: 1,
+        explanation: t('ده بيبطأ HMR والـ tests وممكن يعمل cycles.', 'It slows HMR and tests and can create cycles.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('أعد هيكلة مشروع by-type', 'Restructure a by-type project'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('عندك `components/` و `hooks/` و `services/` لـ 3 features: auth و products و cart', 'You have `components/`, `hooks/` and `services/` for three features: auth, products and cart'),
+          t('ارسم الهيكل الجديد by feature مع `shared/`', 'Draw the new by-feature tree with `shared/`'),
+          t('اكتب `index.ts` لـ cart وقاعدة ESLint تمنع الـ deep imports', 'Write `index.ts` for cart and an ESLint rule forbidding deep imports'),
+        ],
+        solution: {
+          lang: 'text',
+          code: `src/
+  app/                    # router, providers
+  pages/                  # LoginPage, ProductsPage, CartPage
+  features/
+    auth/   { ui/LoginForm.tsx, model/useSession.ts, api/authApi.ts, index.ts }
+    products/{ ui/ProductCard.tsx, model/useProducts.ts, api/productsApi.ts, index.ts }
+    cart/   { ui/CartDrawer.tsx, model/useCart.ts, api/cartApi.ts, index.ts }
+  shared/
+    ui/ (Button, Modal)   api/http.ts   lib/money.ts
+
+// features/cart/index.ts
+export { CartDrawer } from './ui/CartDrawer';
+export { useCart } from './model/useCart';
+
+// eslint.config.js
+'no-restricted-imports': ['error', { patterns: [{ group: ['@/features/*/*'] }] }]`,
+        },
+        explanation: t(
+          "كل feature بقى فولدر بـ public API، والـ shared فيه بس الحاجات اللي مالهاش domain، والـ lint بيمنع أي حد يعدي من ورا الـ index.",
+          "Each feature is a folder with a public API, shared holds only domain-free code, and lint stops anyone bypassing the index.",
+        ),
+      },
+    ],
+    interview: [
+      {
+        q: t('إزاي بتنظم frontend لفريق 20 مطور؟', 'How do you structure a frontend for a 20-developer team?'),
+        a: t(
+          "by feature مع طبقات واضحة (app → pages → features → entities → shared)، public API لكل feature، حدود مفروضة بـ ESLint، و CODEOWNERS لكل فولدر. لو فيه أكتر من app، monorepo بـ Nx أو Turborepo مع packages للـ design system والـ API client. والـ lazy loading على حدود الـ features.",
+          "By feature with clear layers (app → pages → features → entities → shared), a public API per feature, boundaries enforced by ESLint, and CODEOWNERS per folder. With several apps, a monorepo (Nx or Turborepo) with packages for the design system and API client. Lazy loading along feature boundaries.",
+        ),
+        level: 'mid',
+        kind: 'system-design',
+        followUps: [t('إمتى الـ monorepo يبقى عبء؟', 'When does a monorepo become a burden?')],
+      },
+      {
+        q: t('ليه الـ circular dependencies مشكلة في الـ frontend؟', 'Why are circular dependencies a problem in a frontend?'),
+        a: t(
+          "مع الـ ES modules، الـ cycle ممكن يخلي module يتقري قبل ما يتعمله initialize فتلاقي `undefined` في الـ runtime (TDZ errors). كمان بيبوظ الـ code splitting لأن الـ chunks بتتربط ببعض، وبيعني إن الحدود المعمارية مكسورة. بكتشفها بـ madge أو dependency-cruiser في الـ CI.",
+          "With ES modules a cycle can cause a module to be read before it is initialized, giving `undefined` or TDZ errors at runtime. It also hurts code splitting because chunks become entangled, and it signals broken architectural boundaries. I detect them with madge or dependency-cruiser in CI.",
+        ),
+        level: 'mid',
+        kind: 'debugging',
+      },
+    ],
+    related: ['fe-arch-component-architecture', 'fe-arch-api-layer', 'fe-arch-micro-frontends', 'fe-arch-bundle-optimization', 'angular', 'nextjs'],
+    realWorld: [
+      t('شركات كتير بتستخدم Nx monorepo فيه storefront و admin و design system مشترك.', 'Many companies run an Nx monorepo with a storefront, an admin app and a shared design system.'),
+      t('ملف CODEOWNERS بيربط `src/features/payments/` بفريق الـ payments عشان أي PR يروحلهم review.', 'A CODEOWNERS file maps `src/features/payments/` to the payments team so every PR gets their review.'),
+      t('مسح feature تجريبية فشلت بقى `git rm -r src/features/old-promo` بدل أسبوع تدوير.', 'Removing a failed experiment becomes `git rm -r src/features/old-promo` instead of a week of hunting.'),
+    ],
+  },
 ];

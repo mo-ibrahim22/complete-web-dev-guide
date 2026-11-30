@@ -1,4 +1,4 @@
-import { t, p, h, ul, code, diagram, table, tip, warn, mistake, best, version, sec } from '../../helpers';
+import { t, p, h, code, diagram, table, tip, warn, mistake, best, version, sec } from '../../helpers';
 import type { Lesson } from '../../types';
 
 const G = t('الـ Database والـ Eloquent', 'Database & Eloquent');
@@ -100,7 +100,7 @@ const migrations: Lesson = {
       `, {
         notes: [
           [6, "anonymous class — مفيش تعارض أسماء بين migrations.", "An anonymous class — no class-name collisions between migrations."],
-          [11, "`id()` = `BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY`.", "`id()` = `BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY`."],
+          [11, "`id()` معناها `BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY`.", "`id()` = `BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY`."],
           [12, "`constrained()` بيستنتج الجدول `users` من اسم العمود ويعمل foreign key + index.", "`constrained()` infers the `users` table from the column name and creates a foreign key plus index."],
           [15, "`unique()` بيعمل unique index — حماية على مستوى الـ DB مش بس validation.", "`unique()` creates a unique index — DB-level protection, not just validation."],
           [21, "`created_at` و `updated_at` اللي Eloquent بيملاهم لوحده.", "`created_at` and `updated_at`, filled by Eloquent automatically."],

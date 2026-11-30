@@ -132,7 +132,7 @@ for (const mod of all) {
     l.quiz?.forEach((q, i) => {
       checkL(`${w} quiz ${i}`, q.q);
       checkL(`${w} quiz ${i} explanation`, q.explanation);
-      q.options.forEach((o, j) => checkL(`${w} quiz ${i} option ${j}`, o, false));
+      q.options.forEach((o, j) => typeof o === 'string' ? (!o.trim() && errors.push(`${w} quiz ${i} option ${j}: empty`)) : checkL(`${w} quiz ${i} option ${j}`, o, false));
       if (q.answer < 0 || q.answer >= q.options.length) errors.push(`${w} quiz ${i}: answer index out of range`);
     });
     l.exercises?.forEach((e, i) => {

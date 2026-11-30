@@ -1,4 +1,4 @@
-import { t, p, h, ul, ol, code, diagram, table, tip, info, warn, mistake, best, version, sec } from '../../helpers';
+import { t, p, h, ol, code, diagram, table, tip, info, warn, mistake, best, sec } from '../../helpers';
 import type { Lesson } from '../../types';
 
 export const lessons: Lesson[] = [
@@ -217,7 +217,7 @@ export const lessons: Lesson[] = [
         requirements: [
           t('اعمل Express API على port 3000 وصفحة على port 5173 بتعمل fetch بـ PATCH و JSON و cookies', 'Build an Express API on port 3000 and a page on port 5173 that fetches with PATCH, JSON and cookies'),
           t('من غير مكتبة `cors`: اكتب middleware بنفسك يرد على الـ preflight ويحط الـ headers', 'Without the `cors` package: write your own middleware that answers preflights and sets headers'),
-          t('allowlist + `Vary: Origin` + `Max-Age`', 'Allowlist + `Vary: Origin` + `Max-Age`'),
+          t('استخدم allowlist و `Vary: Origin` و `Max-Age`', 'Allowlist + `Vary: Origin` + `Max-Age`'),
         ],
         hints: [t('لو `req.method === "OPTIONS"` رد بـ 204 وخلص.', 'If `req.method === "OPTIONS"`, answer 204 and stop.')],
         solution: {
@@ -633,7 +633,7 @@ app.use(express.json());`,
       },
       {
         q: t('السيرفر مش قادر يرجع أي format من اللي العميل طلبها:', 'The server cannot produce any requested format:'),
-        options: ['400', '404', '406', '415'],
+        options: [t('400', '400'), t('404', '404'), t('406', '406'), t('415', '415')],
         answer: 2,
         explanation: t('الـ 406 Not Acceptable. أما 415 فمعناه إن الـ body اللي العميل **باعته** نوعه مش مدعوم.', '406 Not Acceptable. 415 means the body the client **sent** has an unsupported type.'),
         difficulty: 'intermediate',

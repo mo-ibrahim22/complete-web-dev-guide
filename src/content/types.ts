@@ -67,7 +67,8 @@ export interface Section {
 
 export interface QuizQuestion {
   q: Localized;
-  options: Localized[];
+  /** A plain string is allowed for language-neutral options such as `O(n)` or code. */
+  options: (string | Localized)[];
   /** Index into `options`. */
   answer: number;
   explanation: Localized;

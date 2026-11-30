@@ -1,8 +1,6 @@
 import type { Lesson } from '../../types';
-import routing from './lessons/routing';
-import http from './lessons/http';
+// PENDING (not written yet): ./lessons/routing
+// PENDING (not written yet): ./lessons/http
 
 export const routingHttpLessons: Lesson[] = [
-  routing,
-  http,
 ];

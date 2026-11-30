@@ -1,4 +1,4 @@
-import { t, p, h, ul, code, diagram, table, tip, info, warn, mistake, best, version, sec } from '../../helpers';
+import { t, p, code, diagram, table, tip, info, warn, mistake, best, sec } from '../../helpers';
 import type { Lesson } from '../../types';
 
 const G = t('Blade', 'Blade');
@@ -373,7 +373,7 @@ const components: Lesson = {
       `, {
         notes: [
           [1, "`:dismissible` بالـ colon يعني PHP expression؛ من غيرها القيمة string.", "`:dismissible` with a colon means a PHP expression; without it the value is a string."],
-          [2, "`<x-slot:title>` = named slot.", "`<x-slot:title>` = a named slot."],
+          [2, "`<x-slot:title>` ده named slot.", "`<x-slot:title>` = a named slot."],
         ],
         output: `
           <div class="border rounded p-4 bg-red-50 text-red-800 border-red-300 mb-4" role="alert" id="login-error">
@@ -494,7 +494,7 @@ const components: Lesson = {
     {
       title: t("component لـ input بـ label و error", "An input component with label and error"), difficulty: 'intermediate',
       requirements: [
-        t("`<x-forms.input name=\"email\" label=\"Email\" type=\"email\" />`", "`<x-forms.input name=\"email\" label=\"Email\" type=\"email\" />`"),
+        t("الاستخدام: `<x-forms.input name=\"email\" label=\"Email\" type=\"email\" />`", "`<x-forms.input name=\"email\" label=\"Email\" type=\"email\" />`"),
         t("يعرض `old()` ويعرض رسالة الـ error ويضيف class `is-invalid`", "Shows `old()`, the error message and adds an `is-invalid` class"),
         t("أي attribute إضافي (placeholder, autocomplete) يتطبق على الـ input", "Any extra attribute (placeholder, autocomplete) is applied to the input"),
       ],

@@ -228,6 +228,299 @@ const lessons: Lesson[] = [
       t('أغلب APIs الـ e-commerce المبنية على Express بتستخدم multer memoryStorage + sharp + S3 للصور.', 'Most Express-based e-commerce APIs use multer memoryStorage + sharp + S3 for images.'),
     ],
   },
+  {
+    id: 'express-security',
+    title: t('تأمين Express: helmet و CORS و Rate Limiting و Cookies و Logging', 'Hardening Express: helmet, CORS, Rate Limiting, Cookies and Logging'),
+    summary: t(
+      'نحول الـ API من \"شغال\" لـ \"جاهز للـ production\": security headers بـ helmet، CORS بـ allowlist، rate limiting (عام وعلى الـ login)، cookies آمنة، حدود الـ body، structured logging بـ pino، و graceful shutdown.',
+      'Take the API from \"works\" to \"production-ready\": security headers with helmet, allowlisted CORS, rate limiting (global and on login), secure cookies, body limits, structured logging with pino, and graceful shutdown.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 24,
+    group: prod,
+    prerequisites: ['express-middleware', 'express-auth'],
+    objectives: [
+      t('تركب الـ security middleware بالترتيب الصح', 'Assemble security middleware in the right order'),
+      t('تظبط CORS مع credentials من غير ما تفتح الـ API للعالم', 'Configure CORS with credentials without opening the API to the world'),
+      t('تعمل rate limiting عام وصارم على الـ auth مع Redis store', 'Apply global and strict auth rate limiting with a Redis store'),
+      t('تعمل logging بـ pino-http مع redaction و request ids', 'Log with pino-http using redaction and request ids'),
+    ],
+    sections: [
+      sec('app', t('الـ app.js الجاهز للـ production', 'The production-ready app.js'), [
+        code('javascript', `
+          import express from 'express';
+          import helmet from 'helmet';
+          import cors from 'cors';
+          import cookieParser from 'cookie-parser';
+          import { rateLimit } from 'express-rate-limit';
+          import { pinoHttp } from 'pino-http';
+          import { logger } from './logger.js';
+          import { config } from './config.js';
+
+          export const app = express();
+
+          app.set('trust proxy', 1);                         // behind exactly one proxy (Nginx / ALB)
+          app.disable('x-powered-by');
+
+          app.use(pinoHttp({ logger, genReqId: (req) => req.headers['x-request-id'] ?? crypto.randomUUID() }));
+          app.use(helmet());
+          app.use(cors({ origin: config.CORS_ORIGINS, credentials: true, maxAge: 600 }));
+          app.use(rateLimit({ windowMs: 60_000, limit: 300, standardHeaders: 'draft-8', legacyHeaders: false }));
+          app.use(express.json({ limit: '100kb' }));
+          app.use(cookieParser());
+
+          app.get('/health', (_req, res) => res.json({ ok: true }));
+          app.use('/v1', v1Router);
+
+          app.use(notFound);
+          app.use(errorHandler);
+        `, {
+          notes: [
+            ['12', 'من غير `trust proxy` كل الـ requests هتبان جاية من IP الـ proxy، والـ rate limiter هيحظر الكل مع بعض. ماتحطش `true` — ده بيصدق أي `X-Forwarded-For` مزور.', 'Without `trust proxy` every request appears to come from the proxy IP and the rate limiter blocks everyone together. Do not use `true` — it trusts any forged `X-Forwarded-For`.'],
+            ['13', 'مايقولش للمهاجم إنك Express.', 'Do not advertise Express to attackers.'],
+            ['15', 'الـ logger أول حاجة عشان يسجل حتى الـ requests اللي هتترفض.', 'The logger comes first so it records even rejected requests.'],
+            ['18', 'Rate limit قبل الـ parsing — نرفض الـ abuse بأقل تكلفة.', 'Rate limiting before parsing — reject abuse at the lowest cost.'],
+            ['19', 'حد للـ body: JSON بـ 50 MB ممكن يوقف الـ event loop.', 'A body limit: 50 MB of JSON can block the event loop.'],
+          ],
+        }),
+        diagram(`
+          flowchart LR
+            Req["Request"] --> L["pino-http"] --> H["helmet headers"] --> C["CORS"] --> RL["rate limit"] --> J["json 100kb"] --> CP["cookies"] --> R["routes"] --> E["404 + error handler"]
+        `, t('ترتيب الـ middleware في الـ production.', 'Production middleware order.')),
+      ]),
+      sec('helmet', t('helmet: الـ security headers', 'helmet: security headers'), [
+        table(
+          ['Header', t('بيحمي من', 'Protects against')],
+          ['`Content-Security-Policy`', t('XSS — بيحدد مصادر الـ scripts المسموحة', 'XSS — restricts allowed script sources')],
+          ['`Strict-Transport-Security`', t('HTTPS downgrade — المتصفح يستخدم HTTPS دايماً', 'HTTPS downgrade — the browser always uses HTTPS')],
+          ['`X-Content-Type-Options: nosniff`', t('MIME sniffing — ملف نصي يتنفذ كـ script', 'MIME sniffing — a text file executed as script')],
+          ['`X-Frame-Options` / `frame-ancestors`', t('Clickjacking — موقعك جوه iframe', 'Clickjacking — your site inside an iframe')],
+          ['`Referrer-Policy`', t('تسريب URLs فيها tokens لمواقع تانية', 'Leaking URLs with tokens to other sites')],
+          ['`Cross-Origin-Resource-Policy`', t('مواقع تانية تحمّل resources بتاعتك', 'Other sites loading your resources')],
+        ),
+        p(
+          "لـ JSON API الـ defaults بتاعة helmet كويسة جداً. الـ CSP بيفرق أكتر لو Express بيقدم HTML (SSR أو admin panel) — ساعتها ظبطه بـ `helmet({ contentSecurityPolicy: { directives: {...} } })`.",
+          "For a JSON API helmet's defaults are very good. CSP matters most when Express serves HTML (SSR or an admin panel) — then tune it with `helmet({ contentSecurityPolicy: { directives: {...} } })`.",
+        ),
+      ]),
+      sec('cors', t('CORS صح', 'CORS done right'), [
+        code('javascript', `
+          const allowlist = new Set(config.CORS_ORIGINS);           // ['https://shop.example', 'https://admin.shop.example']
+          app.use(cors({
+            origin(origin, cb) {
+              if (!origin) return cb(null, true);                   // curl, server-to-server, same-origin
+              cb(null, allowlist.has(origin));                      // false -> no CORS headers -> browser blocks
+            },
+            credentials: true,
+            methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+            allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'Idempotency-Key'],
+            exposedHeaders: ['X-Request-Id', 'RateLimit', 'RateLimit-Policy'],
+            maxAge: 600,
+          }));
+        `, {
+          notes: [
+            ['4', 'الـ requests من غير `Origin` مش جاية من متصفح cross-origin — CORS مش بيحمي منها أصلاً، الـ auth هو اللي بيحمي.', 'Requests without `Origin` are not cross-origin browser calls — CORS never protected against them; auth does.'],
+            ['11', '`exposedHeaders` عشان الـ JS في المتصفح يقدر يقرا الـ headers دي.', '`exposedHeaders` lets browser JS read these headers.'],
+          ],
+        }),
+        warn(
+          "CORS مش security للـ API بتاعك — هو بيحمي **المستخدمين** من مواقع تانية بتستخدم الـ cookies بتاعتهم. أي حد يقدر يكلم الـ API بـ curl. الحماية الحقيقية: authentication و authorization.",
+          "CORS is not security for your API — it protects **users** from other sites using their cookies. Anyone can call the API with curl. Real protection is authentication and authorization.",
+        ),
+        mistake(
+          "`cors({ origin: true, credentials: true })` — بيعكس أي origin، يعني أي موقع في الدنيا يقدر يعمل requests بـ cookies المستخدم ويقرا الرد.",
+          "`cors({ origin: true, credentials: true })` — reflects any origin, so any website can make requests with the user's cookies and read the response.",
+        ),
+      ]),
+      sec('ratelimit', t('Rate limiting', 'Rate limiting'), [
+        code('javascript', `
+          import { RedisStore } from 'rate-limit-redis';
+          import { redis } from './redis.js';
+
+          // strict limiter for credential endpoints: per IP + email
+          export const loginLimiter = rateLimit({
+            windowMs: 15 * 60_000,
+            limit: 5,
+            skipSuccessfulRequests: true,                         // only failed attempts count
+            keyGenerator: (req) => req.ip + ':' + String(req.body?.email ?? '').toLowerCase(),
+            store: new RedisStore({ sendCommand: (...args) => redis.sendCommand(args), prefix: 'rl:login:' }),
+            handler: (req, res, _next, options) =>
+              res.status(429).json({ title: 'Too many login attempts', status: 429, retryAfterSeconds: Math.ceil(options.windowMs / 1000) }),
+          });
+
+          authRouter.post('/login', express.json({ limit: '10kb' }), loginLimiter, authController.login);
+        `, {
+          notes: [
+            ['8', 'المحاولات الناجحة مابتتحسبش — المستخدم العادي مش هيتحظر.', 'Successful attempts do not count — normal users are not blocked.'],
+            ['9', 'الـ key = IP + email: بيوقف brute force على حساب واحد من IP واحد.', 'Key = IP + email: stops brute-forcing one account from one IP.'],
+            ['10', 'Redis store لازم لو عندك أكتر من instance؛ الـ memory store كل instance ليها عداد لوحدها.', 'A Redis store is required with multiple instances; the memory store keeps a separate counter per instance.'],
+            ['15', 'الـ JSON parser قبل الـ limiter هنا عشان الـ keyGenerator محتاج `req.body.email`.', 'The JSON parser runs before the limiter here because keyGenerator needs `req.body.email`.'],
+          ],
+        }),
+        info(
+          "الـ algorithms (fixed window، sliding window، token bucket) ومقارنتها على مستوى الـ system في [[scalability]].",
+          "The algorithms (fixed window, sliding window, token bucket) and their system-level comparison are in [[scalability]].",
+        ),
+      ]),
+      sec('cookies', t('Cookies آمنة', 'Secure cookies'), [
+        code('javascript', `
+          res.cookie('refresh_token', token, {
+            httpOnly: true,                    // invisible to JavaScript (XSS cannot read it)
+            secure: true,                      // HTTPS only
+            sameSite: 'strict',                // not sent on cross-site requests (CSRF)
+            path: '/v1/auth/refresh',          // only sent where it is needed
+            maxAge: 14 * 24 * 60 * 60 * 1000,  // ms in Express
+            signed: false,
+          });
+          res.clearCookie('refresh_token', { path: '/v1/auth/refresh' }); // same path or it will not be cleared
+        `, {
+          notes: [
+            ['7', 'في Express الـ `maxAge` بالـ milliseconds (في الـ header بيتحول لثواني).', 'In Express `maxAge` is in milliseconds (converted to seconds in the header).'],
+            ['10', '`clearCookie` لازم نفس الـ path والـ domain وإلا الـ cookie القديمة تفضل.', '`clearCookie` needs the same path and domain or the old cookie remains.'],
+          ],
+        }),
+        tip(
+          "الـ password hashing (argon2/bcrypt) والـ JWT اتشرحوا في [[express-auth]]. هنا بنكمل الصورة بحماية الطبقة اللي حواليهم.",
+          "Password hashing (argon2/bcrypt) and JWTs are covered in [[express-auth]]. Here we complete the picture by hardening the layer around them.",
+        ),
+      ]),
+      sec('logging', t('Logging بـ pino و graceful shutdown', 'Logging with pino and graceful shutdown'), [
+        code('javascript', `
+          // logger.js
+          import pino from 'pino';
+          export const logger = pino({
+            level: process.env.LOG_LEVEL ?? 'info',
+            redact: { paths: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]', '*.password'], censor: '[REDACTED]' },
+            transport: process.env.NODE_ENV === 'development' ? { target: 'pino-pretty' } : undefined,
+          });
+
+          // in a handler: req.log already carries reqId
+          req.log.info({ orderId: order.id }, 'order placed');
+
+          // server.js — graceful shutdown
+          const server = app.listen(config.PORT, () => logger.info({ port: config.PORT }, 'listening'));
+          for (const sig of ['SIGTERM', 'SIGINT']) {
+            process.on(sig, () => {
+              logger.info({ sig }, 'shutting down');
+              server.close(async () => { await db.disconnect(); process.exit(0); });
+              setTimeout(() => process.exit(1), 10_000).unref();
+            });
+          }
+        `, {
+          notes: [
+            ['5', 'الـ redaction بيمنع الـ tokens والـ passwords من الوصول للـ logs.', 'Redaction keeps tokens and passwords out of logs.'],
+            ['7', 'pino أسرع بكتير من winston لأنه بيكتب JSON بأقل overhead؛ الـ pretty في الـ dev بس.', 'pino is much faster than winston because it writes JSON with minimal overhead; pretty output only in dev.'],
+            ['16', '`server.close` بيوقف استقبال connections جديدة ويستنى الـ requests الحالية تخلص.', '`server.close` stops accepting new connections and waits for in-flight requests to finish.'],
+            ['17', 'حد أقصى 10 ثواني — Kubernetes بيبعت SIGKILL بعد 30.', 'A 10-second cap — Kubernetes sends SIGKILL after 30.'],
+          ],
+          output: `{"level":30,"time":1764500000000,"reqId":"a1f…","req":{"method":"POST","url":"/v1/orders","headers":{"authorization":"[REDACTED]"}},"res":{"statusCode":201},"responseTime":38,"msg":"request completed"}`,
+        }),
+      ]),
+      sec('checklist', t('Security checklist', 'Security checklist'), [
+        ol(
+          ["`helmet()`، `x-powered-by` مقفول، `trust proxy` مظبوط.", "`helmet()`, `x-powered-by` disabled, `trust proxy` configured."],
+          ["CORS allowlist من env، مفيش `origin: true` مع credentials.", "CORS allowlist from env, never `origin: true` with credentials."],
+          ["Rate limit عام + صارم على login/register/forgot-password بـ Redis store.", "Global rate limit + strict limits on login/register/forgot-password with a Redis store."],
+          ["حدود للـ body والـ uploads ([[express-file-uploads]]).", "Body and upload limits ([[express-file-uploads]])."],
+          ["Validation لكل input بـ zod ([[express-validation]]) و parameterized queries / sanitize لـ Mongo operators.", "Validate every input with zod ([[express-validation]]) and use parameterised queries / sanitise Mongo operators."],
+          ["Cookies: HttpOnly + Secure + SameSite.", "Cookies: HttpOnly + Secure + SameSite."],
+          ["Errors من غير stack في الـ production، و logs بـ redaction.", "No stack traces in production errors, and logs with redaction."],
+          ["`npm audit` / Dependabot، و Node LTS محدث.", "`npm audit` / Dependabot, and an up-to-date Node LTS."],
+        ),
+        best(
+          "اختبر الـ hardening بنفسك: `curl -I` تشوف الـ headers، `curl -H 'Origin: https://evil.example'` تتأكد إن مفيش `Access-Control-Allow-Origin`، و loop بـ 10 login غلط تتأكد من الـ 429. وحوّل ده لـ tests في [[express-api-testing]].",
+          "Verify the hardening yourself: `curl -I` to see headers, `curl -H 'Origin: https://evil.example'` to confirm no `Access-Control-Allow-Origin`, and a loop of 10 bad logins to confirm the 429. Then turn it into tests in [[express-api-testing]].",
+        ),
+        warn(
+          "MongoDB operator injection: `{ \"email\": { \"$ne\": null } }` في الـ body ممكن يعدي login لو بتبعت `req.body.email` مباشرة لـ `findOne`. الـ zod schema اللي بتطلب `z.string().email()` بتقفل الباب ده.",
+          "MongoDB operator injection: `{ \"email\": { \"$ne\": null } }` in the body can bypass login if you pass `req.body.email` straight to `findOne`. A zod schema requiring `z.string().email()` closes that door.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('الـ API ورا Nginx والـ rate limiter بيحظر كل المستخدمين مع بعض. السبب؟', 'The API is behind Nginx and the rate limiter blocks all users together. Why?'),
+        options: [t('Redis واقع', 'Redis is down'), t('`trust proxy` مش متظبط فكل الـ IPs = IP الـ proxy', '`trust proxy` is not set, so every IP equals the proxy IP'), t('helmet', 'helmet'), t('CORS', 'CORS')],
+        answer: 1,
+        explanation: t('`app.set(\'trust proxy\', 1)` بيخلي `req.ip` ياخد العميل الحقيقي من `X-Forwarded-For`.', '`app.set(\'trust proxy\', 1)` makes `req.ip` use the real client from `X-Forwarded-For`.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('CORS بيحمي من إيه بالظبط؟', 'What exactly does CORS protect against?'),
+        options: [t('أي حد يكلم الـ API', 'Anyone calling the API'), t('مواقع تانية تقرا ردود الـ API باسم المستخدم من المتصفح', 'Other sites reading API responses as the user from the browser'), t('SQL injection', 'SQL injection'), t('DDoS', 'DDoS')],
+        answer: 1,
+        explanation: t('سياسة متصفح؛ curl و Postman مش بيطبقوها.', 'A browser policy; curl and Postman ignore it.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('عندك 4 instances و rate limiter بـ memory store بحد 5. المهاجم فعلياً يقدر يعمل كام محاولة؟', 'Four instances with a memory-store limiter of 5. How many attempts can an attacker actually make?'),
+        options: ['5', t('لحد 20', 'Up to 20'), '1', t('مالانهاية', 'Unlimited')],
+        answer: 1,
+        explanation: t('كل instance ليها عداد منفصل؛ الحل Redis store مشترك.', 'Each instance has its own counter; the fix is a shared Redis store.'),
+        difficulty: 'advanced',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Hardening لـ API موجود', 'Harden an existing API'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('أضف helmet و CORS allowlist من `CORS_ORIGINS` و rate limit عام 100/دقيقة', 'Add helmet, a CORS allowlist from `CORS_ORIGINS` and a global 100/minute rate limit'),
+          t('limiter على `POST /auth/forgot-password`: 3 في الساعة لكل email', 'A limiter on `POST /auth/forgot-password`: 3 per hour per email'),
+          t('رد forgot-password يبقى نفسه سواء الإيميل موجود أو لأ', 'The forgot-password response is identical whether or not the email exists'),
+        ],
+        hints: [t('الرد الموحد بيمنع user enumeration.', 'A uniform response prevents user enumeration.')],
+        solution: {
+          lang: 'javascript',
+          code: `app.set('trust proxy', 1);
+app.use(helmet());
+app.use(cors({ origin: process.env.CORS_ORIGINS.split(','), credentials: true }));
+app.use(rateLimit({ windowMs: 60_000, limit: 100, standardHeaders: 'draft-8', legacyHeaders: false }));
+app.use(express.json({ limit: '100kb' }));
+
+const forgotLimiter = rateLimit({
+  windowMs: 60 * 60_000,
+  limit: 3,
+  keyGenerator: (req) => 'forgot:' + String(req.body?.email ?? '').toLowerCase(),
+  store: new RedisStore({ sendCommand: (...a) => redis.sendCommand(a) }),
+});
+
+authRouter.post('/forgot-password', forgotLimiter, async (req, res) => {
+  const { email } = ForgotSchema.parse(req.body);
+  const user = await users.findByEmail(email);
+  if (user) await queue.add('send-reset-email', { userId: user.id });   // async, constant time
+  res.status(202).json({ message: 'If the email exists, a reset link has been sent.' });
+});`,
+        },
+        explanation: t('الـ limiter بالـ email بيمنع إغراق صندوق حد بالإيميلات، والرد الثابت + الـ queue بيخلوا مفيش فرق في الرد ولا في الوقت.', 'The per-email limiter stops flooding someone\'s inbox, and the constant reply + queue leave no difference in response or timing.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('إيه الخطوات اللي بتعملها عشان تأمن Express API قبل الـ production؟', 'What steps do you take to secure an Express API before production?'),
+        a: t(
+          "helmet، CORS allowlist، rate limiting عام وعلى الـ auth بـ Redis، `trust proxy` صح، body/upload limits، validation بـ zod لكل input، hashing بـ argon2، cookies HttpOnly/Secure/SameSite، error handler مايسربش stack، pino مع redaction و request id، dependency scanning، HTTPS ورا reverse proxy، و graceful shutdown.",
+          "helmet, a CORS allowlist, global and auth rate limiting with Redis, correct `trust proxy`, body/upload limits, zod validation on every input, argon2 hashing, HttpOnly/Secure/SameSite cookies, an error handler that never leaks stacks, pino with redaction and request ids, dependency scanning, HTTPS behind a reverse proxy, and graceful shutdown.",
+        ),
+        level: 'mid',
+        kind: 'concept',
+      },
+      {
+        q: t('ليه pino بدل `console.log`؟', 'Why pino instead of `console.log`?'),
+        a: t(
+          "Structured JSON تقدر تعمل عليه search و filter، levels تقدر تتحكم فيها بـ env، redaction للبيانات الحساسة، child loggers بالـ request id، وأداء عالي (async، overhead قليل) — `console.log` sync على stdout ومن غير structure.",
+          "Structured JSON you can search and filter, levels controllable via env, redaction of sensitive data, child loggers carrying the request id, and high performance (async, low overhead) — `console.log` is synchronous to stdout and unstructured.",
+        ),
+        level: 'junior',
+        kind: 'concept',
+      },
+    ],
+    related: ['express-middleware', 'express-auth', 'express-file-uploads', 'express-api-testing', 'security', 'scalability'],
+    realWorld: [
+      t('هجمات credential stuffing على صفحات login بتتوقف أساساً بـ rate limiting بالـ IP والـ account مع CAPTCHA بعد عدد محاولات.', 'Credential-stuffing attacks on login pages are mainly stopped with per-IP and per-account rate limits plus a CAPTCHA after several attempts.'),
+      t('الـ Kubernetes rolling deployments بتعتمد على graceful shutdown عشان مفيش request يتقطع.', 'Kubernetes rolling deployments rely on graceful shutdown so no request is cut off.'),
+    ],
+  },
 ];
 
 export default lessons;

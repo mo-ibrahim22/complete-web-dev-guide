@@ -477,7 +477,7 @@ export async function recordSuccess(email: string) {
         kind: 'system-design',
       },
     ],
-    related: ['case-studies-chat', 'case-studies-ecommerce', 'sd-interview-rate-limiter-kv-store', 'security', 'api-design', 'backend-arch'],
+    related: ['case-studies-chat', 'case-studies-ecommerce', 'sd-interview-rate-limiter', 'sd-interview-kv-store', 'security', 'api-design', 'backend-arch'],
     realWorld: [
       t("Auth0 و Okta و AWS Cognito و Keycloak كلهم OIDC providers بنفس الـ endpoints دي.", "Auth0, Okta, AWS Cognito and Keycloak are all OIDC providers exposing these same endpoints."),
       t("Google بيستخدم refresh token rotation وبيلغي الـ sessions لما يكتشف reuse.", "Google uses refresh-token rotation and revokes sessions on detected reuse."),

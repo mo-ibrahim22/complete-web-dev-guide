@@ -336,7 +336,7 @@ export { createBillingModule } from './billing.module';`,
       kind: 'concept',
     },
   ],
-  related: ['backend-arch-layered-mvc', 'backend-arch-ddd', 'backend-arch-choosing', 'distributed-transactions', 'scalability-communication'],
+  related: ['backend-arch-layered-mvc', 'backend-arch-ddd', 'backend-arch-choosing', 'distributed-transactions', 'scalability-service-communication'],
   realWorld: [
     t('Shopify بتشغل واحد من أكبر الـ modular monoliths في العالم (Rails) وبتفرض الحدود بأداة اسمها Packwerk.', 'Shopify runs one of the largest modular monoliths (Rails) and enforces boundaries with its Packwerk tool.'),
     t('Amazon و Netflix اتحولوا لـ microservices لما بقى عندهم مئات الفرق المستقلة.', 'Amazon and Netflix moved to microservices once they had hundreds of autonomous teams.'),

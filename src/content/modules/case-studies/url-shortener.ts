@@ -471,7 +471,7 @@ export async function createCustom(db: Db, userId: bigint, alias: string, url: s
         mistakes: [t('إعادة استخدام code قديم — ممكن يكون مطبوع على منتج ويودي الناس لمكان غلط.', 'Reusing old codes — they may be printed on products and send people to the wrong place.')],
       },
     ],
-    related: ['sd-interview-rate-limiter-kv-store', 'case-studies-social-feed', 'caching-messaging', 'scalability', 'db-design', 'sd-basics'],
+    related: ['sd-interview-rate-limiter', 'sd-interview-kv-store', 'case-studies-social-feed', 'caching-messaging', 'scalability', 'db-design', 'sd-basics'],
     realWorld: [
       t('bit.ly و TinyURL و t.co بتاع تويتر — كلهم بيستخدموا 301/302 مع analytics.', 'bit.ly, TinyURL and Twitter\'s t.co all use 301/302 redirects with analytics.'),
       t('حملات الـ SMS في شركات الاتصالات والبنوك في مصر بتستخدم short links عشان حدود الـ 160 حرف.', 'SMS campaigns by telecoms and banks use short links because of the 160-character limit.'),

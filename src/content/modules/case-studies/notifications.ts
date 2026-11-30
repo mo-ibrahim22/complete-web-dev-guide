@@ -462,7 +462,7 @@ export function decide(
         kind: 'debugging',
       },
     ],
-    related: ['case-studies-chat', 'case-studies-ecommerce', 'case-studies-food-delivery', 'case-studies-auth-system', 'sd-interview-chat-notifications', 'caching-messaging'],
+    related: ['case-studies-chat', 'case-studies-ecommerce', 'case-studies-food-delivery', 'case-studies-auth-system', 'sd-interview-chat', 'sd-interview-notifications', 'caching-messaging'],
     realWorld: [
       t("Uber و Airbnb بنوا notification platforms داخلية بنفس الفكرة: priorities، preferences، و multi-channel.", "Uber and Airbnb built in-house notification platforms on this pattern: priorities, preferences and multi-channel."),
       t("Firebase Cloud Messaging و APNs هم الطريق الوحيد للـ push على Android و iOS.", "Firebase Cloud Messaging and APNs are the only paths to push on Android and iOS."),

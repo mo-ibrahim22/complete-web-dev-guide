@@ -306,7 +306,7 @@ const lessons: Lesson[] = [
           ["الحسابات الخاصة (private): الـ fan-out بيحصل عادي للمتابعين المقبولين بس؛ والـ hydration بيشيك الصلاحية تاني وقت القراءة لو حد اتعمله remove.", "Private accounts: fan-out goes only to approved followers; hydration re-checks permission at read time in case someone was removed."],
           ["Block: الـ timeline service بيفلتر البوستات من المحظورين وقت الـ hydration (set في Redis).", "Blocks: the timeline service filters blocked authors during hydration (a Redis set)."],
           ["البوست المحذوف: soft delete + tombstone؛ مش بنشيله من ملايين الـ timelines — بيتفلتر وقت الـ hydration.", "Deleted posts: soft delete + tombstone; we do not remove it from millions of timelines — it is filtered during hydration."],
-          ["Rate limits على النشر والـ follow لمكافحة الـ spam (شوف [[sd-interview-rate-limiter-kv-store]]).", "Rate limits on posting and following to fight spam (see [[sd-interview-rate-limiter-kv-store]])."],
+          ["Rate limits على النشر والـ follow لمكافحة الـ spam (شوف [[sd-interview-rate-limiter]]).", "Rate limits on posting and following to fight spam (see [[sd-interview-rate-limiter]])."],
         ),
       ]),
       sec('caching', t('الـ Caching', 'Caching'), [

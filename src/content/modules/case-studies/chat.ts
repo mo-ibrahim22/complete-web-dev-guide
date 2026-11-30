@@ -531,7 +531,7 @@ class OrderedInbox {
         mistakes: [t("تخزين الـ presence في Postgres وتحديثه مع كل heartbeat.", "Storing presence in Postgres and updating it on every heartbeat.")],
       },
     ],
-    related: ['case-studies-notifications', 'case-studies-auth-system', 'case-studies-file-storage', 'sd-interview-chat-notifications', 'caching-messaging', 'distributed', 'scalability'],
+    related: ['case-studies-notifications', 'case-studies-auth-system', 'case-studies-file-storage', 'sd-interview-chat', 'sd-interview-notifications', 'caching-messaging', 'distributed', 'scalability'],
     realWorld: [
       t("WhatsApp بيستخدم Erlang على FreeBSD وكان شايل 2 مليون connection على سيرفر واحد.", "WhatsApp used Erlang on FreeBSD and famously held 2M connections on a single server."),
       t("Discord خزن تريليونات الرسايل في ScyllaDB بنفس الـ partition key (channel_id, bucket).", "Discord stores trillions of messages in ScyllaDB using the same (channel_id, bucket) partition key."),

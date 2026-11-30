@@ -635,7 +635,7 @@ Sold out: Redis counter seats_left:{event} pre-loaded to 30,000, DECRBY on hold;
         kind: 'scenario',
       },
     ],
-    related: ['case-studies-ecommerce', 'case-studies-notifications', 'case-studies-auth-system', 'db-design', 'distributed', 'caching-messaging', 'sd-interview-rate-limiter-kv-store'],
+    related: ['case-studies-ecommerce', 'case-studies-notifications', 'case-studies-auth-system', 'db-design', 'distributed', 'caching-messaging', 'sd-interview-rate-limiter', 'sd-interview-kv-store'],
     realWorld: [
       t("Booking.com و Airbnb بيفصلوا البحث (eventual) عن الحجز (transactional) بنفس الشكل ده.", "Booking.com and Airbnb separate search (eventual) from booking (transactional) the same way."),
       t("Ticketmaster و Queue-it بيستخدموا virtual waiting rooms في الحفلات الكبيرة.", "Ticketmaster and Queue-it use virtual waiting rooms for big concerts."),

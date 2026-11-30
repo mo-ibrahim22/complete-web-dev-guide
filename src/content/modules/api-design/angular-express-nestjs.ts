@@ -225,6 +225,7 @@ const lesson: Lesson = {
         // product-form.ts — mapping 422 field errors onto the form
         export class ProductForm {
           private api = inject(ProductsApi);
+          private router = inject(Router);
           form = inject(NonNullableFormBuilder).group({
             name: ['', [Validators.required, Validators.minLength(2)]],
             priceCents: [0, [Validators.required, Validators.min(1)]],
@@ -239,7 +240,7 @@ const lesson: Lesson = {
             this.api.create(this.form.getRawValue() as CreateProductDto)
               .pipe(finalize(() => this.saving.set(false)))
               .subscribe({
-                next: (p) => inject(Router).navigate(['/products', p.id]),
+                next: (p) => this.router.navigate(['/products', p.id]),
                 error: (e: HttpErrorResponse) => {
                   if (e.status === 422 && e.error?.errors) {
                     for (const [field, msgs] of Object.entries<string[]>(e.error.errors)) {
@@ -252,9 +253,9 @@ const lesson: Lesson = {
         }
       `, {
         notes: [
-          ['13', 'الـ client validation للـ UX؛ السيرفر هو الحكم النهائي.', 'Client validation is for UX; the server has the final say.'],
-          ['21-23', 'كل خطأ من الـ API بيتحط على الـ control بتاعه، والـ template يعرض `errors.server`.', 'Each API error is attached to its control, and the template shows `errors.server`.'],
-          ['18', 'خطأ مقصود: `inject` جوه callback برة الـ injection context — صلحه بـ field `private router = inject(Router)`.', 'Deliberate bug: `inject` inside a callback outside the injection context — fix with a `private router = inject(Router)` field.'],
+          ['4', 'الـ `Router` بيتعمله `inject` كـ field. خلي بالك: لو كتبت `inject(Router)` جوه الـ `subscribe` callback هيضرب error، لإن الـ callback بيشتغل برة الـ injection context.', '`Router` is injected as a field. Pitfall: calling `inject(Router)` inside the `subscribe` callback throws, because the callback runs outside the injection context.'],
+          ['14', 'الـ client validation للـ UX؛ السيرفر هو الحكم النهائي.', 'Client validation is for UX; the server has the final say.'],
+          ['22-24', 'كل خطأ من الـ API بيتحط على الـ control بتاعه، والـ template يعرض `errors.server`.', 'Each API error is attached to its control, and the template shows `errors.server`.'],
         ],
       }),
     ]),

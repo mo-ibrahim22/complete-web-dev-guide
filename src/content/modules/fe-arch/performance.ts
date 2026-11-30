@@ -2,8 +2,10 @@ import type { Lesson } from '../../types';
 import bundleOptimization from './lessons/bundle-optimization';
 import renderingOptimization from './lessons/rendering-optimization';
 import webVitals from './lessons/web-vitals';
+import accessibilitySeo from './lessons/accessibility-seo';
 
 export const lessons: Lesson[] = [  bundleOptimization,
   renderingOptimization,
   webVitals,
+  accessibilitySeo,
 ];

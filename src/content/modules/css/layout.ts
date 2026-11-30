@@ -812,7 +812,7 @@ main pre { overflow-x: auto; }`,
           notes: [
             [3, '`fr` = جزء من **المساحة الفاضية** بعد ما الـ tracks الثابتة تاخد مكانها.', '`fr` = a fraction of the **free space** after fixed tracks are placed.'],
             [4, '`auto` على قد المحتوى. ده الـ pattern الكلاسيكي لـ header/main/footer.', '`auto` sizes to content — the classic header/main/footer pattern.'],
-            [7, '`repeat(4, 1fr)` = `1fr 1fr 1fr 1fr`.', '`repeat(4, 1fr)` = `1fr 1fr 1fr 1fr`.'],
+            [7, '`repeat(4, 1fr)` اختصار لـ `1fr 1fr 1fr 1fr`.', '`repeat(4, 1fr)` = `1fr 1fr 1fr 1fr`.'],
             [8, '`minmax(min, max)`: العمود مش أقل من min ومش أكتر من max.', '`minmax(min, max)`: the track is never smaller than min or larger than max.'],
           ],
         }),

@@ -4,7 +4,7 @@ import ssr from './lessons/ssr';
 import performance from './lessons/performance';
 import i18n from './lessons/i18n';
 import testing from './lessons/testing';
-// PENDING (not written yet): ./lessons/architecture
+import architecture from './lessons/architecture';
 
 export const platformLessons: Lesson[] = [
   stateManagement,
@@ -12,4 +12,5 @@ export const platformLessons: Lesson[] = [
   performance,
   i18n,
   testing,
+  architecture,
 ];

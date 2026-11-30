@@ -75,7 +75,7 @@ remaining topics from `docs/SPEC.md` for that module.
 
 **Completed (4):** `responsive-fundamentals`, `responsive-media-queries`, `responsive-typography`, `responsive-images`
 
-**Referenced but not written (create with these ids):** `responsive-layouts`, `responsive-container-queries`
+**Referenced but not written (create with these ids):** `responsive-container-queries`, `responsive-layouts`
 
 **Resume from:** review SPEC coverage and add missing topics
 

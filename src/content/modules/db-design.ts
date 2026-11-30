@@ -1,9 +1,8 @@
 import type { ModuleContent } from '../types';
-import part1 from './db-design/part1';
-import part2 from './db-design/part2';
+import choosingDatabase from './db-design/choosing-database';
 
 const mod: ModuleContent = {
   id: 'db-design',
-  lessons: [...part1, ...part2],
+  lessons: [...choosingDatabase],
 };
 export default mod;

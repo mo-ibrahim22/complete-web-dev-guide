@@ -4,9 +4,10 @@ import nginxReverseProxy from './infra/nginx-reverse-proxy';
 import docker from './infra/docker';
 import dockerCompose from './infra/docker-compose';
 import kubernetes from './infra/kubernetes';
+import cicd from './infra/cicd';
 
 const mod: ModuleContent = {
   id: 'infra',
-  lessons: [serversLinux, nginxReverseProxy, docker, dockerCompose, kubernetes].flat(),
+  lessons: [serversLinux, nginxReverseProxy, docker, dockerCompose, kubernetes, cicd].flat(),
 };
 export default mod;

@@ -459,6 +459,318 @@ async validate(p: { sub: string; role: string; ver: number }) {
       t('Auth0 و Okta بيطبقوا refresh token rotation مع reuse detection بنفس الفكرة.', 'Auth0 and Okta implement refresh token rotation with reuse detection using the same idea.'),
     ],
   },
+  // ───────────────────────────────────────────────────────────── 2. RBAC & permissions
+  {
+    id: 'nestjs-auth-rbac',
+    title: t('Authorization: RBAC و Permissions و Policies', 'Authorization: RBAC, Permissions and Policies'),
+    summary: t(
+      'من `@Roles()` البسيط لـ permission-based access control وبعدين attribute/ownership policies بـ CASL — وإزاي تصمم جداول roles و permissions وتعملها cache.',
+      'From a simple `@Roles()` to permission-based access control and then attribute/ownership policies with CASL — and how to model roles and permissions tables and cache them.',
+    ),
+    difficulty: 'advanced',
+    minutes: 22,
+    group: G,
+    prerequisites: ['nestjs-auth-jwt-refresh', 'nestjs-guards'],
+    objectives: [
+      t('تفرق بين RBAC و permission-based و ABAC', 'Distinguish RBAC, permission-based access and ABAC'),
+      t('تكتب `@Roles()` و `@RequirePermissions()` decorators مع guards', 'Write `@Roles()` and `@RequirePermissions()` decorators with guards'),
+      t('تصمم DB schema لـ users/roles/permissions', 'Design a DB schema for users/roles/permissions'),
+      t('تطبق ownership و field-level rules بـ CASL', 'Apply ownership and field-level rules with CASL'),
+    ],
+    sections: [
+      sec('models', t('تلات مستويات للـ authorization', 'Three levels of authorization'), [
+        p(
+          "بص، فيه تلات طرق مشهورة. **RBAC**: الـ user ليه role (`admin`, `editor`) والـ route بتقول مين يدخل. بسيطة بس بتتكسر لما تحتاج \"الـ editor يقدر يعمل publish بس مش delete\". **Permission-based**: الـ role عبارة عن مجموعة permissions (`post:create`, `post:publish`)، والـ route بتطلب permission مش role — كده تقدر تعمل roles جديدة من الـ admin panel من غير deploy. **ABAC/policies**: القرار بيعتمد على attributes: \"تقدر تعدل الـ post لو إنت صاحبه ولسه draft\".",
+          "There are three well-known approaches. **RBAC**: the user has a role (`admin`, `editor`) and the route says who may enter. Simple, but it breaks once you need \"an editor can publish but not delete\". **Permission-based**: a role is a set of permissions (`post:create`, `post:publish`), and routes require permissions rather than roles — so new roles can be created from an admin panel without a deploy. **ABAC/policies**: the decision depends on attributes: \"you may edit the post if you own it and it is still a draft\".",
+        ),
+        table(
+          [t('النموذج', 'Model'), t('السؤال', 'Question'), t('مثال', 'Example'), t('مناسب لـ', 'Fits')],
+          ['RBAC', t('إنت role إيه؟', 'What role are you?'), "@Roles('admin')", t('admin panels صغيرة', 'Small admin panels')],
+          [t('Permissions', 'Permissions'), t('معاك الـ permission دي؟', 'Do you hold this permission?'), "@RequirePermissions('post:publish')", t('SaaS بـ roles قابلة للتخصيص', 'SaaS with customizable roles')],
+          ['ABAC / CASL', t('الـ attributes بتسمح؟', 'Do attributes allow it?'), 'can(update, post) if post.authorId == user.id', t('ownership، multi-tenant، field rules', 'Ownership, multi-tenancy, field rules')],
+        ),
+        diagram(`
+          erDiagram
+            USER ||--o{ USER_ROLE : has
+            ROLE ||--o{ USER_ROLE : assigned
+            ROLE ||--o{ ROLE_PERMISSION : grants
+            PERMISSION ||--o{ ROLE_PERMISSION : included
+            USER { uuid id string email }
+            ROLE { int id string name }
+            PERMISSION { int id string action string subject }
+        `, t('schema كلاسيكي many-to-many', 'Classic many-to-many schema')),
+      ]),
+      sec('roles', t('@Roles و RolesGuard', '@Roles and RolesGuard'), [
+        p(
+          "بنستخدم `Reflector.createDecorator` (Nest 10+) اللي بيعمل decorator typed وبيقراه الـ guard من غير string keys:",
+          "We use `Reflector.createDecorator` (Nest 10+), which creates a typed decorator the guard can read without string keys:",
+        ),
+        code('typescript', `
+          export type Role = 'admin' | 'editor' | 'user';
+          export const Roles = Reflector.createDecorator<Role[]>();
+
+          @Injectable()
+          export class RolesGuard implements CanActivate {
+            constructor(private reflector: Reflector) {}
+
+            canActivate(ctx: ExecutionContext): boolean {
+              const required = this.reflector.getAllAndOverride(Roles, [ctx.getHandler(), ctx.getClass()]);
+              if (!required?.length) return true;
+              const { user } = ctx.switchToHttp().getRequest();
+              if (!user) throw new UnauthorizedException();
+              return required.includes(user.role);
+            }
+          }
+
+          @Controller('admin/users')
+          @Roles(['admin'])
+          export class AdminUsersController {
+            @Get() list() { /* ... */ }
+
+            @Roles(['admin', 'editor'])
+            @Get('stats') stats() { /* ... */ }
+          }
+        `, {
+          notes: [
+            [2, 'الـ decorator نفسه هو الـ key — مفيش `SetMetadata(\'roles\')` بـ string ممكن يتكتب غلط.', 'The decorator itself is the key — no `SetMetadata(\'roles\')` string that could be mistyped.'],
+            [10, '`getAllAndOverride`: الـ method-level بيغلب الـ class-level.', '`getAllAndOverride`: method-level wins over class-level.'],
+            [14, '`false` → Nest بيرمي `ForbiddenException` 403.', '`false` → Nest throws `ForbiddenException` 403.'],
+          ],
+        }),
+        info(
+          "ترتيب الـ global guards مهم: `JwtAuthGuard` الأول (يملا `req.user`)، وبعدين `RolesGuard`. لو سجلتهم كـ `APP_GUARD` في نفس الـ module، الترتيب هو ترتيب الـ providers array.",
+          "Global guard order matters: `JwtAuthGuard` first (fills `req.user`), then `RolesGuard`. When registered as `APP_GUARD` in the same module, order follows the providers array.",
+        ),
+      ]),
+      sec('permissions', t('Permission-based مع cache', 'Permission-based with caching'), [
+        p(
+          "هنا الـ role بتاع الـ user بيتحول لـ set من الـ permissions. مش هنحط الـ permissions في الـ JWT (هتبقى كبيرة وقديمة لو الـ admin غيّر الـ role)؛ هنجيبها من الـ DB ونعملها cache في Redis لمدة دقيقة، ونمسح الـ cache لما الـ role يتعدل.",
+          "Here the user's roles resolve to a set of permissions. We do not put permissions in the JWT (it would be large and stale when an admin changes a role); we load them from the DB and cache them in Redis for a minute, invalidating the cache when the role changes.",
+        ),
+        code('typescript', `
+          export type Permission = \`\${'post' | 'user' | 'invoice'}:\${'read' | 'create' | 'update' | 'delete' | 'publish'}\`;
+          export const RequirePermissions = Reflector.createDecorator<Permission[]>();
+
+          @Injectable()
+          export class PermissionsService {
+            constructor(
+              @InjectRepository(User) private users: Repository<User>,
+              @Inject(CACHE_MANAGER) private cache: Cache,
+            ) {}
+
+            async forUser(userId: string): Promise<Set<string>> {
+              const cached = await this.cache.get<string[]>(\`perms:\${userId}\`);
+              if (cached) return new Set(cached);
+              const rows: { name: string }[] = await this.users.query(
+                \`SELECT DISTINCT p.action || ':' || p.subject AS name
+                   FROM user_roles ur
+                   JOIN role_permissions rp ON rp.role_id = ur.role_id
+                   JOIN permissions p ON p.id = rp.permission_id
+                  WHERE ur.user_id = $1\`, [userId]);
+              const names = rows.map((r) => r.name);
+              await this.cache.set(\`perms:\${userId}\`, names, 60_000);
+              return new Set(names);
+            }
+          }
+
+          @Injectable()
+          export class PermissionsGuard implements CanActivate {
+            constructor(private reflector: Reflector, private perms: PermissionsService) {}
+
+            async canActivate(ctx: ExecutionContext) {
+              const required = this.reflector.getAllAndOverride(RequirePermissions, [ctx.getHandler(), ctx.getClass()]);
+              if (!required?.length) return true;
+              const user = ctx.switchToHttp().getRequest().user;
+              const granted = await this.perms.forUser(user.id);
+              const missing = required.filter((p) => !granted.has(p));
+              if (missing.length) throw new ForbiddenException(\`Missing permission: \${missing.join(', ')}\`);
+              return true;
+            }
+          }
+
+          // usage
+          @RequirePermissions(['post:publish'])
+          @Post(':id/publish')
+          publish(@Param('id', ParseUUIDPipe) id: string) { return this.posts.publish(id); }
+        `, {
+          notes: [
+            [1, 'template literal type بيخلي TypeScript يمنع permission مكتوبة غلط زي `post:pubish`.', 'A template literal type makes TypeScript reject a mistyped permission like `post:pubish`.'],
+            [21, 'cache لمدة 60 ثانية: trade-off بين سرعة الـ guard وسرعة تطبيق تغيير الـ role.', '60-second cache: a trade-off between guard speed and how fast role changes apply.'],
+            [35, 'رسالة 403 واضحة بتسهّل الـ debugging للـ frontend.', 'A clear 403 message eases frontend debugging.'],
+          ],
+          output: `
+            POST /posts/7c1.../publish  (user role: author)
+            403 { "statusCode": 403, "message": "Missing permission: post:publish" }
+          `,
+        }),
+      ]),
+      sec('casl', t('Policies و Ownership بـ CASL', 'Policies and ownership with CASL'), [
+        p(
+          "الـ guard مبيعرفش الـ resource: الـ route بتقول `PATCH /posts/:id` بس الـ guard ميعرفش صاحب الـ post مين من غير ما يجيبه. CASL بتديك **ability** object تعرّف فيه rules بشروط، وبعدين تسأله `ability.can('update', post)`. أنضف مكان للـ check ده غالباً **جوه الـ service** بعد ما تجيب الـ entity، مش في الـ guard (عشان متجيبش الـ entity مرتين).",
+          "A guard does not know the resource: the route says `PATCH /posts/:id`, but the guard cannot know the owner without loading the post. CASL gives you an **ability** object where you define conditional rules, then ask `ability.can('update', post)`. The cleanest place for that check is usually **inside the service** after loading the entity, not in the guard (to avoid loading it twice).",
+        ),
+        code('typescript', `
+          import { AbilityBuilder, createMongoAbility, MongoAbility, subject } from '@casl/ability';
+
+          type Actions = 'manage' | 'read' | 'create' | 'update' | 'delete' | 'publish';
+          type Subjects = 'Post' | 'User' | 'all';
+          export type AppAbility = MongoAbility<[Actions, Subjects]>;
+
+          @Injectable()
+          export class AbilityFactory {
+            createFor(user: { id: string; role: string; tenantId: string }): AppAbility {
+              const { can, cannot, build } = new AbilityBuilder<AppAbility>(createMongoAbility);
+
+              if (user.role === 'admin') {
+                can('manage', 'all');
+              } else {
+                can('read', 'Post', { tenantId: user.tenantId, status: 'published' });
+                can(['update', 'delete'], 'Post', { authorId: user.id, status: 'draft' });
+                cannot('update', 'Post', ['authorId', 'tenantId']); // field-level rule
+              }
+              return build();
+            }
+          }
+
+          @Injectable()
+          export class PostsService {
+            constructor(private repo: PostsRepository, private abilities: AbilityFactory) {}
+
+            async update(user: AuthUser, id: string, dto: UpdatePostDto) {
+              const post = await this.repo.findOneOrFail(id);
+              const ability = this.abilities.createFor(user);
+              if (ability.cannot('update', subject('Post', post))) {
+                throw new ForbiddenException('You cannot edit this post');
+              }
+              return this.repo.save({ ...post, ...dto });
+            }
+          }
+        `, {
+          notes: [
+            [16, 'الشروط مكتوبة بـ Mongo query syntax؛ CASL بيقيّمها على الـ object.', 'Conditions use Mongo query syntax; CASL evaluates them against the object.'],
+            [17, 'field-level: حتى صاحب الـ post ميقدرش يغير `authorId`.', 'Field-level: even the owner cannot change `authorId`.'],
+            [30, '`subject(\'Post\', post)` بيقول لـ CASL نوع الـ plain object.', '`subject(\'Post\', post)` tells CASL the type of a plain object.'],
+          ],
+        }),
+        tip(
+          "لقوائم (list endpoints) متجيبش كل حاجة وتفلتر في الـ memory. حوّل الـ rules لـ query: `@casl/prisma` بيدي `accessibleBy(ability).Post` كـ `where` جاهز، ولـ TypeORM ابني الـ where من `tenantId` و `authorId` يدوياً.",
+          "For list endpoints, do not load everything and filter in memory. Turn the rules into a query: `@casl/prisma` provides `accessibleBy(ability).Post` as a ready `where`; for TypeORM build the where from `tenantId` and `authorId` yourself.",
+        ),
+      ]),
+      sec('practices', t('أخطاء و best practices', 'Mistakes and best practices'), [
+        mistake(
+          "**IDOR** (Insecure Direct Object Reference): تتأكد إن الـ user عامل login بس متتأكدش إن `GET /invoices/42` بتاعته. ده أشهر bug أمني في الـ APIs (OWASP API1: BOLA). كل query لازم تتفلتر بالـ owner أو الـ tenant.",
+          "**IDOR** (Insecure Direct Object Reference): checking that the user is logged in but not that `GET /invoices/42` belongs to them. It is the most common API security bug (OWASP API1: BOLA). Every query must be scoped by owner or tenant.",
+        ),
+        mistake(
+          "تعمل check على الـ role في الـ frontend بس. الـ frontend بيخبي الزرار للـ UX؛ الـ backend هو اللي لازم يمنع.",
+          "Checking roles only in the frontend. The frontend hides the button for UX; the backend must enforce.",
+        ),
+        ul(
+          ['deny by default: route من غير metadata = محتاجة auth على الأقل.', 'Deny by default: a route with no metadata still requires authentication.'],
+          ['permissions مش roles في الكود: `@RequirePermissions(\'invoice:refund\')` أوضح وأمرن من `@Roles(\'finance\')`.', 'Permissions, not roles, in code: `@RequirePermissions(\'invoice:refund\')` is clearer and more flexible than `@Roles(\'finance\')`.'],
+          ['ownership checks جوه الـ service أو الـ repository (scoped queries).', 'Ownership checks inside the service or repository (scoped queries).'],
+          ['audit log لأي تغيير في roles/permissions.', 'Audit-log every change to roles/permissions.'],
+          ['اكتب tests لكل combination حساسة (مين يقدر يعمل refund).', 'Write tests for every sensitive combination (who can refund).'],
+        ),
+        best(
+          "قسم المسؤوليات: guard للـ coarse-grained (معاك `post:update` أصلاً؟) والـ service للـ fine-grained (الـ post ده بتاعك؟). كده الـ guard ميحتاجش يجيب entities، والـ service مش بيكرر logic الـ roles.",
+          "Split responsibilities: the guard handles coarse-grained checks (do you hold `post:update` at all?) and the service handles fine-grained ones (is this post yours?). The guard never loads entities and the service never duplicates role logic.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('`Reflector.createDecorator<Role[]>()` بيحل مشكلة إيه مقارنة بـ `SetMetadata`؟', 'What does `Reflector.createDecorator<Role[]>()` solve compared to `SetMetadata`?'),
+        options: [t('أسرع في الـ runtime', 'Faster at runtime'), t('typed ومن غير string key ممكن يتكتب غلط', 'Typed, with no string key that can be mistyped'), t('بيشتغل في الـ microservices بس', 'Works only in microservices'), t('بيعمل cache للـ roles', 'Caches roles')],
+        answer: 1,
+        explanation: t('الـ decorator نفسه بيبقى الـ key والـ type بيتنقل للـ `reflector.get`.', 'The decorator itself is the key and its type flows into `reflector.get`.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('user عامل login وطلب `GET /invoices/99` وهي فاتورة user تاني فرجعت. اسم الثغرة؟', 'A logged-in user calls `GET /invoices/99`, which belongs to another user, and it is returned. Name the flaw.'),
+        options: ['XSS', 'CSRF', t('IDOR / BOLA', 'IDOR / BOLA'), 'SQL injection'],
+        answer: 2,
+        explanation: t('الـ authentication اتعمل بس الـ object-level authorization لأ.', 'Authentication happened, but object-level authorization did not.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('ليه مش بنحط الـ permissions جوه الـ JWT غالباً؟', 'Why usually not put permissions inside the JWT?'),
+        options: [
+          t('لأن JWT ميقبلش arrays', 'JWT cannot hold arrays'),
+          t('بتكبّر الـ token وبتبقى قديمة لحد ما يخلص لو الـ admin غيّر الـ role', 'They bloat the token and stay stale until expiry if an admin changes the role'),
+          t('لأنها لازم تبقى encrypted', 'They must be encrypted'),
+          t('Passport بيمنع ده', 'Passport forbids it'),
+        ],
+        answer: 1,
+        explanation: t('الحل: lookup من DB مع cache قصير و invalidation عند التغيير.', 'The fix: a DB lookup with a short cache and invalidation on change.'),
+        difficulty: 'advanced',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Multi-tenant scoping', 'Multi-tenant scoping'),
+        difficulty: 'advanced',
+        requirements: [
+          t('كل user ليه `tenantId` في الـ JWT', 'Every user has a `tenantId` in the JWT'),
+          t('أي query على `Project` لازم تتفلتر بالـ tenant أوتوماتيك', 'Every `Project` query must be scoped by tenant automatically'),
+          t('admin الـ tenant يقدر يعمل كل حاجة جوه الـ tenant بتاعه بس', 'A tenant admin can do anything, but only within their tenant'),
+        ],
+        hints: [t('اعمل `TenantContext` request-scoped أو استخدم `AsyncLocalStorage` (nestjs-cls)، و repository wrapper بيضيف `where tenantId`.', 'Create a request-scoped `TenantContext` or use `AsyncLocalStorage` (nestjs-cls), plus a repository wrapper that adds `where tenantId`.')],
+        solution: {
+          lang: 'typescript',
+          code: `@Injectable()
+export class ProjectsRepository {
+  constructor(@InjectRepository(Project) private repo: Repository<Project>, private cls: ClsService) {}
+
+  private get tenantId(): string {
+    const id = this.cls.get<string>('tenantId');
+    if (!id) throw new ForbiddenException('No tenant context');
+    return id;
+  }
+
+  findAll() { return this.repo.find({ where: { tenantId: this.tenantId } }); }
+
+  findOne(id: string) {
+    return this.repo.findOneOrFail({ where: { id, tenantId: this.tenantId } }); // 404, never another tenant's row
+  }
+}
+
+// middleware/guard after JWT: this.cls.set('tenantId', req.user.tenantId)
+// ability: if (user.role === 'tenant-admin') can('manage', 'Project', { tenantId: user.tenantId });`,
+        },
+        explanation: t('الـ scoping في الـ repository بيخلي نسيان الـ filter مستحيل تقريباً، والـ 404 بدل 403 بيخبي وجود الـ resource.', 'Scoping in the repository makes forgetting the filter nearly impossible, and returning 404 instead of 403 hides the resource\'s existence.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('صمم authorization لـ SaaS فيه roles بيعملها كل عميل بنفسه.', 'Design authorization for a SaaS where each customer defines its own roles.'),
+        a: t(
+          'permission-based: جدول permissions ثابت معرّف في الكود (`invoice:refund`)، roles لكل tenant بيختار منها، user_roles. الـ routes بتطلب permissions. الـ guard بيجيب الـ permissions من cache (Redis) مع invalidation عند التعديل. ownership و tenant scoping في الـ repositories. audit log للتغييرات.',
+          'Permission-based: a fixed permissions catalogue defined in code (`invoice:refund`), per-tenant roles composed from it, and user_roles. Routes require permissions. The guard loads permissions from a Redis cache with invalidation on edit. Ownership and tenant scoping live in repositories. Audit-log changes.',
+        ),
+        level: 'advanced',
+        kind: 'system-design',
+      },
+      {
+        q: t('فين تعمل ownership check: guard ولا service؟', 'Where do you do ownership checks: guard or service?'),
+        a: t('غالباً الـ service/repository لأنها اللي بتجيب الـ entity؛ الـ guard ممكن يعمله بس هيجيب الـ entity مرتين أو هيحتاج يحطها على الـ request. الـ guard للـ coarse checks.', 'Usually the service/repository, since it loads the entity; a guard can do it but would load the entity twice or need to stash it on the request. Guards are for coarse checks.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+      {
+        q: t('401 ولا 403؟', '401 or 403?'),
+        a: t('401: مش عارفين إنت مين (token ناقص/منتهي). 403: عارفين إنت مين ومش مسموحلك. ولو مش عايز تكشف وجود الـ resource رجّع 404.', '401: we do not know who you are (missing/expired token). 403: we know who you are and you are not allowed. To hide a resource\'s existence, return 404.'),
+        level: 'junior',
+        kind: 'concept',
+      },
+    ],
+    related: ['nestjs-auth-jwt-refresh', 'nestjs-guards', 'nestjs-decorators-metadata', 'nestjs-project-rbac', 'security'],
+    realWorld: [
+      t('GitHub بيستخدم roles لكل org مع permissions دقيقة لكل repo.', 'GitHub uses per-org roles with fine-grained per-repo permissions.'),
+      t('أنظمة الـ ERP بتسمح للعميل يعرّف roles من admin panel — permission-based بالظبط.', 'ERP systems let customers define roles from an admin panel — exactly permission-based access.'),
+    ],
+  },
 ];
 
 export default lessons;

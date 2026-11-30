@@ -258,5 +258,252 @@ tbody.addEventListener('click', (e) => {
       t('مكتبات الـ analytics بتسمع clicks على `document` في الـ capture phase عشان محدش يوقفها.', 'Analytics libraries listen to clicks on `document` in the capture phase so nobody can stop them.'),
     ],
   },
+  {
+    id: 'browser-storage',
+    title: t('التخزين في الـ Browser: localStorage و sessionStorage و Cookies', 'Browser Storage: localStorage, sessionStorage and Cookies'),
+    summary: t(
+      'الفرق بين localStorage و sessionStorage و cookies و IndexedDB: العمر، الحجم، الـ scope، مين بيبعته للسيرفر، والـ security (XSS و CSRF و `HttpOnly`/`Secure`/`SameSite`). وفين تخزن الـ auth token.',
+      'localStorage vs sessionStorage vs cookies vs IndexedDB: lifetime, size, scope, what is sent to the server, and security (XSS, CSRF, `HttpOnly`/`Secure`/`SameSite`). Plus where to store an auth token.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 20,
+    prerequisites: ['browser-fetch', 'browser-events'],
+    objectives: [
+      t('تختار الـ storage المناسب لكل نوع data', 'Choose the right storage for each kind of data'),
+      t('تخزن objects في Web Storage بأمان مع الـ errors', 'Store objects in Web Storage safely, handling errors'),
+      t('تفهم الـ cookie attributes وأثرها على الأمان', 'Understand cookie attributes and their security impact'),
+      t('تزامن الـ state بين التابات بالـ `storage` event', 'Sync state across tabs with the `storage` event'),
+    ],
+    sections: [
+      sec('web-storage', t('localStorage و sessionStorage', 'localStorage and sessionStorage'), [
+        p(
+          "الاتنين key-value store **strings بس**، حوالي 5MB لكل origin، و **synchronous** (بيوقف الـ main thread). الفرق في العمر: `localStorage` بيفضل لحد ما يتمسح (حتى بعد قفل الـ browser)، و `sessionStorage` بيعيش طول عمر **التاب** دي بس — تاب جديدة = session جديدة. الـ scope هو الـ **origin** (protocol + domain + port).",
+          'Both are key-value stores of **strings only**, about 5MB per origin, and **synchronous** (they block the main thread). The difference is lifetime: `localStorage` persists until cleared (even after closing the browser), while `sessionStorage` lives only as long as **that tab** — a new tab is a new session. Scope is the **origin** (protocol + domain + port).',
+        ),
+        code('javascript', `
+          // Objects must be serialized
+          const prefs = { theme: 'dark', lang: 'ar' };
+          localStorage.setItem('prefs', JSON.stringify(prefs));
+
+          function readJSON(key, fallback) {
+            try {
+              const raw = localStorage.getItem(key);
+              return raw === null ? fallback : JSON.parse(raw);
+            } catch {
+              return fallback;                 // corrupted value or storage blocked
+            }
+          }
+          console.log(readJSON('prefs', {}).theme, readJSON('missing', 'default'));
+
+          localStorage.setItem('count', 5);
+          console.log(typeof localStorage.getItem('count'));   // always a string
+          localStorage.removeItem('count');
+        `, {
+          notes: [
+            ['9', '`getItem` بترجع `null` لو المفتاح مش موجود، و `JSON.parse` ممكن يرمي لو القيمة بايظة. وفي private mode أو لو الـ cookies مقفولة، الوصول نفسه ممكن يرمي.', '`getItem` returns `null` for missing keys, and `JSON.parse` may throw on a corrupted value. In private mode or with cookies blocked, access itself may throw.'],
+            ['15', 'الأرقام بتتحول لـ strings ضمنيًا: `"5"`.', 'Numbers are implicitly stringified: `"5"`.'],
+          ],
+          output: "dark default\nstring",
+        }),
+        code('javascript', `
+          // setItem can throw when the quota is full
+          try {
+            localStorage.setItem('cache', bigString);
+          } catch (err) {
+            if (err.name === 'QuotaExceededError') evictOldCache();
+          }
+
+          // Sync across tabs: fires in OTHER tabs of the same origin
+          window.addEventListener('storage', (e) => {
+            if (e.key === 'prefs') applyTheme(JSON.parse(e.newValue).theme);
+            if (e.key === 'logout') location.assign('/login');
+          });
+        `, {
+          notes: [['10', 'الـ `storage` event مابيتعملش في نفس التاب اللي عملت التغيير — بس في التابات التانية.', 'The `storage` event does not fire in the tab that made the change — only in the others.']],
+        }),
+      ]),
+      sec('cookies', t('الـ Cookies', 'Cookies'), [
+        p(
+          "الـ cookies أقدم وأصغر (~4KB لكل cookie)، والفرق الجوهري: **الـ browser بيبعتها أوتوماتيك مع كل request للـ domain**. ده بيخليها مناسبة للـ sessions، بس بيعمل overhead على كل request وبيفتح باب الـ CSRF. السيرفر بيعملها بـ `Set-Cookie` header، والـ attributes هي اللي بتحدد الأمان.",
+          'Cookies are older and smaller (~4KB each), and the crucial difference: **the browser sends them automatically with every request to the domain**. That suits sessions, but adds overhead to every request and opens the door to CSRF. The server sets them via the `Set-Cookie` header, and the attributes determine security.',
+        ),
+        code('http', `
+          HTTP/1.1 200 OK
+          Set-Cookie: session=7f3a9c; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=604800
+        `),
+        table(
+          ['Attribute', t('بيعمل إيه', 'What it does')],
+          ['`HttpOnly`', t('الـ JS مايقدرش يقراها (`document.cookie`) ⇒ حماية من سرقة الـ session بـ XSS', 'JS cannot read it (`document.cookie`) => protects the session from XSS theft')],
+          ['`Secure`', t('بتتبعت على HTTPS بس', 'Sent over HTTPS only')],
+          ['`SameSite=Lax`', t('مابتتبعتش في requests جاية من sites تانية (ماعدا navigation عادي) ⇒ حماية من CSRF. ده الـ default في Chrome', 'Not sent on cross-site subrequests (except top-level navigation) => CSRF protection. Default in Chrome')],
+          ['`SameSite=Strict`', t('مابتتبعتش cross-site خالص', 'Never sent cross-site')],
+          ['`SameSite=None; Secure`', t('بتتبعت cross-site (embeds، third-party) — لازم Secure', 'Sent cross-site (embeds, third-party) — requires Secure')],
+          ['`Max-Age` / `Expires`', t('من غيرهم = session cookie بتتمسح لما الـ browser يقفل', 'Without them = session cookie, deleted when the browser closes')],
+          ['`Domain` / `Path`', t('مين يستلمها (subdomains، paths)', 'Who receives it (subdomains, paths)')],
+        ),
+        code('javascript', `
+          // Reading/writing non-HttpOnly cookies from JS (clunky string API)
+          document.cookie = 'lang=ar; Max-Age=31536000; Path=/; SameSite=Lax';
+          const cookies = Object.fromEntries(document.cookie.split('; ').map(c => c.split('=')));
+          console.log(cookies.lang);
+        `, { output: 'ar' }),
+        info(
+          'الـ fetch مابيبعتش cookies لـ origin تاني إلا بـ `credentials: "include"`، والسيرفر لازم يرد بـ `Access-Control-Allow-Credentials: true` و origin محدد (مش `*`). راجع [[browser-fetch]].',
+          'fetch does not send cookies to another origin unless `credentials: "include"` is set, and the server must answer with `Access-Control-Allow-Credentials: true` and an explicit origin (not `*`). See [[browser-fetch]].',
+        ),
+      ]),
+      sec('compare', t('المقارنة وفين تخزن الـ token', 'Comparison and where to put the token'), [
+        table(
+          ['', 'localStorage', 'sessionStorage', 'Cookie', 'IndexedDB'],
+          [t('العمر', 'Lifetime'), t('دايم', 'Persistent'), t('التاب', 'Tab'), t('حسب Max-Age', 'Per Max-Age'), t('دايم', 'Persistent')],
+          [t('الحجم', 'Size'), '~5MB', '~5MB', '~4KB', t('مئات MB+', 'Hundreds of MB+')],
+          [t('بيتبعت للسيرفر', 'Sent to server'), t('لأ', 'No'), t('لأ', 'No'), t('أيوه، أوتوماتيك', 'Yes, automatically'), t('لأ', 'No')],
+          [t('JS يقدر يقراه', 'Readable by JS'), t('أيوه', 'Yes'), t('أيوه', 'Yes'), t('لأ لو HttpOnly', 'No if HttpOnly'), t('أيوه', 'Yes')],
+          ['API', t('sync، strings', 'Sync, strings'), t('sync، strings', 'Sync, strings'), t('string header', 'String header'), t('async، objects و blobs', 'Async, objects and blobs')],
+          [t('استخدام مناسب', 'Good for'), t('preferences، drafts', 'Preferences, drafts'), t('multi-step form في تاب', 'Multi-step form in a tab'), t('session id', 'Session id'), t('offline data، caches كبيرة', 'Offline data, large caches')],
+        ),
+        p(
+          "**فين تخزن الـ auth token؟** أي حاجة في `localStorage` أي JS في الصفحة يقدر يقراها — يعني أي XSS (أو npm package مخترق) يسرق الـ token ويستخدمه من أي مكان. الـ cookie بـ `HttpOnly; Secure; SameSite=Lax` مايتقريش من JS، فالـ XSS لسه خطير بس مايقدرش **يسرق** الـ session. عشان كده التوصية العامة: session/refresh token في `HttpOnly` cookie، والـ access token القصير (لو موجود) في الـ memory بس.",
+          '**Where should the auth token live?** Anything in `localStorage` is readable by any JS on the page — so any XSS (or compromised npm package) can steal the token and use it from anywhere. An `HttpOnly; Secure; SameSite=Lax` cookie is unreadable by JS, so XSS remains dangerous but cannot **exfiltrate** the session. Hence the general recommendation: the session/refresh token in an `HttpOnly` cookie, and any short-lived access token in memory only.',
+        ),
+        warn(
+          'ماتخزنش passwords أو بيانات حساسة (رقم كارت، بيانات شخصية) في أي client storage. وخلي بالك إن الـ localStorage بيفضل على أجهزة مشتركة بعد ما المستخدم يعمل logout — امسحه.',
+          'Never store passwords or sensitive data (card numbers, personal data) in any client storage. And remember localStorage survives logout on shared devices — clear it.',
+        ),
+        mistake(
+          'استخدام `localStorage` كـ cache كبير لـ API responses على الـ main thread: `JSON.parse` لـ 3MB بيعمل jank ملحوظ. للـ data الكبيرة استخدم IndexedDB (مثلًا بمكتبة `idb`).',
+          'Using `localStorage` as a big API cache on the main thread: `JSON.parse` of 3MB causes noticeable jank. For large data use IndexedDB (e.g. via the `idb` library).',
+        ),
+        best(
+          'حط prefix/version على المفاتيح (`app:v2:prefs`) عشان تقدر تعمل migration أو تمسح القديم بسهولة، ولف الـ access في functions بتتعامل مع الـ errors.',
+          'Prefix/version your keys (`app:v2:prefs`) so you can migrate or purge old ones easily, and wrap access in functions that handle errors.',
+        ),
+      ]),
+      sec('playground', t('جرّب بنفسك', 'Try it yourself'), [
+        playground({
+          html: `<label>Draft: <textarea id="draft" rows="3" cols="30"></textarea></label>
+<p id="status"></p>`,
+          js: `// Auto-save a draft to localStorage (survives reload)
+const KEY = 'demo:v1:draft';
+const box = document.getElementById('draft');
+const status = document.getElementById('status');
+try { box.value = localStorage.getItem(KEY) ?? ''; } catch { status.textContent = 'storage blocked'; }
+
+let timer;
+box.addEventListener('input', () => {
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    try {
+      localStorage.setItem(KEY, box.value);
+      status.textContent = 'saved ' + new Date().toLocaleTimeString();
+      console.log('saved', box.value.length, 'chars');
+    } catch (e) { console.log('save failed:', e.name); }
+  }, 500);
+});`,
+        }),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('أنهي storage بيتبعت أوتوماتيك مع كل HTTP request؟', 'Which storage is sent automatically with every HTTP request?'),
+        options: ['localStorage', 'sessionStorage', 'Cookies', 'IndexedDB'],
+        answer: 2,
+        explanation: t('الـ browser بيضيف الـ cookies المطابقة في الـ `Cookie` header.', 'The browser attaches matching cookies in the `Cookie` header.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('فتحت نفس الموقع في تاب جديدة. الـ sessionStorage؟', 'You open the same site in a new tab. sessionStorage?'),
+        options: [t('نفس البيانات', 'Same data'), t('فاضي — كل تاب ليها session', 'Empty — each tab has its own session'), t('بيرمي error', 'Throws'), t('بيتنسخ من localStorage', 'Copied from localStorage')],
+        answer: 1,
+        explanation: t('(استثناء: "Duplicate tab" بينسخ الـ sessionStorage.)', '(Exception: "Duplicate tab" copies sessionStorage.)'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('`HttpOnly` بيحمي من إيه بالظبط؟', 'What exactly does `HttpOnly` protect against?'),
+        options: [t('CSRF', 'CSRF'), t('قراءة الـ cookie من JS (سرقة بـ XSS)', 'Reading the cookie from JS (theft via XSS)'), t('التنصت على HTTP', 'Eavesdropping over HTTP'), t('الـ cookie expiry', 'Cookie expiry')],
+        answer: 1,
+        explanation: t('CSRF بيتحل بـ `SameSite` و CSRF tokens، والتنصت بـ `Secure`.', 'CSRF is handled by `SameSite` and CSRF tokens; eavesdropping by `Secure`.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Wrapper لـ storage بـ expiry', 'A storage wrapper with expiry'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('اكتب `storage.set(key, value, ttlMs)` و `storage.get(key)` فوق localStorage.', 'Write `storage.set(key, value, ttlMs)` and `storage.get(key)` over localStorage.'),
+          t('`get` يرجّع `null` ويمسح القيمة لو انتهت، ومايرميش errors أبدًا.', '`get` returns `null` and deletes expired values, and never throws.'),
+        ],
+        hints: [t('خزّن `{ v, exp }` كـ JSON.', 'Store `{ v, exp }` as JSON.')],
+        expected: t('`set("a", 1, 1000)` ثم `get("a")` بعد ثانيتين ⇒ `null`.', '`set("a", 1, 1000)` then `get("a")` after two seconds => `null`.'),
+        solution: { lang: 'typescript', code: `const storage = {
+  set<T>(key: string, value: T, ttlMs?: number): boolean {
+    try {
+      const exp = ttlMs ? Date.now() + ttlMs : null;
+      localStorage.setItem(key, JSON.stringify({ v: value, exp }));
+      return true;
+    } catch {
+      return false;                       // quota exceeded or storage blocked
+    }
+  },
+  get<T>(key: string): T | null {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw === null) return null;
+      const { v, exp } = JSON.parse(raw) as { v: T; exp: number | null };
+      if (exp !== null && Date.now() > exp) {
+        localStorage.removeItem(key);
+        return null;
+      }
+      return v;
+    } catch {
+      return null;
+    }
+  },
+};` },
+        explanation: t('الـ localStorage مالوش expiry built-in، فبنخزن وقت الانتهاء جنب القيمة ونعمل lazy cleanup وقت القراية.', 'localStorage has no built-in expiry, so we store the expiry next to the value and clean up lazily on read.'),
+      },
+      {
+        title: t('Logout في كل التابات', 'Log out of every tab'),
+        difficulty: 'intermediate',
+        requirements: [t('لما المستخدم يعمل logout في تاب، كل التابات التانية تروح لـ `/login`.', 'When the user logs out in one tab, every other tab goes to `/login`.')],
+        hints: [t('اكتب مفتاح في localStorage واسمع `storage` event. أو استخدم `BroadcastChannel`.', 'Write a key to localStorage and listen to the `storage` event. Or use `BroadcastChannel`.')],
+        expected: t('التابات التانية تتحول خلال لحظة.', 'Other tabs redirect almost instantly.'),
+        solution: { lang: 'javascript', code: `// Option 1: storage event
+function logout() {
+  localStorage.setItem('auth:logout', String(Date.now())); // value must change to fire
+  location.assign('/login');
+}
+window.addEventListener('storage', (e) => {
+  if (e.key === 'auth:logout') location.assign('/login');
+});
+
+// Option 2: BroadcastChannel (cleaner, no storage writes)
+const bc = new BroadcastChannel('auth');
+bc.onmessage = (e) => { if (e.data === 'logout') location.assign('/login'); };
+function logout2() { bc.postMessage('logout'); location.assign('/login'); }` },
+        explanation: t('الـ `storage` event بيتعمل بس لو القيمة اتغيرت، عشان كده بنكتب timestamp. `BroadcastChannel` معمول للغرض ده بالظبط.', 'The `storage` event fires only if the value changes, hence the timestamp. `BroadcastChannel` is designed exactly for this.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('localStorage ولا cookie للـ JWT؟', 'localStorage or a cookie for the JWT?'),
+        a: t('`HttpOnly; Secure; SameSite` cookie أأمن ضد سرقة الـ token بـ XSS، بس محتاج حماية CSRF (SameSite بيغطي أغلبها، و CSRF token للـ state-changing requests لو محتاج). الـ localStorage أسهل مع APIs على domains مختلفة، بس أي XSS = token مسروق. لو اضطريت، access token قصير في memory + refresh token في HttpOnly cookie.', 'An `HttpOnly; Secure; SameSite` cookie is safer against XSS token theft but needs CSRF protection (SameSite covers most cases, plus a CSRF token for state-changing requests if needed). localStorage is easier across domains, but any XSS = stolen token. A common compromise: a short access token in memory + a refresh token in an HttpOnly cookie.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+      {
+        q: t('ليه الـ localStorage ممكن يبطّأ الصفحة؟', 'Why can localStorage slow a page down?'),
+        a: t('الـ API synchronous وبيشتغل على الـ main thread؛ قراية/كتابة + `JSON.parse` لقيم كبيرة بتعمل blocking وبتأخر الـ input والـ rendering. للـ data الكبيرة: IndexedDB (async) أو Cache API.', 'The API is synchronous on the main thread; reading/writing plus `JSON.parse` of large values blocks input and rendering. For large data: IndexedDB (async) or the Cache API.'),
+        level: 'junior',
+        kind: 'concept',
+      },
+    ],
+    related: ['browser-fetch', 'browser-events', 'browser-debounce-throttle', 'security'],
+    realWorld: [
+      t('الـ theme والـ language preferences في أغلب المواقع في localStorage.', 'Theme and language preferences on most sites live in localStorage.'),
+      t('Gmail و Google Docs بيستخدموا IndexedDB للـ offline mode.', 'Gmail and Google Docs use IndexedDB for offline mode.'),
+    ],
+  },
 ];
 export default lessons;

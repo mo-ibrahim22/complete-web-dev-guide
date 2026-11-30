@@ -8,6 +8,7 @@ import versioningContracts from './api-design/versioning-contracts';
 import fetchAxiosHttpClient from './api-design/fetch-axios-httpclient';
 import interceptorsAuthFlow from './api-design/interceptors-auth-flow';
 import reactTanstackQuery from './api-design/react-tanstack-query';
+import fileUploads from './api-design/file-uploads';
 const mod: ModuleContent = {
   id: 'api-design',
   lessons: [
@@ -19,6 +20,7 @@ const mod: ModuleContent = {
     fetchAxiosHttpClient,
     interceptorsAuthFlow,
     reactTanstackQuery,
+    fileUploads,
   ],
 };
 export default mod;

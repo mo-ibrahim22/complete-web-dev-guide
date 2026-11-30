@@ -1,5 +1,464 @@
+import { t, p, h, ul, ol, code, diagram, table, tip, info, warn, mistake, best, version, sec } from '../../helpers';
 import type { Lesson } from '../../types';
 
-// Placeholder — content is being authored.
-const lessons: Lesson[] = [];
+const G = t('الـ Authentication والـ Authorization', 'Authentication & Authorization');
+
+const lessons: Lesson[] = [
+  // ───────────────────────────────────────────────────────────── 1. Full JWT flow
+  {
+    id: 'nestjs-auth-jwt-refresh',
+    title: t('Authentication كامل: Hashing و Passport و JWT و Refresh Tokens', 'Complete Authentication: Hashing, Passport, JWT and Refresh Tokens'),
+    summary: t(
+      'نبني flow كامل: register بـ password hashing، login بـ Passport local strategy، access token قصير، refresh token بيتعمله rotation ومتخزن hashed، و logout و reuse detection.',
+      'Build the full flow: register with password hashing, login with a Passport local strategy, a short-lived access token, a rotated and hashed refresh token, logout, and reuse detection.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 25,
+    group: G,
+    prerequisites: ['nestjs-guards', 'nestjs-dtos-validationpipe'],
+    objectives: [
+      t('تفرق بين authentication و authorization وبين session و token', 'Distinguish authentication from authorization and sessions from tokens'),
+      t('تعمل hashing للـ passwords بـ argon2 أو bcrypt صح', 'Hash passwords correctly with argon2 or bcrypt'),
+      t('تفهم إزاي `@nestjs/passport` بيلف الـ strategies جوه guards', 'Understand how `@nestjs/passport` wraps strategies inside guards'),
+      t('تبني access + refresh tokens مع rotation و reuse detection', 'Build access + refresh tokens with rotation and reuse detection'),
+      t('تخزن الـ refresh token في cookie آمنة', 'Store the refresh token in a secure cookie'),
+    ],
+    sections: [
+      sec('authn-vs-authz', t('Authentication مقابل Authorization', 'Authentication vs authorization'), [
+        p(
+          "بص، الـ **authentication** (authn) سؤالها: \"إنت مين؟\" — بتثبت هويتك بـ password أو token أو OAuth. الـ **authorization** (authz) سؤالها: \"مسموحلك تعمل إيه؟\" — بعد ما عرفنا إنت مين. زي البنك: الموظف بيشوف البطاقة (authn)، وبعدين يشوف هل الحساب ده بتاعك وتقدر تسحب منه (authz). في Nest الاتنين بيتعملوا بـ **guards** زي ما شفنا في [[nestjs-guards]]، بس النهارده هنبني الجزء الأول بالكامل.",
+          "**Authentication** (authn) answers \"who are you?\" — you prove identity with a password, token or OAuth. **Authorization** (authz) answers \"what may you do?\" — after we know who you are. Like a bank: the teller checks your ID (authn), then checks the account is yours and you may withdraw (authz). In Nest both are implemented with **guards** as we saw in [[nestjs-guards]]; today we build the first part end to end.",
+        ),
+        table(
+          ['', t('Session (stateful)', 'Session (stateful)'), t('JWT (stateless)', 'JWT (stateless)')],
+          [t('فين الـ state', 'Where state lives'), t('في الـ server (Redis/DB)، والـ client معاه session id', 'On the server (Redis/DB); client holds a session id'), t('جوه الـ token نفسه (signed claims)', 'Inside the token itself (signed claims)')],
+          [t('الـ revoke', 'Revocation'), t('فوري: امسح الـ session', 'Instant: delete the session'), t('صعب: لازم تستنى expiry أو denylist', 'Hard: wait for expiry or keep a denylist')],
+          [t('الـ scaling', 'Scaling'), t('محتاج store مشترك', 'Needs a shared store'), t('أي instance تقدر تعمل verify بالـ secret/public key', 'Any instance can verify with the secret/public key')],
+          [t('مناسب لـ', 'Good for'), t('web apps تقليدية same-site', 'Classic same-site web apps'), t('SPAs + mobile + microservices', 'SPAs + mobile + microservices')],
+        ),
+        info(
+          "الحل الشائع في الإنتاج هو hybrid: **access token** JWT عمره 5–15 دقيقة (stateless، سريع)، و**refresh token** عمره أيام بس متخزن في الـ DB (stateful، تقدر تعمله revoke). كده بتاخد مزايا الاتنين.",
+          "The common production answer is a hybrid: a JWT **access token** living 5–15 minutes (stateless, fast) and a **refresh token** living days but stored in the DB (stateful, revocable). You get the benefits of both.",
+        ),
+      ]),
+      sec('hashing', t('Password hashing صح', 'Hashing passwords correctly'), [
+        p(
+          "عمرك ما تخزن password كـ plain text ولا تعمله encrypt (الـ encryption بيتفك). الصح **hashing** بـ algorithm بطيء عن قصد ومعاه **salt** عشوائي لكل user: `argon2id` (الأفضل حالياً، OWASP recommended) أو `bcrypt` بـ cost 12 تقريباً. ليه بطيء؟ عشان لو الـ DB اتسربت، الـ attacker يحتاج سنين يجرب passwords. `sha256` لوحده غلط لأنه سريع جداً (مليارات في الثانية على GPU).",
+          "Never store passwords in plain text, and never encrypt them (encryption is reversible). Use **hashing** with a deliberately slow algorithm and a random per-user **salt**: `argon2id` (current best, OWASP recommended) or `bcrypt` with cost around 12. Why slow? If the DB leaks, the attacker needs years to brute-force. Plain `sha256` is wrong because it is extremely fast (billions per second on a GPU).",
+        ),
+        code('typescript', `
+          import * as argon2 from 'argon2';
+          import { Injectable } from '@nestjs/common';
+
+          @Injectable()
+          export class PasswordService {
+            hash(plain: string): Promise<string> {
+              return argon2.hash(plain, { type: argon2.argon2id, memoryCost: 19456, timeCost: 2 });
+            }
+
+            verify(hash: string, plain: string): Promise<boolean> {
+              return argon2.verify(hash, plain); // constant-time comparison inside
+            }
+          }
+        `, {
+          title: t('password.service.ts', 'password.service.ts'),
+          notes: [
+            [7, 'الـ salt بيتولد أوتوماتيك ويتخزن جوه الـ hash string نفسها مع الـ parameters.', 'The salt is generated automatically and stored inside the hash string together with the parameters.'],
+            [11, '`verify` بيقرا الـ salt والـ params من الـ hash ويقارن بوقت ثابت ضد timing attacks.', '`verify` reads salt and params from the hash and compares in constant time to resist timing attacks.'],
+          ],
+          output: '$argon2id$v=19$m=19456,t=2,p=1$Q2x...$4bJ...',
+        }),
+        mistake(
+          "غلطة شائعة: ترجع رسالة \"الإيميل مش موجود\" مختلفة عن \"الباسورد غلط\". كده بتسمح بـ **user enumeration**. رجّع دايماً `Invalid credentials` بنفس الـ status ونفس الوقت تقريباً.",
+          "Common mistake: returning \"email not found\" differently from \"wrong password\". That enables **user enumeration**. Always return `Invalid credentials` with the same status and roughly the same timing.",
+        ),
+      ]),
+      sec('passport', t('Passport جوه Nest: الـ strategies والـ guards', 'Passport inside Nest: strategies and guards'), [
+        p(
+          "Passport مكتبة بتقسم الـ auth لـ **strategies** (local, jwt, google...). `@nestjs/passport` بيعمل حاجتين: `PassportStrategy(Strategy, 'name')` بيحول الـ strategy لـ provider بيتسجل في Passport وقت الـ instantiation، و `AuthGuard('name')` بيرجع guard class بينادي `passport.authenticate('name')` جوه `canActivate`. الـ `validate()` اللي إنت بتكتبه هو الـ verify callback، واللي بيرجعه بيتحط في `req.user`.",
+          "Passport splits auth into **strategies** (local, jwt, google...). `@nestjs/passport` does two things: `PassportStrategy(Strategy, 'name')` turns a strategy into a provider that registers itself with Passport when instantiated, and `AuthGuard('name')` returns a guard class that calls `passport.authenticate('name')` inside `canActivate`. Your `validate()` is the verify callback, and whatever it returns is placed on `req.user`.",
+        ),
+        diagram(`
+          sequenceDiagram
+            participant C as Client
+            participant G as AuthGuard local
+            participant S as LocalStrategy.validate
+            participant A as AuthService
+            participant H as AuthController.login
+            C->>G: POST /auth/login email+password
+            G->>S: passport.authenticate local
+            S->>A: validateUser email, password
+            A-->>S: user or null
+            S-->>G: user - else UnauthorizedException
+            G->>H: req.user = user
+            H-->>C: accessToken + Set-Cookie refresh
+        `, t('الـ local strategy بتتنفذ جوه الـ guard قبل الـ handler', 'The local strategy runs inside the guard before the handler')),
+        code('typescript', `
+          // local.strategy.ts
+          import { Strategy } from 'passport-local';
+          import { PassportStrategy } from '@nestjs/passport';
+          import { Injectable, UnauthorizedException } from '@nestjs/common';
+          import { AuthService } from './auth.service';
+
+          @Injectable()
+          export class LocalStrategy extends PassportStrategy(Strategy, 'local') {
+            constructor(private auth: AuthService) {
+              super({ usernameField: 'email' });
+            }
+
+            async validate(email: string, password: string) {
+              const user = await this.auth.validateUser(email, password);
+              if (!user) throw new UnauthorizedException('Invalid credentials');
+              return user; // -> req.user
+            }
+          }
+
+          // jwt.strategy.ts
+          import { ExtractJwt, Strategy as JwtStrategyBase } from 'passport-jwt';
+          import { ConfigService } from '@nestjs/config';
+
+          export interface JwtPayload { sub: string; role: string; }
+
+          @Injectable()
+          export class JwtStrategy extends PassportStrategy(JwtStrategyBase, 'jwt') {
+            constructor(config: ConfigService) {
+              super({
+                jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
+                secretOrKey: config.getOrThrow<string>('JWT_ACCESS_SECRET'),
+                ignoreExpiration: false,
+              });
+            }
+
+            validate(payload: JwtPayload) {
+              return { id: payload.sub, role: payload.role }; // no DB hit: stateless
+            }
+          }
+        `, {
+          title: t('الـ strategies', 'The strategies'),
+          notes: [
+            [10, 'Passport local بيدور على `username` افتراضياً، فبنقوله يستخدم `email`.', 'Passport local looks for `username` by default, so we tell it to use `email`.'],
+            [31, '`getOrThrow` بيفشّل الـ boot لو الـ secret مش موجود بدل ما يشتغل بـ undefined.', '`getOrThrow` fails boot if the secret is missing instead of running with undefined.'],
+            [37, 'الـ signature والـ expiry اتعمل لهم verify قبل ما `validate` يتنادى أصلاً.', 'Signature and expiry are already verified before `validate` is even called.'],
+          ],
+        }),
+        tip(
+          "مش لازم Passport. ممكن تكتب guard بنفسك بـ `JwtService.verifyAsync` زي ما عملنا في [[nestjs-guards]]. Passport مفيد لما يبقى عندك strategies كتير (Google, GitHub, SAML). لـ JWT بس، guard يدوي أبسط وأوضح.",
+          "Passport is optional. You can write a guard yourself with `JwtService.verifyAsync` as in [[nestjs-guards]]. Passport shines when you have many strategies (Google, GitHub, SAML). For JWT only, a hand-written guard is simpler and clearer.",
+        ),
+      ]),
+      sec('tokens', t('Access و Refresh tokens مع rotation', 'Access and refresh tokens with rotation'), [
+        p(
+          "الفكرة: الـ access token قصير (15 دقيقة) فلو اتسرق ضرره محدود. الـ refresh token طويل (7 أيام) وبيتبعت بس لـ endpoint واحد `/auth/refresh`. **Rotation** يعني كل مرة تعمل refresh بتاخد refresh token **جديد** والقديم بيتلغي. **Reuse detection**: لو حد استخدم refresh token اتلغى قبل كده، ده معناه إنه اتسرق — فبنلغي كل الـ tokens بتاعة الـ family دي ونجبر الـ user يعمل login.",
+          "Idea: the access token is short (15 min) so theft has limited impact. The refresh token is long (7 days) and is only sent to one endpoint, `/auth/refresh`. **Rotation** means each refresh issues a **new** refresh token and invalidates the old one. **Reuse detection**: if someone presents an already-rotated refresh token, it was stolen — so we revoke the whole token family and force a re-login.",
+        ),
+        diagram(`
+          flowchart TD
+            A["POST /auth/refresh with cookie RT1"] --> B{"RT1 found in DB?"}
+            B -- "no / expired" --> X["401"]
+            B -- yes --> C{"RT1 already used?"}
+            C -- yes --> D["REUSE: revoke whole family -> 401"]
+            C -- no --> E["mark RT1 used"]
+            E --> F["issue AT2 + RT2 same family"]
+            F --> G["store hash of RT2, Set-Cookie RT2"]
+        `, t('الـ rotation مع reuse detection', 'Rotation with reuse detection')),
+        code('typescript', `
+          @Injectable()
+          export class AuthService {
+            constructor(
+              private users: UsersService,
+              private passwords: PasswordService,
+              private jwt: JwtService,
+              private config: ConfigService,
+              @InjectRepository(RefreshToken) private tokens: Repository<RefreshToken>,
+            ) {}
+
+            async register(dto: RegisterDto) {
+              const exists = await this.users.findByEmail(dto.email);
+              if (exists) throw new ConflictException('Email already registered');
+              const passwordHash = await this.passwords.hash(dto.password);
+              return this.users.create({ email: dto.email, passwordHash, role: 'user' });
+            }
+
+            async validateUser(email: string, password: string) {
+              const user = await this.users.findByEmail(email);
+              const ok = user && (await this.passwords.verify(user.passwordHash, password));
+              return ok ? user : null;
+            }
+
+            async issueTokens(user: { id: string; role: string }, familyId = randomUUID()) {
+              const accessToken = await this.jwt.signAsync(
+                { sub: user.id, role: user.role },
+                { secret: this.config.getOrThrow('JWT_ACCESS_SECRET'), expiresIn: '15m' },
+              );
+              const refreshToken = randomBytes(48).toString('base64url'); // opaque, not a JWT
+              await this.tokens.insert({
+                userId: user.id,
+                familyId,
+                tokenHash: createHash('sha256').update(refreshToken).digest('hex'),
+                expiresAt: new Date(Date.now() + 7 * 24 * 3600_000),
+              });
+              return { accessToken, refreshToken };
+            }
+
+            async refresh(presented: string) {
+              const tokenHash = createHash('sha256').update(presented).digest('hex');
+              const row = await this.tokens.findOne({ where: { tokenHash }, relations: { user: true } });
+              if (!row || row.expiresAt < new Date()) throw new UnauthorizedException();
+
+              if (row.usedAt || row.revokedAt) {
+                await this.tokens.update({ familyId: row.familyId }, { revokedAt: new Date() });
+                throw new UnauthorizedException('Refresh token reuse detected');
+              }
+
+              await this.tokens.update(row.id, { usedAt: new Date() });
+              return this.issueTokens(row.user, row.familyId);
+            }
+
+            logout(presented: string) {
+              const tokenHash = createHash('sha256').update(presented).digest('hex');
+              return this.tokens.update({ tokenHash }, { revokedAt: new Date() });
+            }
+          }
+        `, {
+          title: t('auth.service.ts', 'auth.service.ts'),
+          notes: [
+            [29, 'الـ refresh token random opaque string مش JWT: مفيش داعي يبقى self-contained لأننا هندور عليه في الـ DB كده كده.', 'The refresh token is a random opaque string, not a JWT: it need not be self-contained since we look it up in the DB anyway.'],
+            [33, 'بنخزن **hash** بس. لو الـ DB اتسربت، الـ tokens مش قابلة للاستخدام. sha256 كفاية هنا لأن الـ token عشوائي بـ 384 bit مش password ضعيف.', 'We store only a **hash**. If the DB leaks, tokens are unusable. sha256 suffices here because the token has 384 random bits, unlike a weak password.'],
+            ['44-47', 'Reuse detection: token مستخدم قبل كده = سرقة، فبنلغي الـ family كلها.', 'Reuse detection: an already-used token means theft, so we revoke the whole family.'],
+          ],
+        }),
+        warn(
+          "في race condition حقيقية: SPA بتبعت طلبين refresh في نفس اللحظة (تابين مفتوحين)، التاني هيتشاف reuse ويطرد الـ user. الحلول: grace period صغير (مثلاً 10 ثواني يقبل فيها الـ token القديم ويرجع نفس الـ pair)، أو الـ client يعمل single-flight للـ refresh.",
+          "There is a real race: an SPA fires two refresh calls simultaneously (two tabs), and the second looks like reuse and logs the user out. Fixes: a small grace window (e.g. 10 seconds accepting the old token and returning the same pair), or a single-flight refresh on the client.",
+        ),
+      ]),
+      sec('controller', t('الـ controller والـ cookies', 'The controller and cookies'), [
+        p(
+          "فين نحط الـ tokens على الـ client؟ الـ access token في memory (JS variable) ويتبعت في `Authorization: Bearer`. الـ refresh token في cookie `HttpOnly` (JS ميقدرش يقراها → XSS ميسرقهاش)، `Secure`، `SameSite=Strict` أو `Lax`، و `Path=/auth` عشان متتبعتش مع كل request.",
+          "Where do tokens live on the client? The access token in memory (a JS variable), sent as `Authorization: Bearer`. The refresh token in an `HttpOnly` cookie (JS cannot read it, so XSS cannot steal it), `Secure`, `SameSite=Strict` or `Lax`, and `Path=/auth` so it is not sent with every request.",
+        ),
+        code('typescript', `
+          const REFRESH_COOKIE = 'rt';
+          const cookieOpts = {
+            httpOnly: true,
+            secure: true,
+            sameSite: 'strict' as const,
+            path: '/auth',
+            maxAge: 7 * 24 * 3600_000,
+          };
+
+          @Controller('auth')
+          export class AuthController {
+            constructor(private auth: AuthService) {}
+
+            @Public()
+            @Post('register')
+            register(@Body() dto: RegisterDto) {
+              return this.auth.register(dto);
+            }
+
+            @Public()
+            @UseGuards(AuthGuard('local'))
+            @Throttle({ default: { limit: 5, ttl: 60_000 } })
+            @HttpCode(200)
+            @Post('login')
+            async login(@CurrentUser() user: User, @Res({ passthrough: true }) res: Response) {
+              const { accessToken, refreshToken } = await this.auth.issueTokens(user);
+              res.cookie(REFRESH_COOKIE, refreshToken, cookieOpts);
+              return { accessToken };
+            }
+
+            @Public()
+            @HttpCode(200)
+            @Post('refresh')
+            async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+              const { accessToken, refreshToken } = await this.auth.refresh(req.cookies[REFRESH_COOKIE]);
+              res.cookie(REFRESH_COOKIE, refreshToken, cookieOpts);
+              return { accessToken };
+            }
+
+            @HttpCode(204)
+            @Post('logout')
+            async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+              await this.auth.logout(req.cookies[REFRESH_COOKIE]);
+              res.clearCookie(REFRESH_COOKIE, { path: '/auth' });
+            }
+
+            @Get('me')
+            me(@CurrentUser() user: { id: string; role: string }) {
+              return user;
+            }
+          }
+        `, {
+          title: t('auth.controller.ts', 'auth.controller.ts'),
+          notes: [
+            [21, '`AuthGuard(\'local\')` بيشغّل `LocalStrategy.validate` قبل الـ handler.', '`AuthGuard(\'local\')` runs `LocalStrategy.validate` before the handler.'],
+            [22, 'rate limit على الـ login ضد brute force (من `@nestjs/throttler`).', 'Rate-limit login against brute force (from `@nestjs/throttler`).'],
+            [25, '`passthrough: true` بيخلي Nest يكمل يعمل serialize للـ return value رغم إننا لمسنا `res`.', '`passthrough: true` lets Nest keep serializing the return value even though we touched `res`.'],
+          ],
+          output: `
+            POST /auth/login -> 200
+            Set-Cookie: rt=Vt3...; Path=/auth; HttpOnly; Secure; SameSite=Strict
+            { "accessToken": "eyJhbGciOiJIUzI1NiJ9..." }
+          `,
+        }),
+        p(
+          "ونخلي الـ JWT guard **global** بـ `APP_GUARD` ومعاه `@Public()` للاستثناءات، عشان أي route جديدة تبقى محمية by default (secure by default):",
+          "Make the JWT guard **global** via `APP_GUARD` with `@Public()` for exceptions, so any new route is protected by default (secure by default):",
+        ),
+        code('typescript', `
+          @Injectable()
+          export class JwtAuthGuard extends AuthGuard('jwt') {
+            constructor(private reflector: Reflector) { super(); }
+
+            canActivate(ctx: ExecutionContext) {
+              const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, [ctx.getHandler(), ctx.getClass()]);
+              return isPublic ? true : super.canActivate(ctx);
+            }
+          }
+
+          @Module({
+            imports: [UsersModule, PassportModule, JwtModule.register({}), TypeOrmModule.forFeature([RefreshToken])],
+            providers: [AuthService, PasswordService, LocalStrategy, JwtStrategy,
+              { provide: APP_GUARD, useClass: JwtAuthGuard }],
+            controllers: [AuthController],
+          })
+          export class AuthModule {}
+        `, {
+          notes: [[12, '`JwtModule.register({})` فاضي لأننا بنمرر الـ secret في كل `signAsync` (access و refresh ممكن يبقوا secrets مختلفة).', '`JwtModule.register({})` is empty because we pass the secret on each `signAsync` (access and refresh may use different secrets).']],
+        }),
+        version(
+          "NestJS 11 + Express 5: محتاج `cookie-parser` (`app.use(cookieParser())`) عشان `req.cookies` تشتغل. `@nestjs/jwt` 11 بيستخدم `jsonwebtoken` 9.",
+          "NestJS 11 + Express 5: you need `cookie-parser` (`app.use(cookieParser())`) for `req.cookies` to work. `@nestjs/jwt` 11 uses `jsonwebtoken` 9.",
+        ),
+      ]),
+      sec('practices', t('أخطاء شائعة و best practices', 'Common mistakes and best practices'), [
+        mistake(
+          "تحط بيانات حساسة في الـ JWT payload. الـ JWT **signed مش encrypted** — أي حد يقدر يعمل base64 decode ويقرا الـ payload. حط `sub` و `role` بس.",
+          "Putting sensitive data in the JWT payload. A JWT is **signed, not encrypted** — anyone can base64-decode and read it. Put only `sub` and `role`.",
+        ),
+        mistake(
+          "تخزن الـ access token في `localStorage`. أي XSS يسرقه. لو مضطر، خليه قصير جداً، وخلّي الـ refresh في HttpOnly cookie.",
+          "Storing the access token in `localStorage`. Any XSS steals it. If you must, keep it very short-lived and keep the refresh token in an HttpOnly cookie.",
+        ),
+        ul(
+          ['استخدم `argon2id` أو `bcrypt` (cost ≥ 12) — مش sha/md5.', 'Use `argon2id` or `bcrypt` (cost ≥ 12) — never sha/md5.'],
+          ['access token ≤ 15 دقيقة، refresh token opaque و hashed في الـ DB مع rotation.', 'Access token ≤ 15 minutes; refresh token opaque, hashed in the DB, rotated.'],
+          ['secrets من `ConfigService` مع validation، ومختلفة لكل environment.', 'Secrets come from `ConfigService` with validation, different per environment.'],
+          ['rate limiting على login و register و forgot-password.', 'Rate limiting on login, register and forgot-password.'],
+          ['لما الـ user يغير الـ password: الغي كل الـ refresh tokens بتاعته.', 'On password change, revoke all of that user\'s refresh tokens.'],
+          ['لو عندك microservices كتير، استخدم RS256/EdDSA (private key للـ signing، public key للـ verify) بدل HS256.', 'With many microservices, prefer RS256/EdDSA (private key signs, public key verifies) over HS256.'],
+        ),
+        best(
+          "خلي الـ auth module مسؤول عن الـ identity بس (مين إنت). الـ permissions في module/guard منفصل ([[nestjs-auth-rbac]]). وحط الـ global guard بحيث أي endpoint جديد يبقى محمي تلقائياً.",
+          "Keep the auth module responsible only for identity (who you are). Put permissions in a separate module/guard ([[nestjs-auth-rbac]]). Register the guard globally so every new endpoint is protected automatically.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('ليه `sha256(password)` مش كفاية لتخزين الـ passwords؟', 'Why is `sha256(password)` not enough for storing passwords?'),
+        options: [
+          t('لأنه بيتفك', 'Because it is reversible'),
+          t('لأنه سريع جداً فالـ brute force رخيص، ومن غير salt الـ rainbow tables تشتغل', 'It is very fast so brute force is cheap, and without a salt rainbow tables work'),
+          t('لأنه بيطلع output طويل', 'Because its output is long'),
+          t('لأن Nest مش بيدعمه', 'Because Nest does not support it'),
+        ],
+        answer: 1,
+        explanation: t('الـ password hashing محتاج algorithm بطيء عن قصد و salt: argon2id أو bcrypt.', 'Password hashing needs a deliberately slow algorithm with a salt: argon2id or bcrypt.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('اللي بترجعه `validate()` في الـ Passport strategy بيروح فين؟', 'Where does the value returned by a Passport strategy\'s `validate()` go?'),
+        options: [t('الـ response body', 'The response body'), t('`req.user`', '`req.user`'), t('الـ JWT payload', 'The JWT payload'), t('الـ session store', 'The session store')],
+        answer: 1,
+        explanation: t('Passport بيحط الـ return value في `req.user` وبعدين الـ handler يقراه بـ `@CurrentUser()`.', 'Passport places the return value on `req.user`, which the handler reads via `@CurrentUser()`.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('عميل قدّم refresh token اتعمله rotation قبل كده. التصرف الصح؟', 'A client presents a refresh token that was already rotated. What is the correct response?'),
+        options: [
+          t('نرجع tokens جديدة عادي', 'Issue new tokens as normal'),
+          t('نتجاهله ونرجع 200', 'Ignore it and return 200'),
+          t('نعتبرها سرقة ونلغي الـ token family كلها ونرجع 401', 'Treat it as theft, revoke the whole token family, return 401'),
+          t('نمد الـ expiry', 'Extend its expiry'),
+        ],
+        answer: 2,
+        explanation: t('ده جوهر الـ reuse detection: واحد من الطرفين (الـ user أو الـ attacker) معاه token قديم.', 'That is the essence of reuse detection: one of the parties (user or attacker) holds a stale token.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('أنسب مكان للـ refresh token في الـ browser؟', 'Best place for the refresh token in a browser?'),
+        options: [t('localStorage', 'localStorage'), t('sessionStorage', 'sessionStorage'), t('cookie HttpOnly + Secure + SameSite', 'An HttpOnly + Secure + SameSite cookie'), t('query string', 'Query string')],
+        answer: 2,
+        explanation: t('الـ HttpOnly بيمنع JS من قرايته فـ XSS ميسرقوش، و SameSite بيقلل CSRF.', 'HttpOnly prevents JS from reading it so XSS cannot steal it, and SameSite mitigates CSRF.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Logout من كل الأجهزة', 'Logout from all devices'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('endpoint `POST /auth/logout-all` محمي بالـ JWT', 'A JWT-protected `POST /auth/logout-all` endpoint'),
+          t('يلغي كل الـ refresh tokens بتاعة الـ user', 'Revokes all refresh tokens of the user'),
+          t('يلغي كمان الـ access tokens الحالية فوراً (من غير ما نستنى 15 دقيقة)', 'Also invalidates current access tokens immediately (without waiting 15 minutes)'),
+        ],
+        hints: [t('خزن `tokenVersion` على الـ user وحطه في الـ JWT payload، وقارنه في `JwtStrategy.validate`... أو استخدم Redis cache له.', 'Store a `tokenVersion` on the user, put it in the JWT payload and compare it in `JwtStrategy.validate`... or cache it in Redis.')],
+        expected: t('بعد logout-all أي access أو refresh token قديم يرجع 401.', 'After logout-all, any old access or refresh token returns 401.'),
+        solution: {
+          lang: 'typescript',
+          code: `// payload: { sub, role, ver }
+async logoutAll(userId: string) {
+  await this.tokens.update({ userId, revokedAt: IsNull() }, { revokedAt: new Date() });
+  await this.users.increment({ id: userId }, 'tokenVersion', 1);
+  await this.cache.del(\`tv:\${userId}\`);
+}
+
+// JwtStrategy
+async validate(p: { sub: string; role: string; ver: number }) {
+  const current = await this.cache.wrap(\`tv:\${p.sub}\`, () => this.users.getTokenVersion(p.sub), 60_000);
+  if (p.ver !== current) throw new UnauthorizedException('Session revoked');
+  return { id: p.sub, role: p.role };
+}`,
+        },
+        explanation: t('ده بيضحي بشوية من الـ statelessness (cache lookup) مقابل revoke فوري — trade-off مقبول في معظم الأنظمة.', 'This trades a bit of statelessness (a cache lookup) for instant revocation — an acceptable trade-off for most systems.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('اشرح access/refresh token flow وليه محتاجين الاتنين.', 'Explain the access/refresh token flow and why we need both.'),
+        a: t(
+          'الـ access token قصير و stateless فالـ verify سريع ومن غير DB، بس مينفعش يتعمله revoke بسهولة، فبنقلل عمره. الـ refresh token طويل بس stateful في الـ DB فنقدر نلغيه، وبيتبعت لـ endpoint واحد بس. مع rotation و reuse detection أي سرقة بتنكشف.',
+          'The access token is short and stateless, so verification is fast and DB-free, but it cannot easily be revoked, so we keep its lifetime short. The refresh token is long-lived but stateful in the DB, so it is revocable, and it is sent to a single endpoint. With rotation and reuse detection, theft gets detected.',
+        ),
+        level: 'junior',
+        kind: 'concept',
+        followUps: [t('إزاي تعمل revoke لـ access token فوراً؟', 'How do you revoke an access token immediately?'), t('HS256 ولا RS256؟', 'HS256 or RS256?')],
+      },
+      {
+        q: t('إزاي `AuthGuard(\'jwt\')` بيشتغل جوه Nest؟', 'How does `AuthGuard(\'jwt\')` work inside Nest?'),
+        a: t(
+          '`AuthGuard` mixin بيرجع class فيها `canActivate` بتنادي `passport.authenticate(name)` على الـ req/res من الـ ExecutionContext. الـ strategy اتسجلت في Passport لما Nest عمل instantiate لـ `JwtStrategy` (الـ constructor بتاع `PassportStrategy` بيعمل `passport.use`). لو الـ validate رجع قيمة بتتحط في `req.user`، لو رمى أو رجع falsy الـ guard بيرمي `UnauthorizedException`.',
+          'The `AuthGuard` mixin returns a class whose `canActivate` calls `passport.authenticate(name)` with req/res from the ExecutionContext. The strategy was registered with Passport when Nest instantiated `JwtStrategy` (the `PassportStrategy` constructor calls `passport.use`). If `validate` returns a value it lands on `req.user`; if it throws or returns falsy, the guard throws `UnauthorizedException`.',
+        ),
+        level: 'mid',
+        kind: 'concept',
+      },
+      {
+        q: t('ليه بنعمل hash للـ refresh token في الـ DB رغم إنه random؟', 'Why hash the refresh token in the DB even though it is random?'),
+        a: t('عشان لو الـ DB أو backup اتسرب، الـ attacker ميقدرش يستخدم الـ tokens مباشرة. sha256 كفاية لأن الـ entropy عالية جداً فمفيش brute force عملي.', 'So that if the DB or a backup leaks, the attacker cannot use the tokens directly. sha256 suffices because the entropy is so high that brute force is impractical.'),
+        level: 'mid',
+        kind: 'concept',
+        mistakes: [t('تخزين الـ token plain.', 'Storing the token in plain text.')],
+      },
+    ],
+    related: ['nestjs-guards', 'nestjs-auth-rbac', 'nestjs-auth-sessions-oauth', 'nestjs-config-module', 'security'],
+    realWorld: [
+      t('أغلب الـ SPAs + mobile apps بتستخدم access token قصير + refresh token متعمله rotation.', 'Most SPAs and mobile apps use a short access token plus a rotated refresh token.'),
+      t('Auth0 و Okta بيطبقوا refresh token rotation مع reuse detection بنفس الفكرة.', 'Auth0 and Okta implement refresh token rotation with reuse detection using the same idea.'),
+    ],
+  },
+];
+
 export default lessons;

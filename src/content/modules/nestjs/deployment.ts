@@ -874,6 +874,533 @@ await app.listen(3000);`,
       t('فرق كتير بتفصل الـ API عن الـ workers وتعمل scale للـ workers بـ KEDA على طول الـ queue.', 'Many teams split API and workers and scale workers with KEDA based on queue length.'),
     ],
   },
+
+  // ───────────────────────────────────────────────────────────── 3. Observability & performance
+  {
+    id: 'nestjs-deploy-observability',
+    title: t('Observability والأداء: Structured Logging و Metrics و OpenTelemetry Tracing و Monitoring', 'Observability and Performance: Structured Logging, Metrics, OpenTelemetry Tracing and Monitoring'),
+    summary: t(
+      'الـ app في production — بس إزاي تعرف إيه اللي بيحصل جواه؟ هنبني الـ 3 pillars: JSON logs بـ pino مربوطة بـ request id و trace id، Prometheus metrics بـ interceptor، distributed tracing بـ OpenTelemetry عبر HTTP و DB و queues، alerts على أساس SLOs، وفي الآخر إزاي تقيس وتحسّن الأداء.',
+      'The app is in production — but how do you know what is happening inside? We build the three pillars: pino JSON logs tied to a request id and trace id, Prometheus metrics via an interceptor, OpenTelemetry distributed tracing across HTTP, DB and queues, SLO-based alerts, and finally how to measure and improve performance.',
+    ),
+    difficulty: 'advanced',
+    minutes: 25,
+    group: G,
+    prerequisites: ['nestjs-deploy-production', 'nestjs-advanced-logging-swagger', 'nestjs-interceptors'],
+    objectives: [
+      t('تفرق بين logs و metrics و traces وتعرف كل واحد بيجاوب على أنهي سؤال', 'Distinguish logs, metrics and traces and know which question each answers'),
+      t('تعمل structured logging بـ pino مع correlation و redaction', 'Set up structured logging with pino including correlation and redaction'),
+      t('تعمل expose لـ Prometheus metrics (RED) من غير ما تفجّر الـ cardinality', 'Expose Prometheus metrics (RED) without exploding cardinality'),
+      t('تركّب OpenTelemetry tracing صح (ترتيب التحميل، auto + manual spans، propagation)', 'Install OpenTelemetry tracing correctly (load order, auto + manual spans, propagation)'),
+      t('تقيس الأداء (event loop lag، profiling، load tests) وتحسّنه بأرقام', 'Measure performance (event loop lag, profiling, load tests) and improve it with numbers'),
+    ],
+    sections: [
+      sec('pillars', t('الـ 3 pillars', 'The three pillars'), [
+        p(
+          "بص، الـ monitoring بيقولك **إن** فيه مشكلة (الـ error rate طلع). الـ observability بتخليك تعرف **ليه** من غير ما تعمل deploy لكود جديد عشان تـ debug. ده بيقوم على 3 أنواع بيانات، كل واحد بيجاوب سؤال مختلف — ومحتاجين يبقوا مربوطين ببعض بـ ids مشتركة.",
+          "Monitoring tells you **that** something is wrong (error rate went up). Observability lets you find out **why** without shipping new code to debug. It rests on three data types, each answering a different question — and they must be linked by shared ids.",
+        ),
+        table(
+          [t('النوع', 'Type'), t('بيجاوب على', 'Answers'), t('مثال', 'Example'), t('الأدوات', 'Tools')],
+          ['Metrics', t('في مشكلة؟ قد إيه؟ من إمتى؟', 'Is there a problem? How big? Since when?'), t('p99 latency = 1.8s، 5xx = 3%', 'p99 latency = 1.8s, 5xx = 3%'), 'Prometheus, Grafana, CloudWatch'],
+          ['Traces', t('فين الوقت راح في request معين؟', 'Where did the time go in a given request?'), t('320ms منهم 280ms في query واحدة', '320ms of which 280ms in one query'), 'OpenTelemetry, Jaeger, Tempo'],
+          ['Logs', t('إيه اللي حصل بالظبط؟', 'What exactly happened?'), t('`payment declined: insufficient_funds`', '`payment declined: insufficient_funds`'), 'pino, Loki, ELK, CloudWatch Logs'],
+        ),
+        diagram(t(`
+          flowchart LR
+            A["Nest app"] -->|"JSON logs على stdout"| C["Collector: OTel Collector أو Fluent Bit"]
+            A -->|"/metrics scrape"| P["Prometheus"]
+            A -->|"OTLP spans"| C
+            C --> L["Loki / Elasticsearch"]
+            C --> T["Tempo / Jaeger"]
+            P --> G["Grafana dashboards + alerts"]
+            L --> G
+            T --> G
+            G -->|"alert"| O["On-call: Slack / PagerDuty"]
+        `, `
+          flowchart LR
+            A["Nest app"] -->|"JSON logs on stdout"| C["Collector: OTel Collector or Fluent Bit"]
+            A -->|"/metrics scrape"| P["Prometheus"]
+            A -->|"OTLP spans"| C
+            C --> L["Loki / Elasticsearch"]
+            C --> T["Tempo / Jaeger"]
+            P --> G["Grafana dashboards + alerts"]
+            L --> G
+            T --> G
+            G -->|"alert"| O["On-call: Slack / PagerDuty"]
+        `)),
+        info(
+          "الـ app نفسه مبيبعتش logs لـ Elasticsearch مباشرة. بيكتب JSON على `stdout`، والـ platform (Docker، K8s، Fluent Bit) هو اللي بيجمّع ويشحن. كده الـ app مش بيتأثر لو الـ log backend بطيء أو واقع.",
+          "The app itself does not ship logs to Elasticsearch directly. It writes JSON to `stdout`, and the platform (Docker, K8s, Fluent Bit) collects and ships it. The app is then unaffected if the log backend is slow or down.",
+        ),
+      ]),
+      sec('logging', t('Structured logging بـ pino', 'Structured logging with pino'), [
+        p(
+          "شفنا أساسيات `nestjs-pino` في [[nestjs-advanced-logging-swagger]]. هنا هنضبطه للـ production: request id بييجي من الـ load balancer أو بيتولد، redaction للـ secrets، الـ trace id جوه كل log line، ومستوى log مختلف حسب البيئة.",
+          "We saw `nestjs-pino` basics in [[nestjs-advanced-logging-swagger]]. Here we tune it for production: a request id coming from the load balancer or generated, redaction of secrets, the trace id on every log line, and a per-environment log level.",
+        ),
+        code('typescript', `
+          import { LoggerModule } from 'nestjs-pino';
+          import { randomUUID } from 'node:crypto';
+          import { trace, context } from '@opentelemetry/api';
+
+          LoggerModule.forRootAsync({
+            inject: [ConfigService],
+            useFactory: (config: ConfigService<Env, true>) => ({
+              pinoHttp: {
+                level: config.get('NODE_ENV', { infer: true }) === 'production' ? 'info' : 'debug',
+                genReqId: (req, res) => {
+                  const id = (req.headers['x-request-id'] as string) ?? randomUUID();
+                  res.setHeader('x-request-id', id);
+                  return id;
+                },
+                redact: {
+                  paths: ['req.headers.authorization', 'req.headers.cookie', '*.password', '*.token'],
+                  censor: '[REDACTED]',
+                },
+                mixin: () => {
+                  const span = trace.getSpan(context.active());
+                  return span ? { trace_id: span.spanContext().traceId, span_id: span.spanContext().spanId } : {};
+                },
+                customLogLevel: (_req, res, err) =>
+                  err || res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info',
+                autoLogging: { ignore: (req) => req.url?.startsWith('/health') ?? false },
+                transport: config.get('NODE_ENV', { infer: true }) === 'development' ? { target: 'pino-pretty' } : undefined,
+              },
+            }),
+          });
+        `, {
+          notes: [
+            ['10-14', 'لو الـ request جاي بـ `x-request-id` من Nginx أو الـ gateway بنكمّل بيه، فتقدر تتبع نفس الـ request عبر الـ services.', 'If the request carries an `x-request-id` from Nginx or the gateway we keep it, so the same request is traceable across services.'],
+            ['15-18', 'الـ redaction بيحصل قبل الكتابة — الـ tokens والـ passwords عمرها ما توصل للـ log storage.', 'Redaction happens before writing — tokens and passwords never reach log storage.'],
+            ['19-22', '`mixin` بيضيف الـ trace id لكل log line — من الـ log تفتح الـ trace في Grafana بـ click.', '`mixin` adds the trace id to every log line — one click from a log to its trace in Grafana.'],
+            [25, 'الـ health probes كل 5 ثواني من كل pod = noise. بنستثنيهم.', 'Health probes every 5 seconds from every pod = noise. We skip them.'],
+            [26, '`pino-pretty` للـ dev بس — في production JSON خام أسرع وقابل للـ parsing.', '`pino-pretty` in dev only — raw JSON in production is faster and parseable.'],
+          ],
+          output: `
+            {"level":30,"time":1764500000000,"req":{"id":"7f3c...","method":"POST","url":"/api/orders"},"trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7","res":{"statusCode":201},"responseTime":84,"msg":"request completed"}
+          `,
+        }),
+        code('typescript', `
+          @Injectable()
+          export class PaymentsService {
+            constructor(@InjectPinoLogger(PaymentsService.name) private readonly logger: PinoLogger) {}
+
+            async charge(orderId: string, amountCents: number) {
+              const result = await this.gateway.charge(orderId, amountCents);
+              if (!result.ok) {
+                this.logger.warn({ orderId, amountCents, reason: result.code }, 'payment declined');
+                throw new PaymentRequiredException(result.code);
+              }
+              this.logger.info({ orderId, amountCents, providerRef: result.ref }, 'payment captured');
+            }
+          }
+        `, {
+          notes: [
+            [8, 'الـ fields في object منفصل مش جوه الـ string: تقدر تعمل query زي `reason="insufficient_funds"` في Loki.', 'Fields go in a separate object, not inside the string: you can query `reason="insufficient_funds"` in Loki.'],
+          ],
+        }),
+        mistake(
+          "`this.logger.log('Order ' + id + ' failed for user ' + email)` — الـ string concatenation بيخلّي الـ log مش قابل للبحث، وبيسرّب PII (الـ email) لـ log storage غالباً مش مشفّر ومتاح لناس كتير.",
+          "`this.logger.log('Order ' + id + ' failed for user ' + email)` — string concatenation makes logs unsearchable and leaks PII (the email) into log storage that is often unencrypted and widely accessible.",
+        ),
+      ]),
+      sec('metrics', t('Metrics بـ Prometheus', 'Metrics with Prometheus'), [
+        p(
+          "للـ HTTP services استخدم **RED**: Rate (requests/sec)، Errors (نسبة الفشل)، Duration (latency distribution). Prometheus بيعمل scrape لـ `/metrics` كل كام ثانية. هنعمل interceptor واحد global بيقيس كل request — ده مكان مثالي لأن الـ interceptor بيلف الـ handler قبل وبعد ([[nestjs-interceptors]]).",
+          "For HTTP services use **RED**: Rate (requests/sec), Errors (failure ratio), Duration (latency distribution). Prometheus scrapes `/metrics` every few seconds. We build one global interceptor that measures every request — an ideal place because an interceptor wraps the handler before and after ([[nestjs-interceptors]]).",
+        ),
+        code('typescript', `
+          // metrics/metrics.ts
+          import { Registry, Histogram, Counter, collectDefaultMetrics } from 'prom-client';
+
+          export const registry = new Registry();
+          collectDefaultMetrics({ register: registry });
+
+          export const httpDuration = new Histogram({
+            name: 'http_request_duration_seconds',
+            help: 'HTTP request duration',
+            labelNames: ['method', 'route', 'status'],
+            buckets: [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5],
+            registers: [registry],
+          });
+
+          export const ordersPlaced = new Counter({
+            name: 'orders_placed_total',
+            help: 'Orders successfully placed',
+            labelNames: ['payment_method'],
+            registers: [registry],
+          });
+
+          // metrics/metrics.interceptor.ts
+          @Injectable()
+          export class MetricsInterceptor implements NestInterceptor {
+            intercept(ctx: ExecutionContext, next: CallHandler) {
+              if (ctx.getType() !== 'http') return next.handle();
+              const req = ctx.switchToHttp().getRequest<Request>();
+              const res = ctx.switchToHttp().getResponse<Response>();
+              const end = httpDuration.startTimer({ method: req.method });
+              const route = req.route?.path ?? 'unmatched';
+              return next.handle().pipe(
+                finalize(() => end({ route, status: String(res.statusCode) })),
+              );
+            }
+          }
+
+          // metrics/metrics.controller.ts
+          @Controller('metrics')
+          export class MetricsController {
+            @Get()
+            @Header('Content-Type', registry.contentType)
+            scrape() {
+              return registry.metrics();
+            }
+          }
+        `, {
+          notes: [
+            [5, 'الـ default metrics فيها heap، GC، event loop lag، file descriptors — ببلاش.', 'Default metrics include heap, GC, event loop lag and file descriptors — for free.'],
+            [11, 'الـ buckets لازم تغطي الـ SLO بتاعك (مثلاً 0.25 و 0.5 لو هدفك p95 < 300ms).', 'Buckets must bracket your SLO (e.g. 0.25 and 0.5 if your target is p95 < 300ms).'],
+            [15, 'business metrics مهمة زي الـ technical: انهيار `orders_placed_total` أسرع إنذار إن الـ checkout بايظ.', 'Business metrics matter as much as technical ones: a drop in `orders_placed_total` is the fastest sign checkout is broken.'],
+            [31, '`req.route.path` = الـ template (`/orders/:id`) مش الـ URL الفعلي (`/orders/123`). ده بيحمي من الـ cardinality explosion.', '`req.route.path` = the template (`/orders/:id`), not the actual URL (`/orders/123`). This prevents cardinality explosion.'],
+            [33, '`finalize` بيتنفذ في النجاح والفشل. لاحظ إن الـ status بيتقري بعد الـ exception filter لما الـ response يتبعت.', '`finalize` runs on success and failure. Note the status is read after the response is sent by the exception filter.'],
+          ],
+          output: `
+            # HELP http_request_duration_seconds HTTP request duration
+            # TYPE http_request_duration_seconds histogram
+            http_request_duration_seconds_bucket{le="0.1",method="GET",route="/api/orders/:id",status="200"} 1823
+            http_request_duration_seconds_bucket{le="0.25",method="GET",route="/api/orders/:id",status="200"} 1901
+            http_request_duration_seconds_count{method="GET",route="/api/orders/:id",status="200"} 1910
+          `,
+        }),
+        warn(
+          "عمرك ما تحط `userId` أو `orderId` أو الـ URL الخام كـ label. كل قيمة label جديدة = time series جديدة في Prometheus. مليون user = مليون series = Prometheus بيقع. الـ ids مكانها الـ logs والـ traces.",
+          "Never use `userId`, `orderId` or the raw URL as a label. Each new label value = a new time series in Prometheus. A million users = a million series = Prometheus falls over. Ids belong in logs and traces.",
+        ),
+        code('text', `
+          # PromQL — the three RED queries
+          sum(rate(http_request_duration_seconds_count[5m])) by (route)                               # Rate
+          sum(rate(http_request_duration_seconds_count{status=~"5.."}[5m]))
+            / sum(rate(http_request_duration_seconds_count[5m]))                                      # Error ratio
+          histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le, route)) # p95 latency
+        `),
+        tip(
+          "الـ `/metrics` endpoint ماينفعش يبقى public. اعمله على port داخلي منفصل، أو احميه في Nginx (`allow 10.0.0.0/8; deny all;`)، أو استثنيه من الـ ingress.",
+          "The `/metrics` endpoint must not be public. Serve it on a separate internal port, protect it in Nginx (`allow 10.0.0.0/8; deny all;`), or exclude it from the ingress.",
+        ),
+      ]),
+      sec('tracing', t('Distributed tracing بـ OpenTelemetry', 'Distributed tracing with OpenTelemetry'), [
+        p(
+          "الـ trace بيمثل رحلة request واحد عبر كل الـ services: كل خطوة (HTTP handler، query، Redis call، job) هي **span** ليها وقت بداية ونهاية و parent. OpenTelemetry (OTel) هو الـ standard المفتوح: SDK واحد، وتقدر تبعت لـ Jaeger أو Tempo أو Datadog أو أي vendor بـ OTLP من غير ما تغير الكود.",
+          "A trace represents one request's journey across all services: each step (HTTP handler, query, Redis call, job) is a **span** with start, end and a parent. OpenTelemetry (OTel) is the open standard: one SDK, and you can export to Jaeger, Tempo, Datadog or any vendor via OTLP without changing code.",
+        ),
+        p(
+          "النقطة الأهم: الـ auto-instrumentation بيشتغل عن طريق إنه يعمل patch للـ modules (`http`، `express`، `pg`، `ioredis`) **وقت ما بتتعمل require**. يعني الـ SDK لازم يتحمّل قبل أي import لـ Nest أو الـ drivers. لو حطيته جوه `AppModule` هيبقى متأخر ومفيش spans هتطلع.",
+          "The key point: auto-instrumentation works by patching modules (`http`, `express`, `pg`, `ioredis`) **at require time**. So the SDK must load before any Nest or driver import. If you put it inside `AppModule` it is too late and no spans appear.",
+        ),
+        code('typescript', `
+          // src/tracing.ts  — loaded with: node --require ./dist/tracing.js dist/main.js
+          import { NodeSDK } from '@opentelemetry/sdk-node';
+          import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node';
+          import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
+          import { ParentBasedSampler, TraceIdRatioBasedSampler } from '@opentelemetry/sdk-trace-base';
+
+          const sdk = new NodeSDK({
+            serviceName: process.env.OTEL_SERVICE_NAME ?? 'orders-api',
+            traceExporter: new OTLPTraceExporter({
+              url: process.env.OTEL_EXPORTER_OTLP_ENDPOINT
+                ? \`\${process.env.OTEL_EXPORTER_OTLP_ENDPOINT}/v1/traces\`
+                : 'http://otel-collector:4318/v1/traces',
+            }),
+            sampler: new ParentBasedSampler({ root: new TraceIdRatioBasedSampler(0.1) }),
+            instrumentations: [
+              getNodeAutoInstrumentations({
+                '@opentelemetry/instrumentation-fs': { enabled: false },
+                '@opentelemetry/instrumentation-http': {
+                  ignoreIncomingRequestHook: (req) => req.url?.startsWith('/health') ?? false,
+                },
+              }),
+            ],
+          });
+
+          sdk.start();
+
+          process.on('SIGTERM', () => {
+            sdk.shutdown().catch(() => undefined);
+          });
+        `, {
+          notes: [
+            [1, '`--require` بيضمن إن الملف ده يتنفذ قبل `main.js` وكل الـ imports بتاعته.', '`--require` guarantees this file runs before `main.js` and all its imports.'],
+            [8, 'الـ `service.name` هو اللي بيفرّق الـ services في الـ trace view.', '`service.name` is what distinguishes services in the trace view.'],
+            [14, 'sampling بـ 10% للـ traces الجديدة، و `ParentBased` بيحترم قرار الـ upstream service عشان الـ trace ميتقطعش في النص.', 'Sample 10% of new traces, and `ParentBased` honours the upstream decision so a trace is never cut halfway.'],
+            [17, 'الـ fs instrumentation بيعمل spans كتير جداً ومش مفيدة — بنقفله.', 'The fs instrumentation creates a flood of useless spans — we disable it.'],
+            [27, 'الـ `shutdown` بيعمل flush للـ spans المتبقية قبل ما الـ process تخرج.', '`shutdown` flushes the remaining spans before the process exits.'],
+          ],
+        }),
+        code('dockerfile', `
+          CMD ["node", "--require", "./dist/tracing.js", "dist/main.js"]
+        `),
+        p(
+          "الـ auto-instrumentation بيديك spans للـ HTTP والـ DB والـ Redis. للخطوات المهمة في الـ business logic اعمل spans يدوي بـ attributes:",
+          "Auto-instrumentation gives you spans for HTTP, DB and Redis. For important business steps, create manual spans with attributes:",
+        ),
+        code('typescript', `
+          import { trace, SpanStatusCode } from '@opentelemetry/api';
+
+          const tracer = trace.getTracer('orders');
+
+          @Injectable()
+          export class CheckoutService {
+            async placeOrder(cmd: PlaceOrderCommand) {
+              return tracer.startActiveSpan('checkout.placeOrder', async (span) => {
+                span.setAttributes({ 'order.items': cmd.lines.length, 'payment.method': cmd.paymentMethod });
+                try {
+                  const order = await this.reserveAndCreate(cmd);
+                  await this.payments.charge(order.id, order.totalCents);
+                  span.setAttribute('order.id', order.id);
+                  return order;
+                } catch (err) {
+                  span.recordException(err as Error);
+                  span.setStatus({ code: SpanStatusCode.ERROR });
+                  throw err;
+                } finally {
+                  span.end();
+                }
+              });
+            }
+          }
+        `, {
+          notes: [
+            [8, '`startActiveSpan` بيخلي الـ span ده parent لأي span يتعمل جوه (الـ queries، الـ HTTP call للـ payment gateway).', '`startActiveSpan` makes this span the parent of anything created inside (queries, the HTTP call to the payment gateway).'],
+            [14, 'الـ ids مكانها الـ span attributes (عادي هنا، عكس الـ metric labels).', 'Ids belong in span attributes (fine here, unlike metric labels).'],
+            [20, 'لو نسيت `end()` الـ span مش هيتبعت أبداً.', 'If you forget `end()` the span is never exported.'],
+          ],
+        }),
+        diagram(`
+          flowchart TD
+            A["orders-api: POST /api/orders - 320ms"] --> B["checkout.placeOrder - 310ms"]
+            B --> C["pg UPDATE products - 50ms"]
+            B --> D["pg INSERT orders - 20ms"]
+            B --> E["payments: POST /charge via traceparent - 210ms"]
+            E --> F["pg INSERT payments - 15ms"]
+        `, t('شجرة الـ spans لـ trace واحد: الـ payment call هو اللي واخد معظم الوقت.', 'The span tree of one trace: the payment call takes most of the time.')),
+        info(
+          "الـ context بينتقل بين الـ services عن طريق header اسمه `traceparent` (W3C Trace Context). الـ HTTP instrumentation بيضيفه ويقراه أوتوماتيك. في الـ queues (BullMQ) والـ microservices transports غالباً محتاج تحط الـ context في الـ job data أو الـ message headers بنفسك بـ `propagation.inject` و `propagation.extract`.",
+          "Context travels between services via a `traceparent` header (W3C Trace Context). The HTTP instrumentation injects and reads it automatically. For queues (BullMQ) and microservice transports you usually put the context into job data or message headers yourself with `propagation.inject` and `propagation.extract`.",
+        ),
+      ]),
+      sec('monitoring', t('Monitoring و alerting', 'Monitoring and alerting'), [
+        p(
+          "الـ dashboards للتحقيق، والـ alerts للإنذار. القاعدة الذهبية: **alert على الأعراض اللي الـ user حاسس بيها** (errors، latency، الـ checkout واقف)، مش على الأسباب (CPU 80%). الـ CPU العالي مع latency كويسة مش مشكلة؛ الـ latency الوحشة مشكلة حتى لو الـ CPU 20%.",
+          "Dashboards are for investigation, alerts for paging. The golden rule: **alert on user-visible symptoms** (errors, latency, checkout stalled), not on causes (CPU 80%). High CPU with good latency is not a problem; bad latency is a problem even at 20% CPU.",
+        ),
+        table(
+          [t('الـ Alert', 'Alert'), t('الشرط', 'Condition'), t('الخطورة', 'Severity')],
+          [t('Error rate عالي', 'High error rate'), t('5xx > 2% لمدة 5 دقايق', '5xx > 2% for 5 minutes'), t('Page (on-call)', 'Page (on-call)')],
+          [t('Latency', 'Latency'), t('p95 > 800ms لمدة 10 دقايق', 'p95 > 800ms for 10 minutes'), t('Page', 'Page')],
+          [t('Business', 'Business'), t('`orders_placed_total` = 0 لمدة 15 دقيقة في ساعات الشغل', '`orders_placed_total` = 0 for 15 minutes during business hours'), t('Page', 'Page')],
+          [t('Queue backlog', 'Queue backlog'), t('waiting jobs > 5000 وبيزيد', 'Waiting jobs > 5000 and rising'), t('Ticket / Slack', 'Ticket / Slack')],
+          [t('Saturation', 'Saturation'), t('event loop lag p99 > 200ms، أو DB pool مليان', 'Event loop lag p99 > 200ms, or DB pool exhausted'), t('Slack', 'Slack')],
+          [t('Pod restarts', 'Pod restarts'), t('> 3 في 15 دقيقة (OOM أو liveness)', '> 3 in 15 minutes (OOM or liveness)'), t('Slack', 'Slack')],
+        ),
+        ul(
+          ['**SLO**: هدف رقمي، مثلاً "99.9% من الـ requests تنجح و 95% أسرع من 300ms على 30 يوم". الـ error budget = الـ 0.1% المسموح بيها.', '**SLO**: a numeric target, e.g. "99.9% of requests succeed and 95% are faster than 300ms over 30 days". The error budget = the allowed 0.1%.'],
+          ['**Error tracking** (Sentry أو مثيله): بيجمّع الـ exceptions المتشابهة ويوريك الـ stack trace والـ release — اربطه بـ global exception filter.', '**Error tracking** (Sentry or similar): groups similar exceptions and shows the stack trace and release — wire it into a global exception filter.'],
+          ['**Synthetic checks**: script من برّه بيعمل login وطلب كل دقيقة — بيمسك مشاكل الـ DNS والـ TLS اللي الـ internal metrics مش شايفاها.', '**Synthetic checks**: an external script that logs in and places a request every minute — catches DNS and TLS issues internal metrics cannot see.'],
+        ),
+        best(
+          "كل alert لازم يبقى actionable وليه runbook: \"لو ده حصل، شوف الـ dashboard ده، والأسباب المعتادة كذا\". alerts كتير مش actionable = alert fatigue = الناس بتتجاهل الـ alert الحقيقي.",
+          "Every alert must be actionable and have a runbook: \"if this fires, open this dashboard; usual causes are X\". Many non-actionable alerts = alert fatigue = people ignore the real one.",
+        ),
+      ]),
+      sec('performance', t('الأداء: قيس الأول وبعدين حسّن', 'Performance: measure first, then improve'), [
+        p(
+          "أغلب مشاكل الأداء في Nest apps مش من Nest نفسه — الـ framework overhead صغير جداً مقارنة بالـ I/O. الأسباب المعتادة بالترتيب: queries بطيئة أو N+1، شغل CPU تقيل بيبلوك الـ event loop، غياب الـ caching، و request-scoped providers في مكان مش محتاجها. عشان كده: load test → trace → حدد الـ bottleneck → صلّح → قيس تاني.",
+          "Most performance problems in Nest apps do not come from Nest — framework overhead is tiny compared to I/O. Usual causes, in order: slow queries or N+1, heavy CPU work blocking the event loop, missing caching, and request-scoped providers where they are not needed. So: load test → trace → locate the bottleneck → fix → measure again.",
+        ),
+        code('javascript', `
+          // load-test.js — run with: k6 run load-test.js
+          import http from 'k6/http';
+          import { check } from 'k6';
+
+          export const options = {
+            stages: [
+              { duration: '1m', target: 50 },
+              { duration: '3m', target: 200 },
+              { duration: '1m', target: 0 },
+            ],
+            thresholds: {
+              http_req_failed: ['rate<0.01'],
+              http_req_duration: ['p(95)<300'],
+            },
+          };
+
+          export default function () {
+            const res = http.get('https://staging.example.com/api/products?page=1');
+            check(res, { 'status 200': (r) => r.status === 200 });
+          }
+        `, {
+          notes: [
+            ['12-13', 'الـ thresholds هي الـ SLO بتاعك — k6 بيرجع exit code غلط لو اتكسرت، فتحطه في الـ CI.', 'The thresholds are your SLO — k6 exits non-zero if they break, so you can put it in CI.'],
+          ],
+        }),
+        code('typescript', `
+          // detect event-loop blocking
+          import { monitorEventLoopDelay } from 'node:perf_hooks';
+
+          const h = monitorEventLoopDelay({ resolution: 20 });
+          h.enable();
+          setInterval(() => {
+            const p99ms = h.percentile(99) / 1e6;
+            if (p99ms > 100) logger.warn({ p99ms }, 'event loop lag');
+            h.reset();
+          }, 10_000).unref();
+        `, {
+          notes: [
+            [7, 'القيم بالـ nanoseconds. lag عالي = حاجة sync تقيلة (`bcrypt.hashSync`، JSON ضخم، regex وحشة، loop على آلاف العناصر).', 'Values are nanoseconds. High lag = heavy sync work (`bcrypt.hashSync`, huge JSON, a bad regex, looping over thousands of items).'],
+          ],
+        }),
+        table(
+          [t('العَرَض', 'Symptom'), t('السبب المحتمل', 'Likely cause'), t('الحل', 'Fix')],
+          [t('Latency عالية وCPU واطي', 'High latency, low CPU'), t('DB أو service خارجي بطيء، أو pool مليان', 'Slow DB or external service, or exhausted pool'), t('trace، indexes، timeouts، حجم الـ pool', 'Trace, indexes, timeouts, pool size')],
+          [t('Latency عالية وCPU 100%', 'High latency, 100% CPU'), t('شغل sync تقيل', 'Heavy sync work'), t('worker threads أو BullMQ، `argon2`/`bcrypt` async', 'Worker threads or BullMQ, async `argon2`/`bcrypt`')],
+          [t('Memory بتزيد لحد OOM', 'Memory grows until OOM'), t('leak: cache في Map من غير حد، listeners', 'Leak: unbounded Map cache, listeners'), t('heap snapshot مقارنة، LRU بحد أقصى', 'Compare heap snapshots, bounded LRU')],
+          [t('Throughput واطي مع كل حاجة سليمة', 'Low throughput with everything healthy'), t('request-scoped providers، serialization تقيلة', 'Request-scoped providers, heavy serialization'), t('singleton scope، Fastify adapter، caching', 'Singleton scope, Fastify adapter, caching')],
+        ),
+        code('bash', `
+          # CPU profile in staging, open the .cpuprofile in Chrome DevTools
+          node --cpu-prof --cpu-prof-dir=./profiles dist/main.js
+
+          # heap snapshot on demand (send SIGUSR2 to the process)
+          node --heapsnapshot-signal=SIGUSR2 dist/main.js
+          kill -USR2 <pid>
+        `),
+        p(
+          "لو الـ bottleneck فعلاً في الـ HTTP layer (APIs بسيطة جداً و throughput عالي)، الـ Fastify adapter بيدي throughput أعلى من Express بشكل ملحوظ — الفرق مشروح في [[nestjs-vs-runtimes]]. بس اعمله بعد ما الـ DB والـ caching يتظبطوا، مش قبل.",
+          "If the bottleneck truly is the HTTP layer (very simple APIs at high throughput), the Fastify adapter delivers noticeably higher throughput than Express — the difference is covered in [[nestjs-vs-runtimes]]. But do it after the DB and caching are tuned, not before.",
+        ),
+        version(
+          "OpenTelemetry JS: الـ tracing API والـ SDK stable، والـ metrics stable، والـ logs API لسه بيتطور. لو بتستخدم ESM (`\"type\": \"module\"`) محتاج `--import` مع الـ loader hook بدل `--require`.",
+          "OpenTelemetry JS: the tracing API and SDK are stable, metrics are stable, and the logs API is still evolving. If you use ESM (`\"type\": \"module\"`) you need `--import` with the loader hook instead of `--require`.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('ليه الـ OTel SDK لازم يتحمّل بـ `--require` قبل `main.js`؟', 'Why must the OTel SDK be loaded with `--require` before `main.js`?'),
+        options: [t('عشان الأداء', 'For performance'), t('الـ auto-instrumentation بيعمل patch للـ modules وقت الـ require — لو اتحمّلوا قبله مش هيتعمل لهم instrument', 'Auto-instrumentation patches modules at require time — modules loaded earlier are not instrumented'), t('Nest بيرفض غير كده', 'Nest refuses otherwise'), t('عشان الـ sampling', 'For sampling')],
+        answer: 1,
+        explanation: t('`http` و `express` و `pg` لازم يتحمّلوا **بعد** ما الـ SDK يسجل الـ hooks.', '`http`, `express` and `pg` must load **after** the SDK registers its hooks.'),
+        difficulty: 'advanced',
+      },
+      {
+        q: t('أنهي label مينفعش يتحط على Prometheus histogram؟', 'Which label must not go on a Prometheus histogram?'),
+        options: ['`method`', t('`route` (الـ template)', '`route` (the template)'), '`userId`', '`status`'],
+        answer: 2,
+        explanation: t('high cardinality: كل user = series جديدة. الـ ids مكانها الـ logs والـ traces.', 'High cardinality: each user = a new series. Ids belong in logs and traces.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('إزاي تنتقل من log line فيها error للـ trace بتاعها؟', 'How do you jump from an error log line to its trace?'),
+        options: [t('بالوقت تقريباً', 'Roughly by timestamp'), t('بإضافة `trace_id` لكل log line (pino `mixin`) والبحث بيه', 'By adding `trace_id` to every log line (pino `mixin`) and searching by it'), t('مستحيل', 'Impossible'), t('بالـ IP', 'By IP')],
+        answer: 1,
+        explanation: t('ده الـ correlation اللي بيربط الـ pillars ببعض.', 'That correlation is what ties the pillars together.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('الـ p95 latency عالية والـ CPU 15%. أول مكان تبص فيه؟', 'p95 latency is high and CPU is at 15%. Where do you look first?'),
+        options: [t('تزود الـ pods', 'Add pods'), t('الـ traces: غالباً DB أو service خارجي بطيء أو pool مليان', 'Traces: usually a slow DB or external service, or an exhausted pool'), t('تغيّر لـ Fastify', 'Switch to Fastify'), t('تزود الـ memory', 'Add memory')],
+        answer: 1,
+        explanation: t('CPU واطي = الـ app مستني I/O. زيادة pods ممكن تزوّد الضغط على الـ DB وتخليها أوحش.', 'Low CPU = the app is waiting on I/O. Adding pods may increase DB pressure and make it worse.'),
+        difficulty: 'advanced',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Observability starter kit', 'An observability starter kit'),
+        difficulty: 'advanced',
+        requirements: [
+          t('`ObservabilityModule` global فيه `MetricsInterceptor` و `/metrics` controller', 'A global `ObservabilityModule` with `MetricsInterceptor` and a `/metrics` controller'),
+          t('counter اسمه `http_errors_total` بـ labels `route` و `status_class` (`4xx`/`5xx`)', 'A counter `http_errors_total` labelled by `route` and `status_class` (`4xx`/`5xx`)'),
+          t('كل log line فيها `trace_id` لو فيه span شغال', 'Every log line carries `trace_id` when a span is active'),
+          t('`tracing.ts` بيتحمّل بـ `--require` ومبيعملش trace للـ `/health` و `/metrics`', '`tracing.ts` loads via `--require` and does not trace `/health` or `/metrics`'),
+        ],
+        hints: [
+          t('`APP_INTERCEPTOR` بيسجل الـ interceptor globally ويخليه ياخد DI.', '`APP_INTERCEPTOR` registers the interceptor globally with DI support.'),
+          t('في `catchError` اقرا الـ status من `HttpException.getStatus()` لأن الـ response لسه متبعتش.', 'In `catchError` read the status from `HttpException.getStatus()` because the response has not been sent yet.'),
+        ],
+        solution: {
+          lang: 'typescript',
+          code: `export const httpErrors = new Counter({
+  name: 'http_errors_total',
+  help: 'HTTP errors by route and class',
+  labelNames: ['route', 'status_class'],
+  registers: [registry],
+});
+
+@Injectable()
+export class MetricsInterceptor implements NestInterceptor {
+  intercept(ctx: ExecutionContext, next: CallHandler) {
+    if (ctx.getType() !== 'http') return next.handle();
+    const req = ctx.switchToHttp().getRequest<Request>();
+    const res = ctx.switchToHttp().getResponse<Response>();
+    const route = req.route?.path ?? 'unmatched';
+    const end = httpDuration.startTimer({ method: req.method, route });
+    return next.handle().pipe(
+      tap(() => end({ status: String(res.statusCode) })),
+      catchError((err) => {
+        const status = err instanceof HttpException ? err.getStatus() : 500;
+        end({ status: String(status) });
+        httpErrors.inc({ route, status_class: status >= 500 ? '5xx' : '4xx' });
+        return throwError(() => err);
+      }),
+    );
+  }
+}
+
+@Global()
+@Module({
+  controllers: [MetricsController],
+  providers: [{ provide: APP_INTERCEPTOR, useClass: MetricsInterceptor }],
+})
+export class ObservabilityModule {}
+
+// tracing.ts (excerpt)
+getNodeAutoInstrumentations({
+  '@opentelemetry/instrumentation-fs': { enabled: false },
+  '@opentelemetry/instrumentation-http': {
+    ignoreIncomingRequestHook: (req) => /^\\/(health|metrics)/.test(req.url ?? ''),
+  },
+});`,
+        },
+        explanation: t('الـ interceptor بيسجل الـ duration في المسارين (نجاح وفشل) من غير ما يبلع الـ error، والـ labels كلها low-cardinality. الـ health والـ metrics مستثنيين عشان ميغرقوش الـ traces.', 'The interceptor records duration on both paths (success and failure) without swallowing the error, and every label is low-cardinality. Health and metrics are excluded so they do not flood traces.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('إيه الفرق بين monitoring و observability؟', 'What is the difference between monitoring and observability?'),
+        a: t('الـ monitoring بيراقب حاجات معروفة مسبقاً (dashboards و alerts على metrics) وبيقولك إن فيه مشكلة. الـ observability هي قدرتك تسأل أسئلة جديدة عن الـ system من الـ telemetry اللي بيطلعها (logs و metrics و traces مربوطين ببعض) وتعرف ليه المشكلة حصلت من غير deploy جديد.', 'Monitoring watches known-in-advance signals (dashboards and alerts on metrics) and tells you something is wrong. Observability is the ability to ask new questions of the system from the telemetry it emits (correlated logs, metrics and traces) and find out why, without a new deploy.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+      {
+        q: t('الـ users بيشتكوا إن الـ checkout بطيء ساعات. إزاي تحقق؟', 'Users complain checkout is sometimes slow. How do you investigate?'),
+        a: t('أبدأ من الـ metrics: p95/p99 لـ route الـ checkout بالوقت — بيحصل إمتى وبيرتبط بإيه (traffic، deploy، cron). بعدين أفتح traces بطيئة من نفس الفترة وأشوف أنهي span واخد الوقت (query، payment gateway، lock). من الـ trace_id أروح للـ logs. أصلّح الـ bottleneck (index، timeout + retry، cache) وأأكد بـ load test إن الـ p95 نزل.', 'Start with metrics: checkout route p95/p99 over time — when it happens and what it correlates with (traffic, deploys, cron). Then open slow traces from that window and see which span takes the time (query, payment gateway, lock). From the trace_id go to the logs. Fix the bottleneck (index, timeout + retry, cache) and confirm with a load test that p95 dropped.'),
+        level: 'advanced',
+        kind: 'scenario',
+      },
+      {
+        q: t('إزاي توصل الـ trace context عبر BullMQ job؟', 'How do you carry trace context across a BullMQ job?'),
+        a: t('في الـ producer: `propagation.inject(context.active(), carrier)` وتحط الـ carrier في `job.data._trace`. في الـ processor: `const ctx = propagation.extract(ROOT_CONTEXT, job.data._trace)` وتعمل `tracer.startActiveSpan(\'job.process\', {}, ctx, ...)`. كده الـ job span بيبقى child للـ HTTP request اللي عمله.', 'In the producer: `propagation.inject(context.active(), carrier)` and store the carrier in `job.data._trace`. In the processor: `const ctx = propagation.extract(ROOT_CONTEXT, job.data._trace)` and call `tracer.startActiveSpan(\'job.process\', {}, ctx, ...)`. The job span then becomes a child of the HTTP request that enqueued it.'),
+        level: 'advanced',
+        kind: 'coding',
+      },
+    ],
+    related: ['nestjs-deploy-production', 'nestjs-advanced-logging-swagger', 'nestjs-interceptors', 'nestjs-queues-reliability', 'infra'],
+    realWorld: [
+      t('Stack شائع ومفتوح: pino + Loki للـ logs، Prometheus + Grafana للـ metrics، OpenTelemetry + Tempo للـ traces.', 'A common open stack: pino + Loki for logs, Prometheus + Grafana for metrics, OpenTelemetry + Tempo for traces.'),
+      t('فرق كتير بتحط k6 thresholds في الـ CI على staging عشان أي regression في الأداء يتمسك قبل الـ production.', 'Many teams run k6 thresholds in CI against staging so any performance regression is caught before production.'),
+    ],
+  },
 ];
 
 export default lessons;

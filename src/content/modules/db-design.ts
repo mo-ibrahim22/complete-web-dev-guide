@@ -8,9 +8,10 @@ import transactionsConcurrency from './db-design/transactions-concurrency';
 import scaling from './db-design/scaling';
 import poolingCaching from './db-design/pooling-caching';
 import zeroDowntimeMigrations from './db-design/zero-downtime-migrations';
+import backupSecurity from './db-design/backup-security';
 
 const mod: ModuleContent = {
   id: 'db-design',
-  lessons: [choosingDatabase, relationalModeling, documentModeling, indexingStrategies, queryOptimization, transactionsConcurrency, scaling, poolingCaching, zeroDowntimeMigrations].flat(),
+  lessons: [choosingDatabase, relationalModeling, documentModeling, indexingStrategies, queryOptimization, transactionsConcurrency, scaling, poolingCaching, zeroDowntimeMigrations, backupSecurity].flat(),
 };
 export default mod;

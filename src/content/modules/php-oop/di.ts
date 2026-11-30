@@ -308,7 +308,7 @@ const lessons: Lesson[] = [
         title: t('أضف contextual binding للـ container', 'Add contextual binding to the container'),
         difficulty: 'advanced',
         requirements: [
-          t('`$c->when(ReportService::class)->needs(Storage::class)->give(S3Storage::class)`', '`$c->when(ReportService::class)->needs(Storage::class)->give(S3Storage::class)`'),
+          t('اعمل API بالشكل ده: `$c->when(ReportService::class)->needs(Storage::class)->give(S3Storage::class)`', '`$c->when(ReportService::class)->needs(Storage::class)->give(S3Storage::class)`'),
           t('أي class تانية تطلب `Storage` تاخد الـ binding العادي', 'Any other class requesting `Storage` gets the normal binding'),
         ],
         hints: [t('خزّن `$contextual[$consumer][$abstract] = $concrete` وفي `autowire` شيك عليه قبل `make`.', 'Store `$contextual[$consumer][$abstract] = $concrete` and check it in `autowire` before `make`.')],

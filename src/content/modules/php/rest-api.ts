@@ -173,7 +173,7 @@ const lessons: Lesson[] = [
             [30, 'JSON مكسور = 400 مش 500.', 'Malformed JSON is a 400, not a 500.'],
             [37, 'بنشيل الـ query string والـ slash الأخير.', 'Strip the query string and trailing slash.'],
             [61, 'الـ 204 No Content مالوش body.', '204 No Content has no body.'],
-            [73, '`/api/tasks/{id}` → `#^/api/tasks/(?P<id>[^/]+)$#` — named groups.', '`/api/tasks/{id}` → `#^/api/tasks/(?P<id>[^/]+)$#` — named groups.'],
+            [73, 'الـ `/api/tasks/{id}` بيتحول لـ `#^/api/tasks/(?P<id>[^/]+)$#` — named groups.', '`/api/tasks/{id}` → `#^/api/tasks/(?P<id>[^/]+)$#` — named groups.'],
             [89, 'نحتفظ بالـ named params بس.', 'Keep only the named captures.'],
             [92, 'الـ path موجود بـ method تاني = 405 مع `Allow` header، مش 404.', 'Path exists with another method = 405 with an `Allow` header, not 404.'],
           ],

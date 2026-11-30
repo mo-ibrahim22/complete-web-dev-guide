@@ -783,4 +783,244 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
       t('تسريب AWS keys في GitHub بيتعمله scan من bots في دقايق — عشان كده `.env` في `.gitignore` دايماً.', 'Leaked AWS keys on GitHub are scanned by bots within minutes — which is why `.env` always goes in `.gitignore`.'),
     ],
   },
+  {
+    id: 'backend-basics-data-access',
+    title: t('طبقة الـ Data Access: الـ Backend بيكلم الـ Database إزاي', 'The Data Access Layer: How the Backend Talks to the Database'),
+    summary: t(
+      'من الـ connection pool للـ query: raw SQL مقابل query builder مقابل ORM، الـ parameterized queries ضد SQL injection، الـ transactions، الـ migrations، ومشكلة N+1 — الأساسيات اللي هتحتاجها في أي framework.',
+      'From connection pool to query: raw SQL vs query builder vs ORM, parameterised queries against SQL injection, transactions, migrations, and the N+1 problem — the fundamentals you need in any framework.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 20,
+    group,
+    prerequisites: ['backend-basics-layered-architecture'],
+    objectives: [
+      t('تفهم الـ connection pool وليه مهم', 'Understand the connection pool and why it matters'),
+      t('تختار بين raw SQL و query builder و ORM', 'Choose between raw SQL, a query builder and an ORM'),
+      t('تكتب queries آمنة من SQL injection وتستخدم transactions', 'Write injection-safe queries and use transactions'),
+      t('تعرف الـ migrations ومشكلة N+1', 'Know migrations and the N+1 problem'),
+    ],
+    sections: [
+      sec('pool', t('الـ Connection pool', 'The connection pool'), [
+        p(
+          "فتح connection جديد للـ DB مكلف: TCP handshake، TLS، authentication — ممكن 20–50ms. لو عملت ده مع كل request هتضيع وقت وهتوصل لحد الـ connections بتاع الـ DB بسرعة (PostgreSQL default = 100). الحل: **pool** — مجموعة connections مفتوحة جاهزة، كل request بيستلف واحد ويرجعه. زي تاكسيات واقفة في الموقف بدل ما تستنى تاكسي يتصنع.",
+          "Opening a new DB connection is expensive: TCP handshake, TLS, authentication — perhaps 20–50ms. Do it per request and you waste time and quickly hit the DB's connection limit (PostgreSQL default = 100). The fix is a **pool** — a set of open connections ready to use; each request borrows one and returns it. Like taxis waiting at a rank instead of building a new taxi for each passenger.",
+        ),
+        code('typescript', `
+          import { Pool } from 'pg';
+          export const pool = new Pool({
+            connectionString: config.DATABASE_URL,
+            max: 10,                         // per process — 4 instances x 10 = 40 connections
+            idleTimeoutMillis: 30_000,
+            connectionTimeoutMillis: 5_000,  // fail fast if the pool is exhausted
+          });
+          // graceful shutdown
+          process.on('SIGTERM', async () => { await server.close(); await pool.end(); });
+        `, {
+          notes: [
+            ['5', 'احسب: عدد الـ instances × `max` لازم يبقى أقل من حد الـ DB.', 'Compute: instances × `max` must stay below the DB limit.'],
+            ['9', 'اقفل الـ pool لما السيرفر يقفل عشان الـ connections ماتفضلش معلقة.', 'Close the pool on shutdown so connections are not left dangling.'],
+          ],
+        }),
+        info(
+          "في PHP-FPM كل request process منفصل، فالـ pooling بيتعمل بشكل مختلف (persistent connections أو PgBouncer قدام الـ DB). في Serverless نفس المشكلة — بتستخدم RDS Proxy أو PgBouncer.",
+          "In PHP-FPM each request is a separate process, so pooling works differently (persistent connections or PgBouncer in front of the DB). Serverless has the same issue — use RDS Proxy or PgBouncer.",
+        ),
+      ]),
+      sec('styles', t('Raw SQL ولا Query Builder ولا ORM؟', 'Raw SQL, query builder or ORM?'), [
+        code('typescript', `
+          // 1) raw SQL (pg) — parameterised
+          const { rows } = await pool.query('SELECT id, name FROM products WHERE category_id = $1 AND price_cents < $2', [catId, max]);
+
+          // 2) query builder (Kysely / Knex) — SQL shape, built in code, type-safe
+          const products = await db.selectFrom('products').select(['id', 'name'])
+            .where('category_id', '=', catId).where('price_cents', '<', max).execute();
+
+          // 3) ORM (Prisma) — objects and relations
+          const products2 = await prisma.product.findMany({
+            where: { categoryId: catId, priceCents: { lt: max } },
+            select: { id: true, name: true },
+          });
+        `),
+        table(
+          ['', 'Raw SQL', 'Query builder', 'ORM'],
+          [t('التحكم', 'Control'), t('كامل', 'Full'), t('عالي', 'High'), t('أقل', 'Lower')],
+          [t('الإنتاجية في CRUD', 'CRUD productivity'), t('قليلة', 'Low'), t('متوسطة', 'Medium'), t('عالية', 'High')],
+          [t('الـ queries المعقدة', 'Complex queries'), t('الأسهل', 'Easiest'), t('كويس', 'Good'), t('ممكن تحتاج raw', 'May need raw')],
+          [t('أمثلة', 'Examples'), '`pg`, `mysql2`, PDO', 'Kysely, Knex, Laravel Query Builder', 'Prisma, TypeORM, Mongoose, Eloquent'],
+        ),
+        p(
+          "الاختيار العملي: ORM للـ CRUD العادي (أغلب الشغل)، والـ raw SQL أو query builder للتقارير والـ queries المعقدة. المهم إن ده كله يبقى جوه الـ repositories ([[backend-basics-layered-architecture]]) فالباقي مايفرقش معاه.",
+          "The practical choice: an ORM for everyday CRUD (most of the work), and raw SQL or a query builder for reports and complex queries. What matters is that all of it lives inside repositories ([[backend-basics-layered-architecture]]) so the rest of the code does not care.",
+        ),
+      ]),
+      sec('injection', t('SQL injection والـ parameterized queries', 'SQL injection and parameterised queries'), [
+        code('typescript', `
+          // NEVER: string concatenation
+          const email = req.body.email;                  // attacker sends:  ' OR '1'='1
+          await pool.query("SELECT * FROM users WHERE email = '" + email + "'");
+          // -> SELECT * FROM users WHERE email = '' OR '1'='1'   => returns every user
+
+          // ALWAYS: placeholders — the driver sends SQL and values separately
+          await pool.query('SELECT * FROM users WHERE email = $1', [email]);
+        `, {
+          notes: [
+            ['3', 'الـ input بقى جزء من الـ SQL نفسه — المهاجم بيغير معنى الـ query.', 'The input became part of the SQL itself — the attacker changes the query\'s meaning.'],
+            ['7', 'الـ DB بتتعامل مع `$1` كقيمة دايماً، عمرها ما تبقى كود.', 'The DB always treats `$1` as a value, never as code.'],
+          ],
+        }),
+        warn(
+          "الـ ORMs بتحميك افتراضياً، بس فيها أبواب خلفية: `prisma.$queryRawUnsafe`، `DB::raw()` و `whereRaw()` في Laravel، `sequelize.literal`. لو استخدمتهم بـ string concatenation رجعت للمشكلة. وأسماء الأعمدة في `ORDER BY` مابتتعملش parameterize — استخدم allowlist.",
+          "ORMs protect you by default but have back doors: `prisma.$queryRawUnsafe`, Laravel's `DB::raw()` and `whereRaw()`, `sequelize.literal`. Use them with string concatenation and the problem returns. Column names in `ORDER BY` cannot be parameterised — use an allowlist.",
+        ),
+      ]),
+      sec('tx', t('الـ Transactions', 'Transactions'), [
+        p(
+          "تحويل فلوس: اخصم من A وضيف لـ B. لو السيرفر وقع بين الخطوتين، الفلوس اختفت. الـ **transaction** بتضمن إن العمليات كلها تنجح مع بعض أو تترجع كلها (**atomicity** من ACID).",
+          "A money transfer: debit A, credit B. If the server crashes between the steps, money vanishes. A **transaction** guarantees all operations succeed together or are all rolled back (**atomicity** in ACID).",
+        ),
+        code('typescript', `
+          // Prisma interactive transaction
+          await prisma.$transaction(async (tx) => {
+            const product = await tx.product.update({
+              where: { id: productId, stock: { gte: qty } },     // conditional update = no overselling
+              data: { stock: { decrement: qty } },
+            });
+            await tx.order.create({ data: { userId, productId, qty, totalCents: product.priceCents * qty } });
+          });
+          // if update finds no row (stock too low) it throws -> everything rolls back
+        `, {
+          notes: [
+            ['4', 'الشرط جوه الـ UPDATE نفسه بيمنع race condition لما اتنين يشتروا آخر قطعة في نفس اللحظة.', 'The condition inside the UPDATE prevents a race when two people buy the last item at the same instant.'],
+          ],
+        }),
+        code('php', `
+          DB::transaction(function () use ($productId, $qty, $user) {
+              $affected = Product::whereKey($productId)->where('stock', '>=', $qty)->decrement('stock', $qty);
+              if ($affected === 0) throw new OutOfStockException();
+              Order::create(['user_id' => $user->id, 'product_id' => $productId, 'qty' => $qty]);
+          });
+        `, { title: t('نفس الفكرة في Laravel', 'The same idea in Laravel') }),
+        mistake(
+          "تنادي API خارجي (payment، email) جوه transaction. الـ transaction هتفضل مفتوحة ثواني ماسكة locks، ولو الـ DB عملت rollback الإيميل اتبعت خلاص. اعمل الـ side effects بعد الـ commit (أو بـ outbox pattern).",
+          "Calling an external API (payment, email) inside a transaction. It stays open for seconds holding locks, and if the DB rolls back the email has already been sent. Perform side effects after commit (or via the outbox pattern).",
+        ),
+      ]),
+      sec('migrations-n1', t('الـ Migrations ومشكلة N+1', 'Migrations and the N+1 problem'), [
+        p(
+          "**Migrations** = تغييرات الـ schema كملفات متسلسلة في Git (`20261130_add_stock_to_products`). كل البيئات بتمشي على نفس الخطوات بنفس الترتيب، ومحدش بيعدل الـ production DB بإيده. الأدوات: `prisma migrate`، `php artisan migrate`، Knex/TypeORM migrations.",
+          "**Migrations** = schema changes as sequential files in Git (`20261130_add_stock_to_products`). Every environment applies the same steps in the same order, and nobody edits the production DB by hand. Tools: `prisma migrate`, `php artisan migrate`, Knex/TypeORM migrations.",
+        ),
+        code('typescript', `
+          // N+1: 1 query for orders + 1 query PER order for its user
+          const orders = await prisma.order.findMany({ take: 50 });
+          for (const o of orders) o.user = await prisma.user.findUnique({ where: { id: o.userId } }); // 50 queries!
+
+          // fix: eager loading -> 2 queries total (or 1 JOIN)
+          const ordersWithUsers = await prisma.order.findMany({ take: 50, include: { user: true } });
+        `, {
+          notes: [
+            ['3', '51 query لصفحة واحدة. مع 1000 order = 1001 query.', '51 queries for one page. With 1000 orders = 1001 queries.'],
+            ['6', 'في Laravel: `Order::with(\'user\')->paginate()`.', 'In Laravel: `Order::with(\'user\')->paginate()`.'],
+          ],
+        }),
+        best(
+          "فعّل query logging في الـ development (Prisma `log: ['query']`، Laravel Debugbar/Telescope) وبص على عدد الـ queries لكل request. لو بيكبر مع عدد العناصر في الصفحة = N+1.",
+          "Enable query logging in development (Prisma `log: ['query']`, Laravel Debugbar/Telescope) and watch the query count per request. If it grows with the number of items on the page = N+1.",
+        ),
+        tip(
+          "التعمق في الـ indexes والـ normalization والـ query plans في [[sql]] و [[db-design]] و [[mongodb]].",
+          "Deep dives into indexes, normalisation and query plans are in [[sql]], [[db-design]] and [[mongodb]].",
+        ),
+        ul(
+          ["الـ migration اللي اتعملها deploy ماتتعدلش — اعمل migration جديدة.", "Never edit a migration that has been deployed — write a new one."],
+          ["التغييرات الخطرة (rename column) بتتعمل على خطوات: add new → backfill → switch code → drop old.", "Risky changes (renaming a column) go in steps: add new → backfill → switch code → drop old."],
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('4 instances كل واحدة pool بـ `max: 30`، والـ DB حدها 100. المشكلة؟', '4 instances each with a pool `max: 30`, DB limit 100. The problem?'),
+        options: [t('مفيش', 'None'), t('ممكن يطلبوا 120 connection ويترفضوا', 'They may request 120 connections and be refused'), t('الـ pool هيبقى بطيء', 'The pool will be slow'), t('الـ TLS هيفشل', 'TLS will fail')],
+        answer: 1,
+        explanation: t('instances × max لازم أقل من حد الـ DB مع هامش للـ migrations والأدوات.', 'instances × max must stay below the DB limit with headroom for migrations and tools.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('أنهي واحد بيحمي من SQL injection؟', 'Which protects against SQL injection?'),
+        options: [t('escape بإيدك بـ replace', 'Manual escaping with replace'), t('Parameterized queries / placeholders', 'Parameterised queries / placeholders'), t('HTTPS', 'HTTPS'), t('JWT', 'JWT')],
+        answer: 1,
+        explanation: t('القيم بتتبعت منفصلة عن الـ SQL فمستحيل تتنفذ ككود.', 'Values travel separately from the SQL so they can never execute as code.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('صفحة بتعرض 20 post مع اسم الكاتب وبتعمل 21 query. ده اسمه؟', 'A page showing 20 posts with author names runs 21 queries. This is called?'),
+        options: [t('Deadlock', 'Deadlock'), t('N+1', 'N+1'), t('Race condition', 'Race condition'), t('Connection leak', 'Connection leak')],
+        answer: 1,
+        explanation: t('الحل eager loading (`include` / `with`).', 'The fix is eager loading (`include` / `with`).'),
+        difficulty: 'beginner',
+      },
+    ],
+    exercises: [
+      {
+        title: t('تحويل رصيد آمن', 'A safe balance transfer'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('function `transfer(fromId, toId, cents)` بـ `pg` و transaction صريحة (BEGIN/COMMIT/ROLLBACK)', 'A `transfer(fromId, toId, cents)` function using `pg` with an explicit transaction (BEGIN/COMMIT/ROLLBACK)'),
+          t('ارفض لو الرصيد مش كفاية من غير race condition', 'Reject insufficient balance without a race condition'),
+          t('رجع الـ connection للـ pool في كل الحالات', 'Release the connection back to the pool in every case'),
+        ],
+        hints: [t('`pool.connect()` بيديك client واحد؛ الـ transaction لازم تبقى على نفس الـ client.', '`pool.connect()` gives one client; the transaction must run on that same client.')],
+        solution: {
+          lang: 'typescript',
+          code: `export async function transfer(fromId: string, toId: string, cents: number) {
+  if (cents <= 0) throw new AppError(422, 'Amount must be positive');
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const debit = await client.query(
+      'UPDATE accounts SET balance_cents = balance_cents - $1 WHERE id = $2 AND balance_cents >= $1',
+      [cents, fromId],
+    );
+    if (debit.rowCount === 0) throw new AppError(409, 'Insufficient balance');
+    await client.query('UPDATE accounts SET balance_cents = balance_cents + $1 WHERE id = $2', [cents, toId]);
+    await client.query('INSERT INTO ledger (from_id, to_id, cents) VALUES ($1, $2, $3)', [fromId, toId, cents]);
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+  } finally {
+    client.release();
+  }
+}`,
+        },
+        explanation: t('الشرط `balance_cents >= $1` جوه الـ UPDATE بيخلي الفحص والخصم عملية واحدة atomic، و `finally` بيضمن إن الـ connection يرجع حتى لو حصل error.', 'The `balance_cents >= $1` condition inside the UPDATE makes check-and-debit one atomic step, and `finally` guarantees the connection is released even on error.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('ORM ولا raw SQL؟', 'ORM or raw SQL?'),
+        a: t(
+          "ORM للإنتاجية في الـ CRUD والـ relations والـ migrations والـ type safety، مع الوعي بتكلفته (N+1، queries مش متوقعة). Raw SQL أو query builder للتقارير والـ queries المعقدة والأداء الحساس. الاتنين جوه repositories، ودايماً parameterized.",
+          "An ORM for CRUD productivity, relations, migrations and type safety, while staying aware of its costs (N+1, unexpected queries). Raw SQL or a query builder for reports, complex queries and performance-critical paths. Both live inside repositories and are always parameterised.",
+        ),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('إزاي تمنع إن منتج يتباع أكتر من المخزون لما اتنين يشتروا في نفس اللحظة؟', 'How do you prevent overselling when two people buy at the same instant?'),
+        a: t(
+          "Conditional atomic update: `UPDATE products SET stock = stock - 1 WHERE id = ? AND stock >= 1` جوه transaction وأتشيك على عدد الصفوف المتأثرة. بدائل: `SELECT ... FOR UPDATE` (pessimistic lock) أو version column (optimistic locking). الفحص في الكود قبل الـ update لوحده مش كفاية.",
+          "A conditional atomic update: `UPDATE products SET stock = stock - 1 WHERE id = ? AND stock >= 1` inside a transaction, checking affected rows. Alternatives: `SELECT ... FOR UPDATE` (pessimistic locking) or a version column (optimistic locking). A check in code before the update is not enough on its own.",
+        ),
+        level: 'mid',
+        kind: 'scenario',
+      },
+    ],
+    related: ['backend-basics-layered-architecture', 'backend-basics-config-errors-logging', 'sql', 'db-design', 'mongodb', 'express'],
+    realWorld: [
+      t('Heroku و Supabase بيحطوا PgBouncer قدام PostgreSQL عشان الـ apps اللي فيها instances كتير.', 'Heroku and Supabase put PgBouncer in front of PostgreSQL for apps with many instances.'),
+      t('أغلب حوادث تسريب البيانات الكبيرة في الماضي كانت SQL injection من string concatenation.', 'Many of the largest historical data breaches came from SQL injection via string concatenation.'),
+    ],
+  },
 ];

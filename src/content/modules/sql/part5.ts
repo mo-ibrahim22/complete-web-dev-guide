@@ -781,5 +781,370 @@ ALTER TABLE customers ALTER COLUMN country_code SET NOT NULL;  -- PG 12+ uses th
   ],
 };
 
-const lessons: Lesson[] = [ctesWindows, mysqlVsPostgres];
+/* ------------------------------------------------------------------ */
+/* Lesson 13: Design workshop - a clinic booking schema                */
+/* ------------------------------------------------------------------ */
+const workshop: Lesson = {
+  id: 'sql-design-workshop',
+  title: t('ورشة تصميم: نظام حجز عيادات', 'Design Workshop: A Clinic Booking System'),
+  summary: t(
+    'تطبيق شامل: من الـ requirements لـ ER diagram لـ DDL بـ constraints، وبعدين queries عملية بنتايجها، ومنع الحجز المزدوج على مستوى الداتابيز.',
+    'An end-to-end exercise: from requirements to an ER diagram to DDL with constraints, then practical queries with results, and preventing double booking at the database level.',
+  ),
+  difficulty: 'advanced',
+  minutes: 22,
+  prerequisites: ['sql-joins', 'sql-ddl-constraints', 'sql-ctes-window-functions'],
+  objectives: [
+    t('تحول requirements مكتوبة لجداول وعلاقات', 'Turn written requirements into tables and relationships'),
+    t('تختار الـ constraints اللي بتحمي قواعد الـ business', 'Choose constraints that enforce business rules'),
+    t('تكتب queries تقارير حقيقية وتتوقع نتيجتها', 'Write real reporting queries and predict their results'),
+    t('تمنع الحجز المزدوج بـ unique أو exclusion constraint', 'Prevent double booking with a unique or exclusion constraint'),
+  ],
+  sections: [
+    sec('requirements', t('الـ Requirements', 'Requirements'), [
+      p(
+        "عيادة فيها دكاترة في تخصصات مختلفة. المريض بيحجز ميعاد مع دكتور. الميعاد ليه حالة: `booked` أو `done` أو `cancelled`. الدكتور ميتحجزلوش ميعادين في نفس الوقت. عايزين تقارير: عدد المواعيد لكل دكتور، أكتر تخصص عليه ضغط، والميعاد الجاي لكل مريض.",
+        "A clinic has doctors in different specialties. A patient books an appointment with a doctor. An appointment has a status: `booked`, `done` or `cancelled`. A doctor cannot have two appointments at the same time. We need reports: appointments per doctor, the busiest specialty, and each patient's next appointment.",
+      ),
+      p(
+        "أول خطوة: طلّع الأسماء (nouns) من الكلام، دي غالباً الـ entities: تخصص، دكتور، مريض، ميعاد. والأفعال بتوري العلاقات: \"الدكتور **في** تخصص\" (many-to-one)، \"المريض **بيحجز** مع دكتور\" (many-to-many عن طريق الميعاد).",
+        "Step one: extract the nouns; they are usually the entities: specialty, doctor, patient, appointment. Verbs reveal relationships: a doctor **belongs to** a specialty (many-to-one), a patient **books with** a doctor (many-to-many through the appointment).",
+      ),
+      diagram(`
+        erDiagram
+          SPECIALTIES ||--o{ DOCTORS : has
+          DOCTORS ||--o{ APPOINTMENTS : attends
+          PATIENTS ||--o{ APPOINTMENTS : books
+          SPECIALTIES {
+            int id PK
+            text name
+          }
+          DOCTORS {
+            int id PK
+            text name
+            int specialty_id FK
+          }
+          PATIENTS {
+            int id PK
+            text name
+            text phone
+          }
+          APPOINTMENTS {
+            int id PK
+            int doctor_id FK
+            int patient_id FK
+            timestamptz starts_at
+            text status
+          }
+      `, t('الميعاد هو جدول الربط بين الدكتور والمريض، وليه بيانات خاصة بيه (الوقت والحالة)', 'The appointment is the junction between doctor and patient, with its own data (time and status)')),
+    ]),
+    sec('ddl', t('الـ DDL والـ Constraints', 'DDL and constraints'), [
+      code('sql', `
+        CREATE TABLE specialties (
+          id   int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+          name text NOT NULL UNIQUE
+        );
+
+        CREATE TABLE doctors (
+          id           int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+          name         text NOT NULL,
+          specialty_id int  NOT NULL REFERENCES specialties(id)
+        );
+
+        CREATE TABLE patients (
+          id    int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+          name  text NOT NULL,
+          phone varchar(20) UNIQUE
+        );
+
+        CREATE TABLE appointments (
+          id         int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+          doctor_id  int NOT NULL REFERENCES doctors(id),
+          patient_id int NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+          starts_at  timestamptz NOT NULL,
+          status     text NOT NULL DEFAULT 'booked'
+                     CHECK (status IN ('booked', 'done', 'cancelled')),
+          created_at timestamptz NOT NULL DEFAULT now()
+        );
+
+        CREATE UNIQUE INDEX uq_doctor_slot
+          ON appointments (doctor_id, starts_at)
+          WHERE status <> 'cancelled';
+
+        CREATE INDEX idx_appt_patient_time ON appointments (patient_id, starts_at);
+      `, {
+        notes: [
+          [9, '`ON DELETE` مش محدد = RESTRICT: مينفعش تمسح تخصص فيه دكاترة.', 'No `ON DELETE` = RESTRICT: a specialty with doctors cannot be deleted.'],
+          [21, 'لو المريض طلب مسح بياناته (privacy) المواعيد بتتمسح معاه. قرار business لازم يتناقش.', 'If a patient requests erasure (privacy) their appointments go too. A business decision worth discussing.'],
+          ['24-25', 'الـ CHECK بيمنع حالة غلط زي `Booked` أو `canceled` من أي كود.', 'The CHECK blocks invalid states like `Booked` or `canceled` from any code path.'],
+          ['29-31', '**partial unique index**: مينفعش ميعادين نشطين لنفس الدكتور في نفس اللحظة، بس الميعاد الملغي مش بيحجز المكان.', 'A **partial unique index**: no two active appointments for the same doctor at the same instant, while a cancelled one frees the slot.'],
+          [33, 'بيخدم query \"الميعاد الجاي لكل مريض\".', 'Serves the \"next appointment per patient\" query.'],
+        ],
+      }),
+      info(
+        "الـ partial index (`WHERE ...`) موجود في PostgreSQL و SQLite. في MySQL الحل إنك تعمل generated column بتبقى NULL للمواعيد الملغية وتحط عليه unique، لأن الـ NULLs مش بتتعارض في unique index.",
+        "Partial indexes (`WHERE ...`) exist in PostgreSQL and SQLite. In MySQL, create a generated column that is NULL for cancelled appointments and put a unique index on it, since NULLs never conflict in a unique index.",
+      ),
+      code('sql', `
+        INSERT INTO specialties (name) VALUES ('Cardiology'), ('Dermatology'), ('Pediatrics');
+        INSERT INTO doctors (name, specialty_id) VALUES
+          ('Dr. Hala', 1), ('Dr. Tamer', 2), ('Dr. Yasmin', 3), ('Dr. Sherif', 1);
+        INSERT INTO patients (name, phone) VALUES
+          ('Ahmed', '0100'), ('Mona', '0101'), ('Karim', '0102'), ('Sara', '0103');
+        INSERT INTO appointments (doctor_id, patient_id, starts_at, status) VALUES
+          (1, 1, '2026-12-01 10:00+02', 'done'),
+          (1, 2, '2026-12-01 10:30+02', 'done'),
+          (2, 3, '2026-12-01 11:00+02', 'cancelled'),
+          (3, 4, '2026-12-02 09:00+02', 'booked'),
+          (1, 3, '2026-12-02 10:00+02', 'booked'),
+          (3, 1, '2026-12-02 09:30+02', 'booked');
+      `, { title: t('الداتا التجريبية', 'Sample data') }),
+    ]),
+    sec('queries', t('Queries التقارير', 'Reporting queries'), [
+      h('1. عدد المواعيد النشطة لكل دكتور (حتى اللي ملوش)', '1. Active appointments per doctor (including none)'),
+      code('sql', `
+        SELECT d.name, COUNT(a.id) AS appointments
+        FROM doctors d
+        LEFT JOIN appointments a
+               ON a.doctor_id = d.id AND a.status <> 'cancelled'
+        GROUP BY d.id, d.name
+        ORDER BY appointments DESC, d.name;
+      `, {
+        notes: [
+          [4, 'شرط الحالة في الـ ON. لو حطيته في WHERE، د. تامر ود. شريف هيختفوا.', 'The status filter lives in ON. Put it in WHERE and Dr. Tamer and Dr. Sherif disappear.'],
+          [1, '`COUNT(a.id)` مش `COUNT(*)`: عشان الدكتور اللي ملوش مواعيد يطلع 0 مش 1.', '`COUNT(a.id)`, not `COUNT(*)`, so a doctor with no appointments shows 0 rather than 1.'],
+        ],
+        output: `
+          name       | appointments
+          -----------+-------------
+          Dr. Hala   |            3
+          Dr. Yasmin |            2
+          Dr. Sherif |            0
+          Dr. Tamer  |            0
+        `,
+      }),
+      h('2. أكتر تخصص عليه ضغط', '2. The busiest specialty'),
+      code('sql', `
+        SELECT s.name AS specialty, COUNT(a.id) AS appointments
+        FROM specialties s
+        LEFT JOIN doctors d      ON d.specialty_id = s.id
+        LEFT JOIN appointments a ON a.doctor_id = d.id AND a.status <> 'cancelled'
+        GROUP BY s.id, s.name
+        ORDER BY appointments DESC;
+      `, {
+        output: `
+          specialty   | appointments
+          ------------+-------------
+          Cardiology  |            3
+          Pediatrics  |            2
+          Dermatology |            0
+        `,
+      }),
+      h('3. مرضى اتعالجوا عند أكتر من دكتور', '3. Patients seen by more than one doctor'),
+      code('sql', `
+        SELECT p.name, COUNT(DISTINCT a.doctor_id) AS doctors
+        FROM patients p
+        JOIN appointments a ON a.patient_id = p.id
+        WHERE a.status <> 'cancelled'
+        GROUP BY p.id, p.name
+        HAVING COUNT(DISTINCT a.doctor_id) > 1;
+      `, {
+        notes: [[6, 'كريم عنده ميعادين بس واحد ملغي، فبيتحسب له دكتور واحد.', 'Karim has two appointments but one is cancelled, so he counts one doctor.']],
+        output: `
+          name  | doctors
+          ------+--------
+          Ahmed |       2
+        `,
+      }),
+      h('4. الميعاد الجاي لكل مريض', '4. Each patient\'s next appointment'),
+      code('sql', `
+        WITH upcoming AS (
+          SELECT a.patient_id, a.starts_at, d.name AS doctor,
+                 ROW_NUMBER() OVER (PARTITION BY a.patient_id ORDER BY a.starts_at) AS rn
+          FROM appointments a
+          JOIN doctors d ON d.id = a.doctor_id
+          WHERE a.status = 'booked' AND a.starts_at > '2026-12-01 23:59+02'
+        )
+        SELECT p.name, u.starts_at, u.doctor
+        FROM patients p
+        LEFT JOIN upcoming u ON u.patient_id = p.id AND u.rn = 1
+        ORDER BY p.name;
+      `, {
+        notes: [[6, 'في الحقيقة هتكتب `now()`؛ هنا ثابتين الوقت عشان النتيجة تبقى ثابتة.', 'In reality you would write `now()`; here the time is fixed so the output is deterministic.']],
+        output: `
+          name  | starts_at              | doctor
+          ------+------------------------+-----------
+          Ahmed | 2026-12-02 09:30+02    | Dr. Yasmin
+          Karim | 2026-12-02 10:00+02    | Dr. Hala
+          Mona  | NULL                   | NULL
+          Sara  | 2026-12-02 09:00+02    | Dr. Yasmin
+        `,
+      }),
+    ]),
+    sec('double-booking', t('منع الحجز المزدوج بجد', 'Truly preventing double booking'), [
+      p(
+        "الـ unique index على `(doctor_id, starts_at)` بيمنع ميعادين بيبدأوا في **نفس اللحظة**. بس لو المواعيد بمدد مختلفة (كشف 30 دقيقة واستشارة 15) ممكن ميعاد 10:00–10:30 وميعاد 10:15–10:30 يتداخلوا والـ unique مش هيحس. الحل في PostgreSQL: **exclusion constraint** على range زمني.",
+        "A unique index on `(doctor_id, starts_at)` blocks two appointments starting at **the same instant**. With variable durations (30-minute exams, 15-minute consultations), 10:00–10:30 and 10:15–10:30 overlap and the unique index does not notice. PostgreSQL's answer: an **exclusion constraint** on a time range.",
+      ),
+      code('sql', `
+        CREATE EXTENSION IF NOT EXISTS btree_gist;
+
+        ALTER TABLE appointments ADD COLUMN ends_at timestamptz;
+        UPDATE appointments SET ends_at = starts_at + INTERVAL '30 minutes';
+        ALTER TABLE appointments ALTER COLUMN ends_at SET NOT NULL;
+
+        ALTER TABLE appointments ADD CONSTRAINT no_overlap
+          EXCLUDE USING gist (
+            doctor_id WITH =,
+            tstzrange(starts_at, ends_at) WITH &&
+          ) WHERE (status <> 'cancelled');
+
+        INSERT INTO appointments (doctor_id, patient_id, starts_at, ends_at)
+        VALUES (1, 4, '2026-12-02 10:15+02', '2026-12-02 10:30+02');
+      `, {
+        notes: [
+          [1, '`btree_gist` بيخلي الـ GiST index يقبل مقارنة `=` على int.', '`btree_gist` lets a GiST index handle `=` on an int.'],
+          ['9-10', 'مينفعش صفين لنفس الدكتور (`=`) والـ ranges بتاعتهم بتتقاطع (`&&`).', 'No two rows with the same doctor (`=`) whose ranges overlap (`&&`).'],
+          [14, 'ده بيتقاطع مع ميعاد د. هالة 10:00–10:30 فبيترفض.', 'This overlaps Dr. Hala\'s 10:00–10:30 slot and is rejected.'],
+        ],
+        output: `
+          ERROR:  conflicting key value violates exclusion constraint "no_overlap"
+          DETAIL: Key (doctor_id, tstzrange(starts_at, ends_at))=(1, ["2026-12-02 10:15+02","2026-12-02 10:30+02"))
+                  conflicts with existing key (1, ["2026-12-02 10:00+02","2026-12-02 10:30+02")).
+        `,
+      }),
+      mistake(
+        "إنك تعمل الفحص في الكود بس: `SELECT` تتأكد إن الميعاد فاضي وبعدين `INSERT`. طلبين في نفس الملي ثانية هيعدوا الاتنين من الـ SELECT ويتحجزوا. الـ constraint في الداتابيز هو الحماية الوحيدة المضمونة ضد الـ race condition.",
+        "Checking only in code: `SELECT` to confirm the slot is free, then `INSERT`. Two requests in the same millisecond both pass the SELECT and both book. A database constraint is the only guaranteed protection against this race.",
+      ),
+      best(
+        "الكود يعمل الفحص عشان يدي رسالة لطيفة للمستخدم، والداتابيز تعمل الـ constraint عشان الصحة. ولما الـ INSERT يفشل بـ unique/exclusion violation (كود `23505` أو `23P01`) حوّله لـ HTTP 409 Conflict.",
+        "Let code check to give users a friendly message, and let the database enforce correctness. When the INSERT fails with a unique/exclusion violation (code `23505` or `23P01`), map it to HTTP 409 Conflict.",
+      ),
+    ]),
+    sec('review', t('مراجعة التصميم', 'Design review checklist'), [
+      table(
+        [t('السؤال', 'Question'), t('القرار هنا', 'Decision here')],
+        [t('كل جدول ليه PK؟', 'Does every table have a PK?'), t('أيوه، identity', 'Yes, identity columns')],
+        [t('كل علاقة ليها FK و index؟', 'Every relationship has an FK and an index?'), t('FKs موجودة؛ `(doctor_id, starts_at)` و `(patient_id, starts_at)` مغطيين', 'FKs present; `(doctor_id, starts_at)` and `(patient_id, starts_at)` covered')],
+        [t('قواعد الـ business في constraints؟', 'Business rules as constraints?'), t('CHECK للحالة، exclusion للتداخل', 'CHECK for status, exclusion for overlap')],
+        [t('الوقت بـ timezone؟', 'Times with time zone?'), t('timestamptz دايماً', 'Always timestamptz')],
+        [t('حذف البيانات؟', 'Deletion behaviour?'), t('RESTRICT للدكاترة، CASCADE لبيانات المريض', 'RESTRICT for doctors, CASCADE for patient data')],
+        [t('في 3NF؟', 'In 3NF?'), t('أيوه؛ اسم التخصص مش متكرر في doctors', 'Yes; specialty name is not repeated in doctors')],
+      ),
+      tip(
+        "قبل ما تكتب أي DDL، اكتب الـ 5 queries الأهم اللي التطبيق هيعملها. الـ indexes والـ denormalization بيتحددوا من الـ queries مش من الـ entities.",
+        "Before writing DDL, write the 5 most important queries the app will run. Indexes and denormalization are driven by queries, not by entities.",
+      ),
+    ]),
+  ],
+  quiz: [
+    {
+      q: t('ليه `COUNT(a.id)` مش `COUNT(*)` في تقرير المواعيد لكل دكتور؟', 'Why `COUNT(a.id)` rather than `COUNT(*)` in the appointments-per-doctor report?'),
+      options: [t('أسرع', 'Faster'), t('عشان الدكتور اللي ملوش مواعيد يطلع 0', 'So a doctor without appointments shows 0'), t('عشان الـ DISTINCT', 'For DISTINCT'), t('مفيش فرق', 'No difference')],
+      answer: 1,
+      explanation: t('مع LEFT JOIN الدكتور من غير مواعيد بيطلع صف واحد فيه NULLs؛ `COUNT(*)` يعده 1.', 'With a LEFT JOIN a doctor without appointments yields one row of NULLs; `COUNT(*)` counts it as 1.'),
+      difficulty: 'intermediate',
+    },
+    {
+      q: t('إيه اللي بيمنع ميعادين متداخلين بمدد مختلفة؟', 'What prevents overlapping appointments of different durations?'),
+      options: [t('UNIQUE (doctor_id, starts_at)', 'UNIQUE (doctor_id, starts_at)'), t('Exclusion constraint على tstzrange', 'An exclusion constraint on tstzrange'), t('CHECK', 'A CHECK'), t('FK', 'A FK')],
+      answer: 1,
+      explanation: t('الـ unique بيقارن قيم متساوية بس، مش تداخل فترات.', 'Unique compares equal values only, not overlapping intervals.'),
+      difficulty: 'advanced',
+    },
+    {
+      q: t('ليه فحص التوفر في الكود لوحده مش كفاية؟', 'Why is an availability check in code alone insufficient?'),
+      options: [t('بطيء', 'Too slow'), t('Race condition بين الـ SELECT والـ INSERT', 'A race between SELECT and INSERT'), t('الـ ORM مش بيدعمه', 'ORMs do not support it'), t('بيحتاج trigger', 'It needs a trigger')],
+      answer: 1,
+      explanation: t('طلبين متزامنين ممكن يعدوا الفحص الاتنين.', 'Two concurrent requests can both pass the check.'),
+      difficulty: 'intermediate',
+    },
+  ],
+  exercises: [
+    {
+      title: t('صمم نظام مكتبة', 'Design a library system'),
+      difficulty: 'advanced',
+      requirements: [
+        t('كتب ليها مؤلفين (كتاب ممكن يبقى ليه أكتر من مؤلف)، ونسخ فعلية من كل كتاب، وأعضاء بيستعيروا نسخ.', 'Books with authors (a book can have several), physical copies of each book, and members who borrow copies.'),
+        t('النسخة متتعارش لاتنين في نفس الوقت، والعضو ميستعيرش أكتر من 3 نسخ مفتوحة.', 'A copy cannot be on loan to two members at once, and a member may hold at most 3 open loans.'),
+        t('اكتب query بتجيب الكتب المتأخرة (due_at فات ولسه مترجعتش) مع اسم العضو وعدد أيام التأخير.', 'Write a query listing overdue loans (past due_at and not returned) with member name and days overdue.'),
+      ],
+      hints: [
+        t('`book_authors` جدول ربط. `copies` منفصل عن `books`.', '`book_authors` is a junction table. `copies` is separate from `books`.'),
+        t('partial unique index على `loans(copy_id) WHERE returned_at IS NULL`.', 'A partial unique index on `loans(copy_id) WHERE returned_at IS NULL`.'),
+      ],
+      solution: {
+        lang: 'sql',
+        code: `CREATE TABLE books   (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, title text NOT NULL, isbn char(13) UNIQUE);
+CREATE TABLE authors (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL);
+CREATE TABLE book_authors (
+  book_id   int REFERENCES books(id)   ON DELETE CASCADE,
+  author_id int REFERENCES authors(id) ON DELETE CASCADE,
+  PRIMARY KEY (book_id, author_id)
+);
+CREATE TABLE copies  (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, book_id int NOT NULL REFERENCES books(id), barcode text UNIQUE NOT NULL);
+CREATE TABLE members (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL);
+CREATE TABLE loans (
+  id          int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  copy_id     int NOT NULL REFERENCES copies(id),
+  member_id   int NOT NULL REFERENCES members(id),
+  loaned_at   timestamptz NOT NULL DEFAULT now(),
+  due_at      timestamptz NOT NULL,
+  returned_at timestamptz,
+  CHECK (due_at > loaned_at)
+);
+CREATE UNIQUE INDEX uq_copy_open_loan ON loans (copy_id) WHERE returned_at IS NULL;
+CREATE INDEX idx_loans_member_open ON loans (member_id) WHERE returned_at IS NULL;
+
+-- Max 3 open loans: enforce in a transaction that locks the member row
+-- BEGIN; SELECT 1 FROM members WHERE id = $1 FOR UPDATE;
+--        SELECT COUNT(*) FROM loans WHERE member_id = $1 AND returned_at IS NULL;  -- must be < 3
+--        INSERT INTO loans ...; COMMIT;
+
+-- Overdue report
+SELECT m.name, b.title, l.due_at,
+       (now()::date - l.due_at::date) AS days_overdue
+FROM loans l
+JOIN members m ON m.id = l.member_id
+JOIN copies  c ON c.id = l.copy_id
+JOIN books   b ON b.id = c.book_id
+WHERE l.returned_at IS NULL AND l.due_at < now()
+ORDER BY days_overdue DESC;`,
+      },
+      explanation: t(
+        'فصل `books` عن `copies` بيخلي بيانات الكتاب متتكررش لكل نسخة (3NF). الـ partial unique index بيضمن إعارة مفتوحة واحدة للنسخة. حد الـ 3 إعارات قاعدة على مجموعة صفوف، فمينفعش CHECK؛ بنعملها بـ lock على صف العضو جوه transaction عشان طلبين متزامنين ميعدوش الحد.',
+        'Separating `books` from `copies` avoids repeating book data per copy (3NF). The partial unique index guarantees one open loan per copy. The 3-loan limit spans multiple rows, so a CHECK cannot express it; we lock the member row inside a transaction so concurrent requests cannot exceed it.',
+      ),
+    },
+  ],
+  interview: [
+    {
+      q: t('صمم schema لحجز مواعيد وازاي تمنع الحجز المزدوج؟', 'Design a booking schema. How do you prevent double booking?'),
+      a: t(
+        'جداول للمورد (دكتور/أوضة)، العميل، والحجز بـ FK للاتنين ووقت بداية ونهاية وحالة. المنع على مستوى الداتابيز: لو slots ثابتة، partial unique index على `(resource_id, starts_at)` للحجوزات النشطة. لو مدد متغيرة، exclusion constraint بـ `tstzrange && ` في PostgreSQL، أو في MySQL lock على صف المورد بـ `FOR UPDATE` وفحص التداخل جوه نفس الـ transaction. والـ API بترجع 409 عند التعارض.',
+        'Tables for the resource (doctor/room), the customer and the booking with FKs to both, start/end times and status. Enforce in the database: with fixed slots, a partial unique index on `(resource_id, starts_at)` for active bookings; with variable durations, a PostgreSQL exclusion constraint with `tstzrange &&`, or in MySQL a `FOR UPDATE` lock on the resource row plus an overlap check in the same transaction. The API returns 409 on conflict.',
+      ),
+      level: 'advanced',
+      kind: 'system-design',
+      followUps: [t('إزاي تعمل hold مؤقت للميعاد 10 دقايق لحد ما المريض يدفع؟', 'How would you hold a slot for 10 minutes until payment?')],
+    },
+    {
+      q: t('شرط الفلترة في LEFT JOIN يتحط في ON ولا WHERE؟', 'Does a filter on a LEFT JOIN go in ON or WHERE?'),
+      a: t(
+        'لو الشرط على الجدول اليمين وعايز تحتفظ بصفوف الشمال اللي ملهاش match، يتحط في ON. لو حطيته في WHERE، الصفوف اللي فيها NULL هتتفلتر والـ LEFT JOIN هيتصرف كـ INNER JOIN.',
+        'If the condition is on the right-hand table and you want to keep unmatched left rows, it goes in ON. In WHERE, the NULL-extended rows get filtered out and the LEFT JOIN behaves like an INNER JOIN.',
+      ),
+      level: 'junior',
+      kind: 'concept',
+    },
+  ],
+  related: ['sql-joins', 'sql-ddl-constraints', 'sql-ctes-window-functions', 'db-basics-er-design', 'db-design-relational-modeling'],
+  realWorld: [
+    t('Vezeeta و Calendly وأنظمة حجز الفنادق والملاعب كلها بتواجه مشكلة الحجز المزدوج دي بالظبط.', 'Vezeeta, Calendly, hotel and sports-court booking systems all face exactly this double-booking problem.'),
+    t('أنظمة المكتبات والـ rentals بتستخدم partial unique indexes للإعارات المفتوحة.', 'Library and rental systems use partial unique indexes for open loans.'),
+  ],
+};
+
+const lessons: Lesson[] = [ctesWindows, mysqlVsPostgres, workshop];
 export default lessons;

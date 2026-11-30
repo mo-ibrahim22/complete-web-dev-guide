@@ -294,7 +294,7 @@ const architecturePatterns: Lesson = {
       answer: 0, explanation: t("الـ generic CRUD repository بيكرر Eloquent من غير abstraction حقيقي.", "A generic CRUD repository duplicates Eloquent without a real abstraction."), difficulty: 'intermediate' },
     { q: t("إضافة payment provider جديد من غير ما تعدل كود موجود ده تطبيق لـ؟", "Adding a payment provider without editing existing code applies which principle?"),
       options: ['Single Responsibility', 'Open/Closed', 'Liskov', 'Interface Segregation'],
-      answer: 1, explanation: t("open for extension, closed for modification.", "Open for extension, closed for modification."), difficulty: 'beginner' },
+      answer: 1, explanation: t("مفتوح للإضافة ومقفول للتعديل (open for extension, closed for modification).", "Open for extension, closed for modification."), difficulty: 'beginner' },
     { q: t("في modular monolith، الـ Ordering module محتاج سعر منتج. الطريقة الصح؟", "In a modular monolith, Ordering needs a product price. The right way?"),
       options: [t("`Product::find()` مباشرة", "`Product::find()` directly"), t("عن طريق contract بيعرضه الـ Catalog module", "Through a contract exposed by the Catalog module"), t("raw SQL", "Raw SQL"), t("نسخ جدول المنتجات", "Copy the products table")],
       answer: 1, explanation: t("الـ contract هو الـ public API للـ module ويحافظ على الحدود.", "The contract is the module's public API and keeps boundaries intact."), difficulty: 'advanced' },
@@ -383,5 +383,337 @@ it('refunds a paid order', function () {
   ],
 };
 
-const lessons: Lesson[] = [architecturePatterns];
+const testing: Lesson = {
+  id: 'laravel-testing',
+  title: t("الـ Testing في Laravel: Pest و PHPUnit و Factories و Mocking", "Testing in Laravel: Pest, PHPUnit, Factories and Mocking"),
+  summary: t("تكتب unit و feature tests بـ Pest أو PHPUnit، تجهز البيانات بـ factories، تعزل الـ DB بـ `RefreshDatabase`، وتستخدم الـ fakes والـ mocks عشان tests سريعة ومضمونة.", "Write unit and feature tests with Pest or PHPUnit, prepare data with factories, isolate the DB with `RefreshDatabase`, and use fakes and mocks for fast, reliable tests."),
+  difficulty: 'intermediate',
+  minutes: 25,
+  group: G,
+  prerequisites: ['laravel-migrations-seeders', 'laravel-api-resources', 'laravel-architecture-patterns'],
+  objectives: [
+    t("تفرق بين unit و feature tests في Laravel وتعرف تكتب كل نوع", "Distinguish unit from feature tests in Laravel and write both"),
+    t("تكتب Pest tests بـ `expect` و datasets و hooks", "Write Pest tests with `expect`, datasets and hooks"),
+    t("تستخدم factories بـ states و relationships و sequences", "Use factories with states, relationships and sequences"),
+    t("تختبر APIs: status، JSON structure، auth، validation errors، DB state", "Test APIs: status, JSON structure, auth, validation errors and DB state"),
+    t("تعزل الـ side effects بـ fakes (`Queue`, `Event`, `Http`) و mocks", "Isolate side effects with fakes (`Queue`, `Event`, `Http`) and mocks"),
+  ],
+  sections: [
+    sec('setup', t("الـ Setup: Pest ولا PHPUnit؟", "Setup: Pest or PHPUnit?"), [
+      p("Laravel بييجي جاهز للـ testing: فولدر `tests/Unit` و `tests/Feature`، ملف `phpunit.xml` بيظبط environment للـ tests، و `php artisan test`. الـ installer بيسألك Pest ولا PHPUnit. **Pest** مبني فوق PHPUnit بـ syntax أقصر (`it()`, `expect()`)، والاتنين بيستخدموا نفس الـ Laravel helpers. هنكتب بـ Pest ونوري المقابل بـ PHPUnit. (مفاهيم الـ testing العامة في [[testing]].)",
+        "Laravel ships ready for testing: `tests/Unit` and `tests/Feature`, a `phpunit.xml` configuring the test environment, and `php artisan test`. The installer asks Pest or PHPUnit. **Pest** is built on PHPUnit with shorter syntax (`it()`, `expect()`), and both use the same Laravel helpers. We will write Pest and show the PHPUnit equivalent. (General testing concepts are in [[testing]].)"),
+      code('xml', `
+        <!-- phpunit.xml (excerpt) -->
+        <php>
+            <env name="APP_ENV" value="testing"/>
+            <env name="DB_CONNECTION" value="sqlite"/>
+            <env name="DB_DATABASE" value=":memory:"/>
+            <env name="CACHE_STORE" value="array"/>
+            <env name="QUEUE_CONNECTION" value="sync"/>
+            <env name="MAIL_MAILER" value="array"/>
+            <env name="BCRYPT_ROUNDS" value="4"/>
+        </php>
+      `, {
+        notes: [
+          [4, "SQLite in-memory سريع جداً. لو بتستخدم features خاصة بـ MySQL/Postgres (JSON operators، full-text) اختبر على نفس الـ DB engine بتاع الـ production.", "In-memory SQLite is very fast. If you use MySQL/Postgres-specific features (JSON operators, full-text), test on the production DB engine."],
+          [9, "تقليل الـ bcrypt rounds بيسرّع الـ tests اللي بتعمل users كتير.", "Lowering bcrypt rounds speeds up tests that create many users."],
+        ],
+      }),
+      code('bash', `
+        php artisan test                       # all tests, pretty output
+        php artisan test --filter=OrderTest    # one file / test
+        php artisan test --parallel            # split across CPU cores
+        php artisan test --coverage --min=80   # fails below 80% (needs Xdebug or PCOV)
+        php artisan make:test PlaceOrderTest --pest
+        php artisan make:test PriceCalculatorTest --unit --pest
+      `),
+      table(
+        [t("النوع", "Type"), t("بيختبر", "Tests"), t("سرعة", "Speed"), t("مثال", "Example")],
+        ['Unit', t("class واحد معزول، من غير framework/DB", "One isolated class, no framework/DB"), t("ملي ثواني", "Milliseconds"), '`PriceCalculator`'],
+        ['Feature', t("HTTP request كامل: routing → middleware → DB → response", "A full HTTP request: routing → middleware → DB → response"), t("أبطأ شوية", "Slower"), '`POST /api/orders`'],
+        ['Database', t("queries و scopes و relationships على DB حقيقية", "Queries, scopes and relationships on a real DB"), t("متوسط", "Medium"), '`Product::available()`'],
+        ['Browser / E2E', t("UI حقيقي (Dusk أو Playwright)", "A real UI (Dusk or Playwright)"), t("بطيء", "Slow"), t("سيناريو checkout", "Checkout scenario")],
+      ),
+    ]),
+    sec('factories', t("الـ Factories: بيانات واقعية بسطر واحد", "Factories: realistic data in one line"), [
+      p("الـ factory بيعرف شكل model \"عادي\" بـ Faker، والـ **states** بتعرف variations (`paid`, `admin`). الـ relationships بتتعمل بـ `has` و `for`. (الـ factories اتعرفت في [[laravel-migrations-seeders]].)",
+        "A factory defines a \"normal\" model with Faker, and **states** define variations (`paid`, `admin`). Relationships are built with `has` and `for`. (Factories were introduced in [[laravel-migrations-seeders]].)"),
+      code('php', `
+        <?php
+        class OrderFactory extends Factory
+        {
+            public function definition(): array
+            {
+                return [
+                    'user_id' => User::factory(),
+                    'number'  => fake()->unique()->numerify('ORD-######'),
+                    'status'  => OrderStatus::Pending,
+                    'total_cents' => fake()->numberBetween(1000, 50000),
+                ];
+            }
+
+            public function paid(): static
+            {
+                return $this->state(fn () => ['status' => OrderStatus::Paid, 'paid_at' => now()]);
+            }
+        }
+
+        // usage
+        $order  = Order::factory()->paid()->create();
+        $orders = Order::factory()->count(3)->for($user)->has(OrderItem::factory()->count(2), 'items')->create();
+        $mixed  = Order::factory()->count(4)->sequence(['status' => OrderStatus::Paid], ['status' => OrderStatus::Pending])->create();
+        $draft  = Order::factory()->make();       // not saved
+      `, {
+        notes: [
+          [7, "`User::factory()` كقيمة: بيعمل user جديد بس لو ما ادتش `user_id`.", "`User::factory()` as a value: creates a user only when no `user_id` is given."],
+          [23, "`for` = belongsTo، `has` = hasMany.", "`for` = belongsTo, `has` = hasMany."],
+          [24, "`sequence` بيبدّل القيم بين الـ records.", "`sequence` alternates values between records."],
+        ],
+      }),
+    ]),
+    sec('feature', t("Feature tests للـ API", "Feature tests for an API"), [
+      p("الـ feature test بيبعت request حقيقي للـ app (من غير server) ويتأكد من كل حاجة: الـ status، الـ JSON، والـ DB. `RefreshDatabase` بيعمل migrate مرة واحدة ويلف كل test في transaction بيترجع — فكل test بيبدأ نضيف.",
+        "A feature test sends a real request into the app (without a server) and checks everything: status, JSON and DB. `RefreshDatabase` migrates once and wraps each test in a rolled-back transaction, so every test starts clean."),
+      code('php', `
+        <?php
+        // tests/Pest.php
+        pest()->extend(Tests\\TestCase::class)->use(Illuminate\\Foundation\\Testing\\RefreshDatabase::class)->in('Feature');
+
+        // tests/Feature/PlaceOrderTest.php
+        use Laravel\\Sanctum\\Sanctum;
+
+        beforeEach(function () {
+            $this->user = User::factory()->create();
+            $this->product = Product::factory()->create(['price_cents' => 2500, 'stock' => 10]);
+        });
+
+        it('places an order', function () {
+            Sanctum::actingAs($this->user);
+
+            $this->postJson('/api/orders', ['items' => [['product_id' => $this->product->id, 'qty' => 2]]])
+                ->assertCreated()
+                ->assertJsonPath('data.total_cents', 5000)
+                ->assertJsonStructure(['data' => ['id', 'number', 'status', 'items' => [['product_id', 'qty']]]]);
+
+            $this->assertDatabaseHas('orders', ['user_id' => $this->user->id, 'total_cents' => 5000]);
+            expect($this->product->fresh()->stock)->toBe(8);
+        });
+
+        it('requires authentication', function () {
+            $this->postJson('/api/orders', [])->assertUnauthorized();
+        });
+
+        it('validates the payload', function (array $payload, string $field) {
+            Sanctum::actingAs($this->user);
+            $this->postJson('/api/orders', $payload)->assertUnprocessable()->assertJsonValidationErrors($field);
+        })->with([
+            'no items'      => [[], 'items'],
+            'zero qty'      => [['items' => [['product_id' => 1, 'qty' => 0]]], 'items.0.qty'],
+            'missing product' => [['items' => [['product_id' => 999, 'qty' => 1]]], 'items.0.product_id'],
+        ]);
+
+        it('forbids viewing another user order', function () {
+            $other = Order::factory()->create();
+            Sanctum::actingAs($this->user);
+            $this->getJson("/api/orders/{$other->id}")->assertForbidden();
+        });
+      `, {
+        notes: [
+          [3, "بيطبق الـ TestCase و RefreshDatabase على كل الـ Feature tests مرة واحدة.", "Applies TestCase and RefreshDatabase to all Feature tests at once."],
+          [14, "`Sanctum::actingAs` بيعمل authenticate من غير token حقيقي. للـ session auth استخدم `$this->actingAs($user)`.", "`Sanctum::actingAs` authenticates without a real token. For session auth use `$this->actingAs($user)`."],
+          [29, "dataset: نفس الـ test بيتنفذ 3 مرات بمدخلات مختلفة.", "A dataset: the same test runs 3 times with different input."],
+          [38, "اختبار الـ authorization (403) مهم زي الـ happy path بالظبط — شوف [[laravel-authorization]].", "Testing authorization (403) is as important as the happy path — see [[laravel-authorization]]."],
+        ],
+      }),
+      code('php', `
+        <?php
+        // the same test in PHPUnit style
+        class PlaceOrderTest extends TestCase
+        {
+            use RefreshDatabase;
+
+            public function test_it_places_an_order(): void
+            {
+                $user = User::factory()->create();
+                $product = Product::factory()->create(['price_cents' => 2500, 'stock' => 10]);
+
+                $this->actingAs($user, 'sanctum')
+                    ->postJson('/api/orders', ['items' => [['product_id' => $product->id, 'qty' => 2]]])
+                    ->assertCreated();
+
+                $this->assertSame(8, $product->fresh()->stock);
+            }
+        }
+      `),
+      tip("أهم الـ assertions: `assertOk/Created/NoContent/Unauthorized/Forbidden/NotFound/Unprocessable`، `assertJsonPath`، `assertJsonCount`، `assertJsonMissingPath`، `assertDatabaseHas/Missing/Count`، `assertSoftDeleted`، `assertModelMissing`.",
+        "Key assertions: `assertOk/Created/NoContent/Unauthorized/Forbidden/NotFound/Unprocessable`, `assertJsonPath`, `assertJsonCount`, `assertJsonMissingPath`, `assertDatabaseHas/Missing/Count`, `assertSoftDeleted`, `assertModelMissing`."),
+    ]),
+    sec('fakes-mocks', t("الـ Fakes والـ Mocks", "Fakes and mocks"), [
+      p("الـ test لازم يبقى deterministic: ما يبعتش إيميلات، ما يكلمش APIs، وما يستناش queues. Laravel بيدي **fakes** جاهزة للـ facades، وللـ classes بتاعتك تستخدم **mocks** (Mockery) أو fake class تكتبه وتربطه في الـ container.",
+        "Tests must be deterministic: no real emails, no API calls, no waiting on queues. Laravel provides ready **fakes** for facades; for your own classes use **mocks** (Mockery) or a fake class bound in the container."),
+      code('php', `
+        <?php
+        it('dispatches side effects after placing an order', function () {
+            Queue::fake();
+            Event::fake([OrderPlaced::class]);     // fake only this event; model events still fire
+            Http::fake(['payments.test/*' => Http::response(['id' => 'ch_1', 'status' => 'succeeded'])]);
+
+            Sanctum::actingAs($user = User::factory()->create());
+            $this->postJson('/api/orders', validOrderPayload())->assertCreated();
+
+            Event::assertDispatched(OrderPlaced::class, fn ($e) => $e->order->user_id === $user->id);
+            Queue::assertPushed(GenerateInvoicePdf::class);
+            Http::assertSentCount(1);
+        });
+
+        it('handles a declined card', function () {
+            $this->mock(PaymentGateway::class, function ($mock) {
+                $mock->shouldReceive('charge')->once()->andThrow(new CardDeclined('insufficient_funds'));
+            });
+
+            Sanctum::actingAs(User::factory()->create());
+            $this->postJson('/api/orders', validOrderPayload())
+                ->assertStatus(402)
+                ->assertJsonPath('message', 'Your card was declined.');
+
+            $this->assertDatabaseCount('orders', 0);
+        });
+
+        it('expires unpaid orders after 30 minutes', function () {
+            $order = Order::factory()->create(['status' => OrderStatus::Pending]);
+            $this->travel(31)->minutes();
+            $this->artisan('orders:expire')->assertSuccessful();
+            expect($order->fresh()->status)->toBe(OrderStatus::Expired);
+        });
+      `, {
+        notes: [
+          [4, "`Event::fake()` من غير list بيوقف كل الـ events — بما فيها model events اللي ممكن الـ logic بتاعك محتاجها.", "`Event::fake()` with no list stops all events — including model events your logic may rely on."],
+          [15, "`$this->mock` بيعمل Mockery mock ويربطه في الـ container؛ أي حد يطلب `PaymentGateway` هياخده.", "`$this->mock` creates a Mockery mock and binds it in the container; anyone resolving `PaymentGateway` gets it."],
+          [24, "الـ transaction اترجع: مفيش أوردر نص مكتمل.", "The transaction rolled back: no half-created order."],
+          [29, "`travel` بيحرك الوقت (Carbon) من غير sleep.", "`travel` moves time (Carbon) without sleeping."],
+        ],
+      }),
+      table(
+        [t("الـ Fake", "Fake"), t("بيمنع", "Prevents"), t("Assertion مثال", "Example assertion")],
+        ['`Queue::fake()`', t("تنفيذ الـ jobs", "Running jobs"), '`Queue::assertPushed(Job::class)`'],
+        ['`Bus::fake()`', t("jobs و chains و batches", "Jobs, chains, batches"), '`Bus::assertChained([...])`'],
+        ['`Event::fake()`', t("الـ listeners", "Listeners"), '`Event::assertDispatched(E::class)`'],
+        ['`Mail::fake()`', t("الإيميلات", "Emails"), '`Mail::assertQueued(M::class)`'],
+        ['`Notification::fake()`', t("الـ notifications", "Notifications"), '`Notification::assertSentTo($u, N::class)`'],
+        ['`Http::fake()`', t("الـ HTTP calls", "HTTP calls"), '`Http::assertSent(fn ($r) => ...)`'],
+        ['`Storage::fake()`', t("الكتابة على disk حقيقي", "Writing to a real disk"), '`Storage::disk()->assertExists($p)`'],
+      ),
+      mistake("تعمل mock لكل حاجة لحد ما الـ test يختبر الـ mocks نفسها. اعمل mock للحدود الخارجية بس (payment، HTTP، الوقت) وخلي الـ DB والـ logic بتاعك حقيقيين.",
+        "Mocking everything until the test only tests the mocks. Mock external boundaries only (payments, HTTP, time) and keep your DB and logic real."),
+    ]),
+    sec('unit', t("Unit tests للـ domain logic", "Unit tests for domain logic"), [
+      p("الـ logic النقي (حساب أسعار، قواعد خصم، state machine) يتختبر unit من غير DB — بيبقى سريع جداً وبيغطي الـ edge cases كلها. ده سبب تاني لفصل الـ logic في classes (زي ما عملنا في [[laravel-architecture-patterns]]).",
+        "Pure logic (pricing, discount rules, a state machine) is unit tested without a DB — very fast and covering every edge case. Another reason to extract logic into classes (as in [[laravel-architecture-patterns]])."),
+      code('php', `
+        <?php
+        // tests/Unit/DiscountTest.php — no Laravel boot, no DB
+        it('applies a percentage coupon capped at the maximum', function (int $subtotal, int $expected) {
+            $coupon = new PercentageCoupon(percent: 20, maxDiscountCents: 3000);
+            expect($coupon->discountFor($subtotal))->toBe($expected);
+        })->with([
+            'small cart' => [10000, 2000],
+            'capped'     => [50000, 3000],
+            'zero'       => [0, 0],
+        ]);
+
+        it('rejects invalid percentages', function () {
+            new PercentageCoupon(percent: 120, maxDiscountCents: 0);
+        })->throws(InvalidArgumentException::class);
+      `),
+      best("اختبر السلوك مش الـ implementation: \"الأوردر بيتعمل والمخزون يقل\" أحسن من \"الـ method دي اتنادت مرتين\". الـ tests اللي بتختبر السلوك بتعيش مع الـ refactoring.",
+        "Test behaviour, not implementation: \"the order is created and stock decreases\" beats \"this method was called twice\". Behaviour tests survive refactoring."),
+      ul(
+        ["شغّل الـ tests في CI على كل PR (GitHub Actions) بنفس نوع الـ DB بتاع الـ production.", "Run tests in CI on every PR (GitHub Actions) with the production DB type."],
+        ["كل bug بيتصلح ييجي معاه test بيفشل قبل الإصلاح.", "Every bug fix comes with a test that failed before the fix."],
+        ["الـ coverage مؤشر مش هدف: 100% من غير assertions مفيدة مالوش قيمة.", "Coverage is an indicator, not a goal: 100% without meaningful assertions is worthless."],
+      ),
+    ]),
+  ],
+  quiz: [
+    { q: t("`RefreshDatabase` بيعمل إيه؟", "What does `RefreshDatabase` do?"),
+      options: [t("بيمسح الـ DB بعد كل test بـ DROP", "Drops the DB after each test"), t("بيعمل migrate مرة ويلف كل test في transaction بيترجع", "Migrates once and wraps each test in a rolled-back transaction"), t("بيعمل seed للـ production", "Seeds production"), t("بيعمل cache للـ queries", "Caches queries")],
+      answer: 1, explanation: t("ده بيخلي الـ tests معزولة وسريعة.", "That keeps tests isolated and fast."), difficulty: 'intermediate' },
+    { q: t("`Event::fake()` من غير arguments ممكن يكسر test ليه؟", "Why can `Event::fake()` without arguments break a test?"),
+      options: [t("بيبطّأ", "It is slow"), t("بيوقف model events و observers اللي الـ logic معتمد عليها", "It stops model events and observers the logic depends on"), t("مش مدعوم في Pest", "Unsupported in Pest"), t("بيبعت events حقيقية", "It sends real events")],
+      answer: 1, explanation: t("حدد الـ events اللي عايز تعملها fake.", "List the events you want to fake."), difficulty: 'advanced' },
+    { q: t("`Order::factory()->for($user)->has(OrderItem::factory()->count(2), 'items')` بيعمل إيه؟", "What does `Order::factory()->for($user)->has(OrderItem::factory()->count(2), 'items')` do?"),
+      options: [t("أوردر لـ user جديد", "An order for a new user"), t("أوردر للـ user ده فيه 2 items", "An order for this user with 2 items"), t("2 أوردر", "Two orders"), t("error", "An error")],
+      answer: 1, explanation: t("`for` = belongsTo و `has` = hasMany.", "`for` = belongsTo and `has` = hasMany."), difficulty: 'beginner' },
+    { q: t("عايز تختبر إن الأوردر بيتلغي بعد 30 دقيقة. أحسن طريقة؟", "You want to test that an order expires after 30 minutes. Best approach?"),
+      options: [t("`sleep(1800)`", "`sleep(1800)`"), t("`$this->travel(31)->minutes()`", "`$this->travel(31)->minutes()`"), t("تعدل ساعة السيستم", "Change the system clock"), t("ما تختبروش", "Do not test it")],
+      answer: 1, explanation: t("الـ time travel بيحرك Carbon من غير انتظار.", "Time travel moves Carbon without waiting."), difficulty: 'intermediate' },
+  ],
+  exercises: [
+    {
+      title: t("Test suite لـ endpoint التعليقات", "A test suite for a comments endpoint"), difficulty: 'intermediate',
+      requirements: [
+        t("`POST /api/posts/{post}/comments` لازم auth، body من 3 لـ 1000 حرف", "`POST /api/posts/{post}/comments` requires auth; body 3–1000 chars"),
+        t("اختبر: نجاح (201 + DB)، 401، validation بـ dataset، و إن notification اتبعتت لصاحب البوست", "Test: success (201 + DB), 401, validation via a dataset, and that the post author is notified"),
+        t("ما يتبعتش notification لو صاحب البوست هو اللي علّق", "No notification when the author comments on their own post"),
+      ],
+      solution: { lang: 'php', code: `<?php
+beforeEach(function () {
+    Notification::fake();
+    $this->author = User::factory()->create();
+    $this->post = Post::factory()->for($this->author, 'author')->create();
+});
+
+it('creates a comment and notifies the author', function () {
+    Sanctum::actingAs($commenter = User::factory()->create());
+
+    $this->postJson("/api/posts/{$this->post->id}/comments", ['body' => 'Great post!'])
+        ->assertCreated()
+        ->assertJsonPath('data.body', 'Great post!')
+        ->assertJsonPath('data.author.id', $commenter->id);
+
+    $this->assertDatabaseHas('comments', ['post_id' => $this->post->id, 'user_id' => $commenter->id]);
+    Notification::assertSentTo($this->author, NewComment::class);
+});
+
+it('does not notify when the author comments', function () {
+    Sanctum::actingAs($this->author);
+    $this->postJson("/api/posts/{$this->post->id}/comments", ['body' => 'Thanks all'])->assertCreated();
+    Notification::assertNothingSent();
+});
+
+it('requires auth', function () {
+    $this->postJson("/api/posts/{$this->post->id}/comments", ['body' => 'Hello'])->assertUnauthorized();
+});
+
+it('validates the body', function (mixed $body) {
+    Sanctum::actingAs(User::factory()->create());
+    $this->postJson("/api/posts/{$this->post->id}/comments", ['body' => $body])
+        ->assertUnprocessable()->assertJsonValidationErrors('body');
+})->with(['empty' => [''], 'too short' => ['hi'], 'too long' => [str_repeat('a', 1001)], 'not string' => [[1, 2]]]);` },
+      explanation: t("`beforeEach` بيجهز البيانات المشتركة، الـ dataset بيغطي الـ edge cases في test واحد، و `Notification::fake` بيسمح نتأكد من الإرسال وعدمه.", "`beforeEach` prepares shared data, the dataset covers edge cases in one test, and `Notification::fake` lets us assert both sending and not sending."),
+    },
+  ],
+  interview: [
+    { q: t("إيه الفرق بين unit test و feature test في Laravel؟", "What is the difference between a unit test and a feature test in Laravel?"),
+      a: t("الـ unit test بيختبر class معزول من غير ما الـ framework يقوم أو DB — سريع ومناسب للـ domain logic. الـ feature test بيبعت HTTP request للـ app كله (routing، middleware، validation، DB، response) ويتأكد من النتيجة — بيدي ثقة أعلى إن الـ endpoint شغال.",
+        "A unit test exercises an isolated class without booting the framework or a DB — fast and suited to domain logic. A feature test sends an HTTP request through the whole app (routing, middleware, validation, DB, response) and asserts the outcome — giving higher confidence the endpoint works."),
+      level: 'junior', kind: 'concept' },
+    { q: t("إمتى تستخدم fake وإمتى mock؟", "When do you use a fake versus a mock?"),
+      a: t("الـ fake implementation شغالة بس مبسطة بتسجل اللي حصل (`Mail::fake`)، وبتعمل assertions بعد التنفيذ. الـ mock بتحدد expectations قبل التنفيذ (`shouldReceive('charge')->once()`) ومناسب لما عايز تتحكم في الرد (exception مثلاً). الاتنين للحدود الخارجية بس.",
+        "A fake is a working simplified implementation that records what happened (`Mail::fake`), with assertions afterwards. A mock sets expectations before execution (`shouldReceive('charge')->once()`) and suits controlling responses (an exception, say). Both belong at external boundaries only."),
+      level: 'mid', kind: 'concept' },
+    { q: t("الـ test suite بقى بياخد 15 دقيقة. هتعمل إيه؟", "Your test suite now takes 15 minutes. What do you do?"),
+      a: t("`--parallel`، `BCRYPT_ROUNDS=4`، `LazilyRefreshDatabase` أو schema dump بدل migrations كتير، fake لكل الـ I/O الخارجي، تحويل tests للـ logic النقي لـ unit tests، إزالة `sleep`، وتقسيم الـ CI لـ shards. وبقيس الأبطأ بـ `--profile`.",
+        "`--parallel`, `BCRYPT_ROUNDS=4`, `LazilyRefreshDatabase` or a schema dump instead of many migrations, faking all external I/O, moving pure-logic tests to unit tests, removing `sleep`, and sharding CI. I find the slowest with `--profile`."),
+      level: 'advanced', kind: 'scenario' },
+  ],
+  related: ['laravel-architecture-patterns', 'laravel-migrations-seeders', 'laravel-authorization', 'testing', 'laravel-project-auth-api'],
+  realWorld: [
+    t("CI بيمنع merge أي PR الـ tests بتاعته فاشلة", "CI blocking merges of PRs with failing tests"),
+    t("test لكل endpoint بيغطي 200 و 401 و 403 و 422", "A test per endpoint covering 200, 401, 403 and 422"),
+    t("اختبار integration مع بوابة دفع بـ `Http::fake`", "Testing a payment-gateway integration with `Http::fake`"),
+  ],
+};
+
+const lessons: Lesson[] = [architecturePatterns, testing];
 export default lessons;

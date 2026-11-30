@@ -842,6 +842,439 @@ var_dump($stay->days(), $stay->overlaps($other)); // int(4) bool(true)`,
       t('مكتبة `brick/money` كلها immutable value objects بنفس فكرة `Money` هنا.', 'The `brick/money` library is built entirely from immutable value objects like the `Money` here.'),
     ],
   },
+
+  // ─────────────────────────────────────────────── php-oop-inheritance-polymorphism
+  {
+    id: 'php-oop-inheritance-polymorphism',
+    title: t('الـ Inheritance والـ Polymorphism', 'Inheritance and Polymorphism'),
+    summary: t(
+      'إزاي class ترث من class تانية بـ `extends`، الـ overriding و `parent::` و `final` و `#[\\Override]`، قواعد الـ type variance، والـ polymorphism اللي بيخلي كود واحد يشتغل مع أنواع كتير.',
+      'How a class extends another with `extends`, overriding, `parent::`, `final` and `#[\\Override]`, type-variance rules, and polymorphism that lets one piece of code work with many types.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 20,
+    group: pillars,
+    prerequisites: ['php-oop-encapsulation'],
+    objectives: [
+      t('تستخدم `extends` و `parent::__construct` و method overriding صح', 'Use `extends`, `parent::__construct` and method overriding correctly'),
+      t('تفهم `final` و `#[\\Override]` وليه مهمين', 'Understand `final` and `#[\\Override]` and why they matter'),
+      t('تفهم الـ covariance والـ contravariance في الـ signatures', 'Understand covariance and contravariance in signatures'),
+      t('تكتب كود polymorphic بيعتمد على الـ abstraction مش على `if/instanceof`', 'Write polymorphic code that depends on abstractions rather than `if/instanceof` chains'),
+      t('تعرف إمتى الـ composition أحسن من الـ inheritance', 'Know when composition beats inheritance'),
+    ],
+    sections: [
+      sec('extends', t('الـ extends والـ parent', 'extends and parent'), [
+        p(
+          "الـ inheritance علاقة **\"is-a\"**: `SavingsAccount` *هو* `Account`. الـ child بيورث كل الـ `public` والـ `protected` members، ويقدر يضيف members جديدة أو يعمل **override** لـ methods موجودة. PHP بتدعم single inheritance بس (class واحدة تورث من parent واحد)، والـ traits بتسد جزء من الفجوة دي.",
+          'Inheritance is an **"is-a"** relationship: a `SavingsAccount` *is an* `Account`. The child inherits every `public` and `protected` member, may add new members, and may **override** existing methods. PHP supports single inheritance only (one parent per class); traits fill part of that gap.',
+        ),
+        code('php', `
+          <?php
+          declare(strict_types=1);
+
+          class Account
+          {
+              public function __construct(
+                  protected string $owner,
+                  protected int $balance = 0,
+              ) {}
+
+              public function withdraw(int $amount): void
+              {
+                  if ($amount > $this->balance) {
+                      throw new DomainException('Insufficient funds');
+                  }
+                  $this->balance -= $amount;
+              }
+
+              public function balance(): int { return $this->balance; }
+          }
+
+          class SavingsAccount extends Account
+          {
+              public function __construct(
+                  string $owner,
+                  int $balance,
+                  private float $rate,
+              ) {
+                  parent::__construct($owner, $balance);
+              }
+
+              public function addInterest(): void
+              {
+                  $this->balance += (int) round($this->balance * $this->rate);
+              }
+
+              #[\\Override]
+              public function withdraw(int $amount): void
+              {
+                  if ($amount > 5_000_00) {
+                      throw new DomainException('Savings limit: 5000 EGP per withdrawal');
+                  }
+                  parent::withdraw($amount);
+              }
+          }
+
+          $s = new SavingsAccount('Omar', 10_000_00, 0.02);
+          $s->addInterest();
+          $s->withdraw(1_000_00);
+          echo $s->balance(), PHP_EOL;
+          var_dump($s instanceof Account);
+        `, {
+          notes: [
+            [7, '`protected` عشان الـ child يقدر يوصلها — ده قرار design مقصود.', '`protected` so the child can reach it — a deliberate design decision.'],
+            [22, '`extends` = بيورث كل حاجة مش private.', '`extends` inherits everything that is not private.'],
+            [29, 'الـ parent constructor **مابيتناداش أوتوماتيك** لو الـ child عنده constructor — لازم تناديه بنفسك.', 'The parent constructor is **not called automatically** when the child defines one — call it yourself.'],
+            [37, '`#[\\Override]` (PHP 8.3+): لو الـ parent مافيهوش method بالاسم ده (typo أو اتمسحت)، PHP ترمي error.', '`#[\\Override]` (PHP 8.3+): if the parent has no such method (typo or removed), PHP raises an error.'],
+            [43, 'بنضيف قاعدة وبعدين نرجع للـ behavior الأصلي بـ `parent::`.', 'We add a rule, then delegate to the original behavior via `parent::`.'],
+          ],
+          output: `
+            920000
+            bool(true)
+          `,
+        }),
+        diagram(`
+          classDiagram
+            class Account {
+              #string owner
+              #int balance
+              +withdraw(int amount) void
+              +balance() int
+            }
+            class SavingsAccount {
+              -float rate
+              +addInterest() void
+              +withdraw(int amount) void
+            }
+            Account <|-- SavingsAccount
+        `, t('SavingsAccount بيورث من Account ويعمل override لـ withdraw', 'SavingsAccount extends Account and overrides withdraw')),
+      ]),
+      sec('final', t('الـ final ومنع الوراثة', 'final and preventing inheritance'), [
+        p(
+          "`final class` مايتورثش منها، و `final public function` مايتعملهاش override. ليه تمنع؟ لأن كل class قابلة للوراثة هي API إضافي لازم تحافظ عليه: أي حد عمل `extends` واعتمد على `protected` method هيتكسر لو غيرتها. معظم الـ libraries الحديثة بتخلي الـ classes `final` افتراضيا وتفتح extension عن طريق interfaces.",
+          '`final class` cannot be extended and `final public function` cannot be overridden. Why forbid it? Every extensible class is extra API you must keep stable: anyone who extended it and relied on a `protected` method breaks when you change it. Most modern libraries make classes `final` by default and offer extension through interfaces.',
+        ),
+        code('php', `
+          <?php
+          class PaymentGateway
+          {
+              final public function charge(int $amount): string
+              {
+                  $this->validate($amount);
+                  $id = $this->send($amount);
+                  $this->log($id);
+                  return $id;
+              }
+
+              protected function validate(int $amount): void
+              {
+                  if ($amount <= 0) throw new DomainException('Invalid amount');
+              }
+
+              protected function send(int $amount): string { return 'tx_' . bin2hex(random_bytes(4)); }
+              private function log(string $id): void { error_log("charged {$id}"); }
+          }
+
+          final class FawryGateway extends PaymentGateway
+          {
+              protected function send(int $amount): string { return 'fawry_' . $amount; }
+          }
+        `, {
+          notes: [
+            [4, '`charge` final: الترتيب (validate → send → log) ثابت ومحدش يقدر يتخطى الـ validation. ده الـ Template Method pattern.', '`charge` is final: the sequence (validate → send → log) is fixed and nobody can skip validation. This is the Template Method pattern.'],
+            [21, 'الـ subclass بتغير خطوة واحدة بس (`send`).', 'The subclass changes exactly one step (`send`).'],
+          ],
+        }),
+      ]),
+      sec('variance', t('قواعد الـ signature: LSP والـ variance', 'Signature rules: LSP and variance'), [
+        p(
+          "لما تعمل override، الـ child لازم يفضل **قابل للاستبدال** مكان الـ parent (Liskov Substitution Principle). PHP بتفرض جزء من ده على مستوى الـ types:",
+          'When overriding, the child must stay **substitutable** for the parent (the Liskov Substitution Principle). PHP enforces part of that at the type level:',
+        ),
+        ul(
+          ['**Return types covariant**: الـ child ممكن يرجع type أضيق (`Animal` → `Dog`).', '**Return types are covariant**: the child may return a narrower type (`Animal` → `Dog`).'],
+          ['**Parameter types contravariant**: الـ child ممكن يقبل type أوسع (`Dog` → `Animal`)، بس مش أضيق.', '**Parameter types are contravariant**: the child may accept a wider type (`Dog` → `Animal`), never a narrower one.'],
+          ['الـ visibility ممكن تتوسع (protected → public) بس ماتضيقش.', 'Visibility may widen (protected → public) but never narrow.'],
+          ['ممكن تضيف parameters جديدة لو ليها default value.', 'You may add new parameters only if they have default values.'],
+        ),
+        code('php', `
+          <?php
+          interface Shape {}
+          final class Circle implements Shape {}
+
+          class ShapeFactory
+          {
+              public function make(string $kind): Shape { return new Circle(); }
+          }
+
+          class CircleFactory extends ShapeFactory
+          {
+              public function make(string|int $kind, array $opts = []): Circle
+              {
+                  return new Circle();
+              }
+          }
+
+          class BrokenFactory extends ShapeFactory
+          {
+              public function make(int $kind): Shape { return new Circle(); }
+          }
+        `, {
+          notes: [
+            [12, 'مسموح: parameter أوسع (`string|int`)، parameter جديد بـ default، و return أضيق (`Circle`).', 'Allowed: a wider parameter (`string|int`), a new defaulted parameter, and a narrower return (`Circle`).'],
+            [20, 'ممنوع: `int` أضيق من `string` (مش أوسع) → Fatal error وقت تحميل الـ class.', 'Forbidden: `int` is not wider than `string` → fatal error when the class is loaded.'],
+          ],
+          output: 'PHP Fatal error:  Declaration of BrokenFactory::make(int $kind): Shape must be compatible with ShapeFactory::make(string $kind): Shape',
+        }),
+        warn(
+          "الـ type system مابيمسكش كل مخالفات LSP. مثال كلاسيكي: `Square extends Rectangle` و `setWidth()` بيغير الـ height كمان — الـ signatures سليمة بس أي كود متوقع rectangle هيتكسر. فكر في الـ **behavior** مش الـ types بس.",
+          'The type system does not catch every LSP violation. Classic case: `Square extends Rectangle` whose `setWidth()` also changes the height — signatures are fine, but any code expecting a rectangle breaks. Think about **behavior**, not just types.',
+        ),
+      ]),
+      sec('polymorphism', t('الـ Polymorphism', 'Polymorphism'), [
+        p(
+          "Polymorphism يعني \"أشكال كتير\": نفس الـ call (`$notifier->send()`) بيعمل حاجات مختلفة حسب نوع الـ object الحقيقي وقت التشغيل (dynamic dispatch). الكود اللي بينادي مش محتاج يعرف النوع — وده اللي بيخليك تضيف نوع جديد من غير ما تلمس الكود القديم (Open/Closed).",
+          'Polymorphism means "many forms": the same call (`$notifier->send()`) does different things depending on the object\'s real type at runtime (dynamic dispatch). The caller does not need to know the type — which lets you add a new type without touching old code (Open/Closed).',
+        ),
+        code('php', `
+          <?php
+          declare(strict_types=1);
+
+          // Without polymorphism: every new channel edits this function
+          function notifyOld(string $channel, string $to, string $msg): void
+          {
+              if ($channel === 'sms') { /* call SMS API */ }
+              elseif ($channel === 'email') { /* send mail */ }
+              elseif ($channel === 'whatsapp') { /* ... */ }
+          }
+
+          // With polymorphism
+          abstract class Notifier
+          {
+              abstract public function send(string $to, string $msg): void;
+
+              public function sendMany(array $recipients, string $msg): int
+              {
+                  foreach ($recipients as $r) {
+                      $this->send($r, $msg);
+                  }
+                  return count($recipients);
+              }
+          }
+
+          final class SmsNotifier extends Notifier
+          {
+              public function send(string $to, string $msg): void { echo "SMS to {$to}: {$msg}\\n"; }
+          }
+
+          final class EmailNotifier extends Notifier
+          {
+              public function send(string $to, string $msg): void { echo "Email to {$to}: {$msg}\\n"; }
+          }
+
+          /** @param Notifier[] $channels */
+          function broadcast(array $channels, string $msg): void
+          {
+              foreach ($channels as $ch) {
+                  $ch->sendMany(['user-1'], $msg);
+              }
+          }
+
+          broadcast([new SmsNotifier(), new EmailNotifier()], 'Your order shipped');
+        `, {
+          notes: [
+            [7, 'كل channel جديد = تعديل هنا + خطر تكسر الباقي.', 'Every new channel = an edit here + risk of breaking the others.'],
+            [15, 'abstract method: كل subclass لازم تنفذها (تفاصيل في [[php-oop-abstract-interfaces]]).', 'An abstract method: every subclass must implement it (details in [[php-oop-abstract-interfaces]]).'],
+            [20, '`$this->send` بيروح للـ implementation بتاعة الـ object الحقيقي.', '`$this->send` dispatches to the real object\'s implementation.'],
+            [41, '`broadcast` مايعرفش ولا يهمه النوع — WhatsApp بكرة = class جديدة بس.', '`broadcast` neither knows nor cares about the type — WhatsApp tomorrow is just a new class.'],
+          ],
+          output: `
+            SMS to user-1: Your order shipped
+            Email to user-1: Your order shipped
+          `,
+        }),
+        tip(
+          "لو لقيت نفسك بتكتب `if ($x instanceof A) ... elseif ($x instanceof B)` كتير، غالبا ده مكان polymorphism: انقل الـ behavior جوه الـ classes نفسها.",
+          'If you keep writing `if ($x instanceof A) ... elseif ($x instanceof B)`, that is usually a spot for polymorphism: move the behavior into the classes themselves.',
+        ),
+      ]),
+      sec('composition', t('Composition over inheritance', 'Composition over inheritance'), [
+        p(
+          "الـ inheritance أقوى ربط (coupling) ممكن بين classes: الـ child بيعتمد على تفاصيل الـ parent الداخلية. السلاسل العميقة (`A → B → C → D`) بتبقى هشة جدا (fragile base class). الـ composition (\"has-a\") غالبا أحسن: الـ object **عنده** dependency بيكلمها عن طريق interface.",
+          'Inheritance is the strongest coupling between classes: the child depends on the parent\'s internals. Deep chains (`A → B → C → D`) become very fragile (the fragile base class problem). Composition ("has-a") is usually better: the object **has** a dependency it talks to through an interface.',
+        ),
+        code('php', `
+          <?php
+          // Inheritance for reuse (fragile)
+          class CachedUserRepository extends MysqlUserRepository { /* overrides find() */ }
+
+          // Composition (flexible): wraps ANY repository
+          final class CachedUserRepository2 implements UserRepository
+          {
+              public function __construct(
+                  private UserRepository $inner,
+                  private CacheInterface $cache,
+              ) {}
+
+              public function find(int $id): ?User
+              {
+                  return $this->cache->remember("user:{$id}", 300, fn() => $this->inner->find($id));
+              }
+          }
+        `, {
+          notes: [
+            [3, 'مربوط بـ MySQL للأبد — مش هتقدر تعمل cache لـ Postgres repository.', 'Tied to MySQL forever — you cannot cache a Postgres repository.'],
+            [8, 'بياخد أي `UserRepository` — ده Decorator pattern.', 'Accepts any `UserRepository` — this is the Decorator pattern.'],
+          ],
+        }),
+        table(
+          ['', 'Inheritance', 'Composition'],
+          [t('العلاقة', 'Relationship'), 'is-a', 'has-a'],
+          [t('الربط', 'Coupling'), t('عالي — بتعتمد على الداخل', 'High — depends on internals'), t('قليل — عن طريق interface', 'Low — through an interface')],
+          [t('التغيير وقت التشغيل', 'Change at runtime'), t('لأ', 'No'), t('أيوه (حط implementation تانية)', 'Yes (inject another implementation)')],
+          [t('استخدمه لما', 'Use when'), t('علاقة is-a حقيقية وقليلة العمق', 'A true, shallow is-a relationship'), t('عايز تعيد استخدام behavior', 'You want to reuse behavior')],
+        ),
+        best(
+          "خلي الـ hierarchies ضحلة (مستوى أو اتنين)، الـ classes `final` إلا لو مصممة للوراثة، استخدم `#[\\Override]` على كل override، وفضّل الـ composition + interfaces لإعادة الاستخدام.",
+          'Keep hierarchies shallow (one or two levels), make classes `final` unless designed for extension, mark every override with `#[\\Override]`, and prefer composition plus interfaces for reuse.',
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('لو الـ child عنده `__construct`، الـ parent constructor بيتنادى إمتى؟', 'If the child defines `__construct`, when does the parent constructor run?'),
+        options: [t('أوتوماتيك قبل الـ child', 'Automatically before the child'), t('أوتوماتيك بعد الـ child', 'Automatically after the child'), t('بس لو ناديت `parent::__construct()`', 'Only if you call `parent::__construct()`'), t('أبدا', 'Never')],
+        answer: 2,
+        explanation: t('PHP مابتناديش الـ parent constructor ضمنيا.', 'PHP never calls the parent constructor implicitly.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('أنهي override مسموح لـ `function find(int $id): ?User`؟', 'Which override of `function find(int $id): ?User` is allowed?'),
+        options: [
+          '`function find(int $id): User`',
+          '`function find(string $id): ?User`',
+          '`function find(int $id, bool $x): ?User`',
+          '`protected function find(int $id): ?User`',
+        ],
+        answer: 0,
+        explanation: t('الـ return type بقى أضيق (covariant) — مسموح. الباقي يضيق الـ parameter أو يضيف required parameter أو يضيق الـ visibility.', 'Narrowing the return type (covariance) is allowed. The others narrow the parameter, add a required parameter, or narrow visibility.'),
+        difficulty: 'advanced',
+      },
+      {
+        q: t('`#[\\Override]` بيعمل إيه؟', 'What does `#[\\Override]` do?'),
+        options: [
+          t('بيخلي الـ method final', 'Makes the method final'),
+          t('error لو مفيش method في الـ parent بنفس الاسم', 'Errors if no parent method has that name'),
+          t('بينادي الـ parent أوتوماتيك', 'Calls the parent automatically'),
+          t('documentation بس', 'Documentation only'),
+        ],
+        answer: 1,
+        explanation: t('PHP 8.3+ بتتحقق منه وقت تحميل الـ class.', 'PHP 8.3+ checks it when the class is loaded.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('إيه أفضل علامة إنك محتاج polymorphism؟', 'What is the best sign you need polymorphism?'),
+        options: [
+          t('classes كتير', 'Many classes'),
+          t('سلسلة `if/elseif` على النوع بتكبر مع كل feature', 'A type-based `if/elseif` chain that grows with every feature'),
+          t('static methods', 'Static methods'),
+          t('arrays كبيرة', 'Large arrays'),
+        ],
+        answer: 1,
+        explanation: t('انقل كل فرع لـ class بتنفذ نفس الـ interface.', 'Move each branch into a class implementing the same interface.'),
+        difficulty: 'beginner',
+      },
+    ],
+    exercises: [
+      {
+        title: t('حساب الشحن بالـ polymorphism', 'Shipping cost with polymorphism'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('abstract class `ShippingMethod` فيها `abstract cost(int $weightGrams): int` و `final quote()` بترجع string منسقة', 'An abstract `ShippingMethod` with `abstract cost(int $weightGrams): int` and a `final quote()` returning a formatted string'),
+          t('3 implementations: `Standard` (30 جنيه + 5 لكل كيلو)، `Express` (ضعف الـ Standard)، `Pickup` (مجاني)', 'Three implementations: `Standard` (30 EGP + 5 per kg), `Express` (double Standard), `Pickup` (free)'),
+          t('`Express` يستخدم `parent::cost()` ويتعلم بـ `#[\\Override]`', '`Express` uses `parent::cost()` and is marked `#[\\Override]`'),
+        ],
+        solution: {
+          lang: 'php',
+          code: `<?php
+declare(strict_types=1);
+
+abstract class ShippingMethod
+{
+    abstract public function name(): string;
+    abstract public function cost(int $weightGrams): int;
+
+    final public function quote(int $weightGrams): string
+    {
+        return sprintf('%s: %d EGP', $this->name(), $this->cost($weightGrams));
+    }
+}
+
+class Standard extends ShippingMethod
+{
+    public function name(): string { return 'Standard'; }
+    public function cost(int $weightGrams): int
+    {
+        return 30 + 5 * (int) ceil($weightGrams / 1000);
+    }
+}
+
+final class Express extends Standard
+{
+    #[\\Override]
+    public function name(): string { return 'Express'; }
+
+    #[\\Override]
+    public function cost(int $weightGrams): int
+    {
+        return 2 * parent::cost($weightGrams);
+    }
+}
+
+final class Pickup extends ShippingMethod
+{
+    public function name(): string { return 'Pickup'; }
+    public function cost(int $weightGrams): int { return 0; }
+}
+
+foreach ([new Standard(), new Express(), new Pickup()] as $m) {
+    echo $m->quote(2500), PHP_EOL;
+}
+// Standard: 45 EGP / Express: 90 EGP / Pickup: 0 EGP`,
+        },
+        explanation: t(
+          'الـ `quote` final فالتنسيق موحد، وكل class مسؤولة عن الحساب بتاعها بس. إضافة طريقة شحن جديدة = class جديدة من غير ما تلمس الـ checkout.',
+          '`quote` is final so formatting is uniform, and each class owns only its own calculation. A new shipping method is a new class, with no change to checkout.',
+        ),
+      },
+    ],
+    interview: [
+      {
+        q: t('ليه ناس كتير بتقول "favor composition over inheritance"؟', 'Why do many people say "favor composition over inheritance"?'),
+        a: t(
+          'الـ inheritance بيربط الـ child بتفاصيل الـ parent (fragile base class)، ثابت وقت الـ compile، و PHP بتسمح بـ parent واحد بس. الـ composition بيعتمد على interface، تقدر تبدّل الـ implementation (تمرر fake في الـ tests مثلا)، وتجمع behaviors كتير (Decorator، Strategy). الـ inheritance لسه مناسب للعلاقات is-a الحقيقية والضحلة، أو Template Method.',
+          'Inheritance ties the child to the parent\'s internals (the fragile base class problem), is fixed at compile time, and PHP allows only one parent. Composition depends on an interface, lets you swap implementations (fakes in tests, for instance) and combine behaviors (Decorator, Strategy). Inheritance still fits genuine, shallow is-a relationships or Template Method.',
+        ),
+        level: 'mid',
+        kind: 'concept',
+        followUps: [t('اديني مثال من Laravel على composition.', 'Give a Laravel example of composition.')],
+      },
+      {
+        q: t('اشرح الـ covariance والـ contravariance في PHP بمثال.', 'Explain covariance and contravariance in PHP with an example.'),
+        a: t(
+          'الـ return types covariant: لو الـ parent بيرجع `Shape` الـ child ممكن يرجع `Circle`، لأن أي حد متوقع Shape هيتبسط بـ Circle. الـ parameters contravariant: لو الـ parent بيقبل `Circle` الـ child ممكن يقبل `Shape` (أوسع)، لأنه لازم يقبل كل اللي الـ parent بيقبله. العكس بيكسر الـ LSP و PHP بترمي fatal error.',
+          'Return types are covariant: if the parent returns `Shape`, the child may return `Circle`, since anyone expecting a Shape is happy with a Circle. Parameters are contravariant: if the parent accepts `Circle`, the child may accept `Shape` (wider), because it must accept everything the parent did. The reverse breaks LSP and PHP throws a fatal error.',
+        ),
+        level: 'advanced',
+        kind: 'concept',
+      },
+    ],
+    related: ['php-oop-abstract-interfaces', 'php-oop-solid', 'patterns', 'se-principles'],
+    realWorld: [
+      t('Laravel controllers بتعمل `extends Controller`، والـ Eloquent models بتعمل `extends Model` — inheritance من framework base class.', 'Laravel controllers `extend Controller` and Eloquent models `extend Model` — inheritance from a framework base class.'),
+      t('الـ payment gateways في المتاجر المصرية (Paymob، Fawry، Kashier) بتتعمل غالبا كـ implementations لنفس الـ interface عشان الـ checkout يفضل واحد.', 'Payment gateways in Egyptian stores (Paymob, Fawry, Kashier) are typically implementations of one interface so checkout stays the same.'),
+    ],
+  },
 ];
 
 export default lessons;

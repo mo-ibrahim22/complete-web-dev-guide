@@ -3,7 +3,7 @@ import rxjsObservables from './lessons/rxjs-observables';
 import rxjsSubjects from './lessons/rxjs-subjects';
 import rxjsOperators from './lessons/rxjs-operators';
 import rxjsFlattening from './lessons/rxjs-flattening';
-// PENDING (not written yet): ./lessons/rxjs-subscriptions
+import rxjsSubscriptions from './lessons/rxjs-subscriptions';
 // PENDING (not written yet): ./lessons/rxjs-interop
 import rxjsCombination from './lessons/rxjs-combination';
 import rxjsErrors from './lessons/rxjs-errors';
@@ -15,4 +15,5 @@ export const rxjsLessons: Lesson[] = [
   rxjsFlattening,
   rxjsCombination,
   rxjsErrors,
+  rxjsSubscriptions,
 ];

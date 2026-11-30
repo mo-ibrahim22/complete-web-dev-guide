@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { CheckCircle2, ChevronDown, Circle, History, Search, ChevronsDownUp, ChevronsUpDown } from 'lucide-react';
 import { groupedLessons, lessonById, lessonsOf, moduleById, stages } from '../../content';
@@ -12,7 +12,7 @@ import { ProgressRing } from '../common/ProgressRing';
 const EXPANDED_KEY = 'cwdg:sidebar-expanded';
 
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
-  const { tr, L, num } = useT();
+  const { tr, L, num, lang } = useT();
   const { completed, recent } = useApp();
   const progress = useProgress();
   const location = useLocation();
@@ -32,12 +32,72 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
 
   useEffect(() => writeJSON(EXPANDED_KEY, [...expanded]), [expanded]);
 
-  // Scroll the active lesson into view in the sidebar.
+  // Scrolling is scoped to this sidebar's own scroll area (the desktop sidebar and the
+  // mobile drawer are separate instances) and never moves the page itself.
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const scrollToEl = (el: Element | null | undefined, mode: 'nearest' | 'start') => {
+    const box = scrollRef.current;
+    if (!box || !el) return;
+    const top = el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+    const bottom = top + el.getBoundingClientRect().height;
+    if (mode === 'start') box.scrollTo({ top: Math.max(0, top - 8) });
+    else if (top < box.scrollTop) box.scrollTo({ top: Math.max(0, top - 8) });
+    else if (bottom > box.scrollTop + box.clientHeight) box.scrollTo({ top: bottom - box.clientHeight + 8 });
+  };
+
+  // Reveal the active lesson only when the lesson changes (or the sidebar mounts) —
+  // not when the user expands or collapses another module, which must not yank the
+  // scroll position back to the current lesson.
+  const pendingLesson = useRef<string | undefined>(activeLessonId);
+  const pendingModule = useRef<string | undefined>(undefined);
+  const lastLesson = useRef(activeLessonId);
+  if (lastLesson.current !== activeLessonId) {
+    lastLesson.current = activeLessonId;
+    pendingLesson.current = activeLessonId;
+  }
+
   useEffect(() => {
-    if (!activeLessonId) return;
-    const el = document.querySelector(`[data-side-lesson="${CSS.escape(activeLessonId)}"]`);
-    el?.scrollIntoView({ block: 'nearest' });
-  }, [activeLessonId, expanded]);
+    const box = scrollRef.current;
+    if (!box) return;
+    if (pendingModule.current) {
+      const id = pendingModule.current;
+      pendingModule.current = undefined;
+      scrollToEl(box.querySelector(`[data-side-module="${CSS.escape(id)}"]`), 'start');
+      return;
+    }
+    if (pendingLesson.current) {
+      const el = box.querySelector(`[data-side-lesson="${CSS.escape(pendingLesson.current)}"]`);
+      if (el) {
+        pendingLesson.current = undefined;
+        scrollToEl(el, 'nearest');
+      }
+    }
+  });
+
+  // Switching language re-wraps every title (different heights), so keep the item that
+  // was at the top of the sidebar anchored at the same spot instead of keeping a raw scrollTop.
+  const lastLang = useRef(lang);
+  const langAnchor = useRef<{ key: string; offset: number } | null>(null);
+  if (lastLang.current !== lang) {
+    lastLang.current = lang;
+    const box = scrollRef.current;
+    if (box) {
+      const top = box.getBoundingClientRect().top;
+      const first = [...box.querySelectorAll<HTMLElement>('[data-side-lesson], [data-side-module]')].find((el) => el.getBoundingClientRect().bottom > top);
+      if (first) {
+        const key = first.dataset.sideLesson ? `[data-side-lesson="${CSS.escape(first.dataset.sideLesson)}"]` : `[data-side-module="${CSS.escape(first.dataset.sideModule!)}"]`;
+        langAnchor.current = { key, offset: first.getBoundingClientRect().top - top };
+      }
+    }
+  }
+  useLayoutEffect(() => {
+    const box = scrollRef.current;
+    const a = langAnchor.current;
+    if (!box || !a) return;
+    langAnchor.current = null;
+    const el = box.querySelector(a.key);
+    if (el) box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - a.offset;
+  }, [lang]);
 
   const toggle = (id: string) =>
     setExpanded((prev) => {
@@ -46,6 +106,15 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       else next.add(id);
       return next;
     });
+
+  // Opening a module keeps that module in view (its header at the top of the sidebar).
+  const toggleModule = (id: string) => {
+    if (!expanded.has(id)) {
+      pendingModule.current = id;
+      pendingLesson.current = undefined;
+    }
+    toggle(id);
+  };
 
   const q = filter.trim().toLowerCase();
   const matches = useMemo(() => {
@@ -87,7 +156,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto overscroll-contain px-2 py-3">
+      <div ref={scrollRef} className="flex-1 overflow-y-auto overscroll-contain px-2 py-3">
         {stages.map((stage) => {
           const stageOpen = !!matches || expanded.has(stage.id);
           const visibleModules = stage.moduleIds.filter((mid) => !matches || lessonsOf(mid).some((l) => matches.has(l.id)));
@@ -113,11 +182,11 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                   const ratio = progress.module(mid);
                   const groups = groupedLessons(mid);
                   return (
-                    <div key={mid} className="mt-0.5">
+                    <div key={mid} data-side-module={mid} className="mt-0.5">
                       <div className={`flex items-center rounded-lg ${activeModuleId === mid ? 'bg-sunk' : ''}`}>
                         <button
                           type="button"
-                          onClick={() => toggle(mid)}
+                          onClick={() => toggleModule(mid)}
                           aria-expanded={open}
                           className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-start text-sm hover:bg-sunk"
                         >

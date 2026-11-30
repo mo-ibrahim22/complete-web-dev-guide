@@ -1,5 +1,5 @@
 import type { Lesson } from '../../types';
+import reactSuspenseErrors from './lessons/suspense-errors';
 
-// Placeholder — content is being authored.
-export const lessons: Lesson[] = [];
+export const lessons: Lesson[] = [reactSuspenseErrors];
 export default lessons;

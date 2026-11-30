@@ -235,6 +235,256 @@ export const CurrentUser = createParamDecorator(
       t('الـ live coding غالباً: اكتب guard أو custom decorator أو صلّح "can\'t resolve dependencies".', 'Live coding is often: write a guard or custom decorator, or fix a "can\'t resolve dependencies" error.'),
     ],
   },
+  // ───────────────────────────────────────────────────────────── 2. Pipeline, validation, data
+  {
+    id: 'nestjs-interview-pipeline-data',
+    title: t('أسئلة Interview: الـ Request Pipeline والـ Validation والـ Databases', 'Interview Questions: Request Pipeline, Validation and Databases'),
+    summary: t(
+      'Middleware vs guards vs interceptors vs pipes vs filters، ترتيب التنفيذ، DTOs و ValidationPipe، و TypeORM و Prisma و Mongoose — الأسئلة اللي بتتسأل فعلاً مع إجابات و code.',
+      'Middleware vs guards vs interceptors vs pipes vs filters, execution order, DTOs and ValidationPipe, and TypeORM, Prisma and Mongoose — the questions actually asked, with answers and code.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 22,
+    group: G,
+    prerequisites: ['nestjs-request-pipeline', 'nestjs-dtos-validationpipe', 'nestjs-typeorm'],
+    objectives: [
+      t('ترسم ترتيب الـ pipeline من الذاكرة وتبرر كل خطوة', 'Draw the pipeline order from memory and justify each step'),
+      t('تختار الـ building block الصح لأي requirement', 'Pick the right building block for any requirement'),
+      t('تجاوب على أسئلة الـ N+1 والـ transactions والـ ORM choice', 'Answer questions on N+1, transactions and ORM choice'),
+    ],
+    sections: [
+      sec('order', t('الترتيب اللي لازم تحفظه', 'The order you must know by heart'), [
+        diagram(`
+          flowchart LR
+            R["Request"] --> M["Middleware"]
+            M --> G["Guards"]
+            G --> I1["Interceptors before"]
+            I1 --> P["Pipes"]
+            P --> H["Handler"]
+            H --> I2["Interceptors after"]
+            I2 --> S["Response"]
+            G -. "throw" .-> F["Exception filters"]
+            P -. "throw" .-> F
+            H -. "throw" .-> F
+            F --> S
+        `),
+        p(
+          "جوه كل نوع: global ← controller ← method. الـ interceptors بتلف زي البصلة: أول واحد يدخل هو آخر واحد يخرج. والـ filters عكس: الـ method-level filter بيتجرّب الأول.",
+          "Within each kind: global → controller → method. Interceptors wrap like an onion: the first in is the last out. Filters are the reverse: the method-level filter is tried first.",
+        ),
+      ]),
+      sec('which-one', t('أنهي واحد أستخدم؟', 'Which one do I use?'), [
+        table(
+          [t('Requirement', 'Requirement'), t('الأداة', 'Tool'), t('ليه', 'Why')],
+          [t('Helmet، CORS، request id، raw body', 'Helmet, CORS, request id, raw body'), 'Middleware', t('قبل الـ routing ومش محتاج يعرف الـ handler', 'Before routing; does not need the handler')],
+          [t('الـ user ده يدخل؟', 'May this user enter?'), 'Guard', t('عنده ExecutionContext ويقرا `@Roles` metadata', 'Has ExecutionContext and reads `@Roles` metadata')],
+          [t('تحويل/تحقق من input', 'Transform/validate input'), 'Pipe', t('بيشتغل على argument واحد', 'Operates on a single argument')],
+          [t('Logging للـ timing، تغليف الـ response، cache، timeout', 'Timing logs, response wrapping, cache, timeout'), 'Interceptor', t('قبل وبعد الـ handler عن طريق RxJS', 'Before and after the handler via RxJS')],
+          [t('شكل موحد للـ errors', 'Uniform error shape'), 'Exception filter', t('بيمسك أي exception', 'Catches any exception')],
+        ),
+        code('typescript', `
+          @Injectable()
+          export class TimeoutInterceptor implements NestInterceptor {
+            intercept(ctx: ExecutionContext, next: CallHandler) {
+              const started = Date.now();
+              return next.handle().pipe(
+                timeout(5000),
+                catchError((e) => throwError(() => (e instanceof TimeoutError ? new RequestTimeoutException() : e))),
+                tap(() => this.log.debug(\`\${ctx.getClass().name}.\${ctx.getHandler().name} \${Date.now() - started}ms\`)),
+              );
+            }
+            private readonly log = new Logger('Timing');
+          }
+        `, {
+          notes: [
+            [5, '`next.handle()` هو الـ handler كـ Observable — اللي قبله "before"، واللي في الـ pipe "after".', '`next.handle()` is the handler as an Observable — code before it is "before", operators in the pipe are "after".'],
+          ],
+        }),
+        mistake(
+          "إنك تعمل auth check في middleware. الـ middleware مايعرفش الـ handler فمايقدرش يقرا `@Public()` أو `@Roles()`، ومش بيشتغل في WebSockets و microservices.",
+          "Doing auth checks in middleware. Middleware does not know the handler, so it cannot read `@Public()` or `@Roles()`, and it does not run for WebSockets and microservices.",
+        ),
+      ]),
+      sec('data', t('نقاط الـ Data layer', 'Data-layer talking points'), [
+        table(
+          [t('', ''), 'TypeORM', 'Prisma', 'Mongoose'],
+          [t('الـ Model', 'Model'), t('Entities بـ decorators', 'Decorated entities'), t('`schema.prisma` + generated client', '`schema.prisma` + generated client'), t('Schemas بـ `@Schema/@Prop`', 'Schemas with `@Schema/@Prop`')],
+          [t('Type safety', 'Type safety'), t('متوسطة (relations ممكن تبقى undefined)', 'Medium (relations may be undefined)'), t('عالية جداً (types حسب الـ `select`/`include`)', 'Very high (types follow `select`/`include`)'), t('متوسطة', 'Medium')],
+          [t('Transactions', 'Transactions'), t('`dataSource.transaction(em => ...)`', '`dataSource.transaction(em => ...)`'), t('`$transaction([...])` أو interactive', '`$transaction([...])` or interactive'), t('`session.withTransaction` (replica set)', '`session.withTransaction` (replica set)')],
+          [t('Migrations', 'Migrations'), t('generate من الـ entities', 'Generated from entities'), t('`prisma migrate`', '`prisma migrate`'), t('مفيش schema migrations رسمية', 'No formal schema migrations')],
+        ),
+        best(
+          "في أي سؤال DB قول كلمتين: **indexes** و **N+1**. والـ `synchronize: true` في production = red flag فوري.",
+          "In any DB question, say two words: **indexes** and **N+1**. And `synchronize: true` in production is an instant red flag.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('Guard رجّع `false`. الـ response؟', 'A guard returns `false`. The response?'),
+        options: ['401 Unauthorized', '403 Forbidden', '400 Bad Request', '404 Not Found'],
+        answer: 1,
+        explanation: t('`false` بيعمل `ForbiddenException` تلقائياً. لو عايز 401 ارمي `UnauthorizedException` بنفسك.', '`false` throws `ForbiddenException` automatically. For a 401, throw `UnauthorizedException` yourself.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('`whitelist: true` في الـ ValidationPipe بيعمل إيه؟', 'What does `whitelist: true` in ValidationPipe do?'),
+        options: [t('بيرفض الـ request لو فيه حقل زيادة', 'Rejects the request on extra fields'), t('بيشيل الحقول اللي مالهاش decorators', 'Strips properties without decorators'), t('بيحوّل الـ types', 'Converts types'), t('بيعمل cache', 'Caches')],
+        answer: 1,
+        explanation: t('الرفض هو `forbidNonWhitelisted: true`. التحويل `transform: true`.', 'Rejecting is `forbidNonWhitelisted: true`. Converting is `transform: true`.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('Interceptor متسجّل global و interceptor على الـ method. مين بيشوف الـ response الأخير؟', 'A global interceptor and a method interceptor. Which sees the response last?'),
+        options: [t('الـ method', 'The method one'), t('الـ global', 'The global one'), t('مع بعض', 'Both at once'), t('حسب الـ adapter', 'Depends on the adapter')],
+        answer: 1,
+        explanation: t('الـ global دخل الأول فهو آخر واحد بيخرج (onion).', 'The global one entered first, so it exits last (onion).'),
+        difficulty: 'advanced',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Response envelope interceptor', 'Response envelope interceptor'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('غلّف أي response في `{ data, meta: { requestId, durationMs } }`', 'Wrap every response in `{ data, meta: { requestId, durationMs } }`'),
+          t('استثني الـ handlers اللي عليها `@RawResponse()`', 'Skip handlers marked with `@RawResponse()`'),
+        ],
+        solution: {
+          lang: 'typescript',
+          code: `export const RawResponse = Reflector.createDecorator<boolean>({ transform: () => true });
+
+@Injectable()
+export class EnvelopeInterceptor implements NestInterceptor {
+  constructor(private readonly reflector: Reflector) {}
+  intercept(ctx: ExecutionContext, next: CallHandler) {
+    if (this.reflector.get(RawResponse, ctx.getHandler())) return next.handle();
+    const start = Date.now();
+    const req = ctx.switchToHttp().getRequest();
+    return next.handle().pipe(
+      map((data) => ({ data, meta: { requestId: req.id, durationMs: Date.now() - start } })),
+    );
+  }
+}`,
+        },
+        explanation: t('الـ metadata + Reflector هي الطريقة القياسية لـ opt-out من سلوك global.', 'Metadata + Reflector is the standard way to opt out of global behaviour.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('اشرح ترتيب تنفيذ الـ request pipeline في Nest.', 'Explain the execution order of the Nest request pipeline.'),
+        a: t('Middleware ← Guards ← Interceptors (before) ← Pipes ← Handler ← Interceptors (after) ← Response. أي exception في أي مرحلة بعد الـ middleware بتروح للـ exception filters. جوه كل نوع: global ثم controller ثم method.', 'Middleware → Guards → Interceptors (before) → Pipes → Handler → Interceptors (after) → Response. Any exception after middleware goes to exception filters. Within each kind: global, then controller, then method.'),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('Middleware ولا Guard للـ authentication؟', 'Middleware or a guard for authentication?'),
+        a: t('Guard. عنده `ExecutionContext` فيقدر يقرا metadata زي `@Public()`، وبيشتغل مع HTTP و WS و RPC. الـ middleware مناسب لحاجات generic قبل الـ routing (helmet، correlation id، body parsing).', 'A guard. It has `ExecutionContext` so it can read metadata like `@Public()`, and it works across HTTP, WS and RPC. Middleware suits generic pre-routing concerns (helmet, correlation id, body parsing).'),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('إيه الفرق بين Interceptor و Middleware؟', 'What is the difference between an interceptor and middleware?'),
+        a: t('الـ middleware بيشتغل قبل الـ routing، مايعرفش الـ handler، ومايقدرش يشوف/يعدّل الـ return value. الـ interceptor بيلف الـ handler كـ Observable: يقدر يغيّر الـ response، يعمل cache، timeout، retry، ويعرف الـ class والـ method.', 'Middleware runs before routing, does not know the handler, and cannot see or change the return value. An interceptor wraps the handler as an Observable: it can transform the response, cache, time out, retry, and knows the class and method.'),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('اكتب custom pipe بيحوّل `:slug` لـ entity أو 404.', 'Write a custom pipe that turns `:slug` into an entity or 404.'),
+        a: t('Pipe بـ `@Injectable` بيحقن الـ repository ويرجع الـ entity. لازم الـ pipe يتسجل بالـ class (مش instance) عشان الـ DI يشتغل.', 'An `@Injectable` pipe injects the repository and returns the entity. Register it by class (not an instance) so DI works.'),
+        level: 'mid',
+        kind: 'coding',
+        code: { lang: 'typescript', code: `@Injectable()
+export class ProductBySlugPipe implements PipeTransform<string, Promise<Product>> {
+  constructor(@InjectRepository(Product) private readonly repo: Repository<Product>) {}
+  async transform(slug: string) {
+    const p = await this.repo.findOneBy({ slug });
+    if (!p) throw new NotFoundException(\`Product "\${slug}" not found\`);
+    return p;
+  }
+}
+
+@Get(':slug')
+get(@Param('slug', ProductBySlugPipe) product: Product) { return product; }` },
+      },
+      {
+        q: t('إزاي تعمل error response موحّد لكل الـ API؟', 'How do you produce a uniform error response across the API?'),
+        a: t('Global exception filter بـ `@Catch()` (من غير arguments يمسك كل حاجة): يحوّل `HttpException` للـ shape بتاعك، يحوّل أخطاء الـ DB المعروفة (unique violation ← 409)، ويرجع 500 generic لأي حاجة تانية مع log فيه الـ stack والـ request id. وتسجّله بـ `APP_FILTER` عشان ياخد DI.', 'A global exception filter with `@Catch()` (no args catches everything): map `HttpException` to your shape, translate known DB errors (unique violation → 409), and return a generic 500 for anything else while logging the stack and request id. Register it via `APP_FILTER` so it gets DI.'),
+        level: 'mid',
+        kind: 'coding',
+        code: { lang: 'typescript', code: `@Catch()
+export class AllExceptionsFilter implements ExceptionFilter {
+  private readonly log = new Logger('Errors');
+  catch(e: unknown, host: ArgumentsHost) {
+    const res = host.switchToHttp().getResponse<Response>();
+    const req = host.switchToHttp().getRequest();
+    if (e instanceof HttpException) {
+      return res.status(e.getStatus()).json({ error: e.getResponse(), requestId: req.id });
+    }
+    if (e instanceof QueryFailedError && (e as any).code === '23505') {
+      return res.status(409).json({ error: 'Duplicate value', requestId: req.id });
+    }
+    this.log.error(e, req.id);
+    res.status(500).json({ error: 'Internal server error', requestId: req.id });
+  }
+}` },
+      },
+      {
+        q: t('DTO vs Entity vs Interface — الفرق؟', 'DTO vs entity vs interface — the difference?'),
+        a: t('الـ DTO class بتوصف شكل الـ input/output عند حدود الـ API وعليها validation decorators (لازم class عشان تعيش في الـ runtime). الـ Entity بتوصف الـ persistence (columns، relations). الـ Interface type في الـ compile time بس. ماترجعش الـ entity مباشرة للـ client: هتسرّب حقول زي `passwordHash`.', 'A DTO class describes the input/output shape at the API boundary and carries validation decorators (it must be a class to exist at runtime). An entity describes persistence (columns, relations). An interface is compile-time only. Do not return entities directly: you will leak fields like `passwordHash`.'),
+        level: 'beginner',
+        kind: 'concept',
+      },
+      {
+        q: t('`CreateUserDto` و `UpdateUserDto` — إزاي تتجنب التكرار؟', '`CreateUserDto` and `UpdateUserDto` — how do you avoid duplication?'),
+        a: t('`UpdateUserDto extends PartialType(OmitType(CreateUserDto, [\'email\'] as const))`. الـ mapped types من `@nestjs/mapped-types` (أو `@nestjs/swagger` عشان الـ docs) بتنسخ الـ validation metadata كمان. فيه كمان `PickType` و `IntersectionType`.', '`UpdateUserDto extends PartialType(OmitType(CreateUserDto, [\'email\'] as const))`. Mapped types from `@nestjs/mapped-types` (or `@nestjs/swagger` for docs) copy the validation metadata too. There are also `PickType` and `IntersectionType`.'),
+        level: 'junior',
+        kind: 'coding',
+      },
+      {
+        q: t('إزاي تعمل validation لـ nested objects و arrays؟', 'How do you validate nested objects and arrays?'),
+        a: t('`@ValidateNested({ each: true })` مع `@Type(() => ItemDto)` — من غير `@Type` الـ class-transformer مش هيعمل instance من الـ nested class فالـ validators مش هتشتغل. وضيف `@ArrayMinSize/@ArrayMaxSize` عشان تحمي من arrays ضخمة.', '`@ValidateNested({ each: true })` with `@Type(() => ItemDto)` — without `@Type`, class-transformer will not instantiate the nested class, so its validators never run. Add `@ArrayMinSize/@ArrayMaxSize` to guard against huge arrays.'),
+        level: 'mid',
+        kind: 'debugging',
+      },
+      {
+        q: t('إيه مشكلة N+1 وإزاي تحلها في TypeORM؟', 'What is the N+1 problem and how do you solve it in TypeORM?'),
+        a: t('Query واحدة تجيب N row وبعدين query لكل row عشان الـ relation = N+1 round trip. الحل: `relations`/`leftJoinAndSelect` لما محتاج الـ relation، أو batch بـ `In(ids)` (DataLoader في GraphQL). واكتشفها بـ query logging أو بعدّ الـ queries في الـ integration tests.', 'One query fetches N rows, then one query per row for a relation = N+1 round trips. Fix: `relations`/`leftJoinAndSelect` when the relation is needed, or batch with `In(ids)` (DataLoader in GraphQL). Detect it with query logging or by counting queries in integration tests.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+      {
+        q: t('إزاي تعمل transaction بتلمس أكتر من repository؟', 'How do you run a transaction spanning several repositories?'),
+        a: t('`dataSource.transaction(async (em) => { ... })` واستخدم `em` بس جوه — أي repository injected برّه مش هيبقى جزء من الـ transaction. لـ transactions عبر services بشكل نظيف: `nestjs-cls` + `@nestjs-cls/transactional` بـ `@Transactional()`. في Prisma: `prisma.$transaction(async (tx) => ...)`.', '`dataSource.transaction(async (em) => { ... })` and use only `em` inside — any repository injected outside is not part of the transaction. For clean cross-service transactions: `nestjs-cls` + `@nestjs-cls/transactional` with `@Transactional()`. In Prisma: `prisma.$transaction(async (tx) => ...)`.'),
+        level: 'mid',
+        kind: 'concept',
+        mistakes: [t('إنك تستخدم `this.repo.save()` جوه الـ callback بدل `em.save()`.', 'Using `this.repo.save()` inside the callback instead of `em.save()`.')],
+      },
+      {
+        q: t('TypeORM ولا Prisma ولا Mongoose لمشروع جديد؟', 'TypeORM, Prisma or Mongoose for a new project?'),
+        a: t('Mongoose لو الـ data document-shaped فعلاً و MongoDB قرار مدروس. بين الاتنين SQL: Prisma لـ type safety أعلى و DX ممتاز و migrations واضحة؛ TypeORM لو الفريق متعود على Active Record/Data Mapper بـ decorators أو محتاج query builder مرن. في الحالتين اعرف تنزل لـ raw SQL للـ queries المعقدة.', 'Mongoose when the data is genuinely document-shaped and MongoDB is a deliberate choice. Between the SQL options: Prisma for stronger type safety, excellent DX and clear migrations; TypeORM if the team prefers decorator-based Data Mapper/Active Record or needs a flexible query builder. Either way, know how to drop to raw SQL for complex queries.'),
+        level: 'mid',
+        kind: 'scenario',
+      },
+      {
+        q: t('ليه `synchronize: true` خطر في production؟', 'Why is `synchronize: true` dangerous in production?'),
+        a: t('بيعدّل الـ schema تلقائياً من الـ entities وقت الـ boot: rename لـ column ممكن يتنفذ كـ drop + add فتضيع البيانات، ومفيش review ولا rollback. في production استخدم migrations متولّدة و reviewed وبتتشغل كـ step في الـ deploy.', 'It alters the schema automatically from entities at boot: a column rename can run as drop + add, losing data, with no review or rollback. In production use generated, reviewed migrations run as a deploy step.'),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('Mongoose: embed ولا reference؟', 'Mongoose: embed or reference?'),
+        a: t('Embed لما البيانات بتتقري مع الـ parent دايماً، محدودة الحجم، ومش محتاجة تتعدّل لوحدها (عناوين الـ user). Reference لما الـ child بيكبر بلا حد، بيتشارك بين documents، أو بيتعدّل كتير (comments على post مشهور). خلي بالك من حد الـ 16MB للـ document.', 'Embed when data is always read with the parent, bounded in size, and not updated independently (a user\'s addresses). Reference when the child grows unbounded, is shared across documents, or changes often (comments on a popular post). Mind the 16MB document limit.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+    ],
+    related: ['nestjs-request-pipeline', 'nestjs-interceptors', 'nestjs-pipes-exception-filters', 'nestjs-validation-advanced', 'nestjs-prisma', 'nestjs-mongoose'],
+    realWorld: [
+      t('سؤال "ارسم الـ pipeline" بيتسأل في أغلب interviews الـ Nest ومعاه "فين تحط الـ logging؟".', '"Draw the pipeline" is asked in most Nest interviews, followed by "where would you put logging?".'),
+      t('Take-home assignments كتير بتتقيّم على: DTO validation، error filter موحد، وعدم إرجاع الـ entities مباشرة.', 'Many take-home assignments are graded on DTO validation, a uniform error filter, and not returning entities directly.'),
+    ],
+  },
 ];
 
 export default lessons;

@@ -11,6 +11,7 @@ import reactTanstackQuery from './api-design/react-tanstack-query';
 import fileUploads from './api-design/file-uploads';
 import websocketsRealtime from './api-design/websockets-realtime';
 import angularExpressNestjs from './api-design/angular-express-nestjs';
+import reactLaravel from './api-design/react-laravel';
 const mod: ModuleContent = {
   id: 'api-design',
   lessons: [
@@ -25,6 +26,7 @@ const mod: ModuleContent = {
     fileUploads,
     websocketsRealtime,
     angularExpressNestjs,
+    reactLaravel,
   ],
 };
 export default mod;

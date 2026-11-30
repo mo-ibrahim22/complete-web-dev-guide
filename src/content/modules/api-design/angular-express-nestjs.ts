@@ -292,7 +292,7 @@ const lesson: Lesson = {
       ),
       h('Checklist', 'Checklist'),
       ul(
-        ["Interceptors: auth + request id + error mapping ([[api-design-interceptors-auth-flow]]).", "Interceptors: auth + request id + error mapping ([[api-design-interceptors-auth-flow]])."],
+        ["الـ Interceptors: auth + request id + تحويل الأخطاء ([[api-design-interceptors-auth-flow]]).", "Interceptors: auth + request id + error mapping ([[api-design-interceptors-auth-flow]])."],
         ["كل list فيها loading/empty/error.", "Every list has loading/empty/error states."],
         ["كل فورم بتعرض 422 field errors وبتمنع double submit.", "Every form shows 422 field errors and prevents double submits."],
         ["E2E test واحد على الأقل بيلف على الـ flow كله (Playwright).", "At least one E2E test covering the whole flow (Playwright)."],

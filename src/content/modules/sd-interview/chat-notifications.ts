@@ -28,8 +28,8 @@ const lessons: Lesson[] = [
           ['محادثات 1:1 وجروبات (لحد 500 عضو)', '1:1 chats and groups (up to 500 members)'],
           ['حالة الرسالة: sent ✓، delivered ✓✓، read', 'Message status: sent, delivered, read'],
           ['اليوزر الـ offline يستلم الرسايل لما يرجع', 'Offline users receive messages when they reconnect'],
-          ['Presence: online / last seen', 'Presence: online / last seen'],
-          ['Multi-device (موبايل + web)', 'Multi-device (phone + web)'],
+          ['الـ Presence: أونلاين / آخر ظهور', 'Presence: online / last seen'],
+          ['أكتر من جهاز (موبايل + web)', 'Multi-device (phone + web)'],
         ),
         h('Non-functional', 'Non-functional'),
         ul(

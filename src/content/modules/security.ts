@@ -9,9 +9,10 @@ import oidc from './security/oidc';
 import rbacPermissions from './security/rbac-permissions';
 import encryption from './security/encryption';
 import sqlInjection from './security/sql-injection';
+import xss from './security/xss';
 
 const mod: ModuleContent = {
   id: 'security',
-  lessons: [authnAuthz, sessionsCookies, jwt, refreshRotation, passwordHashing, oauth2Pkce, oidc, rbacPermissions, encryption, sqlInjection],
+  lessons: [authnAuthz, sessionsCookies, jwt, refreshRotation, passwordHashing, oauth2Pkce, oidc, rbacPermissions, encryption, sqlInjection, xss],
 };
 export default mod;

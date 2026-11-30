@@ -182,7 +182,7 @@ const lesson: Lesson = {
       title: t('Search endpoint آمن', 'A safe search endpoint'),
       difficulty: 'intermediate',
       requirements: [
-        t('`GET /products?q=&category=&sort=price|name&dir=asc|desc&ids=1,2,3`', '`GET /products?q=&category=&sort=price|name&dir=asc|desc&ids=1,2,3`'),
+        t('اعمل endpoint `GET /products?q=&category=&sort=price|name&dir=asc|desc&ids=1,2,3`', 'Build the endpoint `GET /products?q=&category=&sort=price|name&dir=asc|desc&ids=1,2,3`'),
         t('كل الـ values parameterized، والـ sort بـ allow-list، والـ ids بـ `ANY`.', 'All values parameterized, sort via allow-list, ids via `ANY`.'),
       ],
       hints: [t('ابني array للـ conditions و array للـ params وزوّد الـ index.', 'Build an array of conditions and an array of params, incrementing the index.')],

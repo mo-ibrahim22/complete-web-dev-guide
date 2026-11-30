@@ -659,7 +659,7 @@ app.use('/api/products/:productId/reviews', reviewsRouter);`,
         title: t('Maintenance mode', 'Maintenance mode'),
         difficulty: 'intermediate',
         requirements: [
-          t('middleware factory `maintenance({ enabled, allowIps })`', 'A middleware factory `maintenance({ enabled, allowIps })`'),
+          t('اعمل middleware factory `maintenance({ enabled, allowIps })`', 'A middleware factory `maintenance({ enabled, allowIps })`'),
           t('لو enabled يرجع 503 مع header `Retry-After: 120`', 'When enabled, return 503 with `Retry-After: 120`'),
           t('الـ IPs اللي في `allowIps` و `/health` يعدوا عادي', 'IPs in `allowIps` and `/health` pass through'),
         ],

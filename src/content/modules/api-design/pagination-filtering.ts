@@ -418,7 +418,7 @@ const lesson: Lesson = {
       title: t('Products API بـ cursor و filters', 'A products API with cursors and filters'),
       difficulty: 'intermediate',
       requirements: [
-        t('`GET /api/v1/products?category=&minPrice=&maxPrice=&sort=price|-price&limit=&cursor=`', '`GET /api/v1/products?category=&minPrice=&maxPrice=&sort=price|-price&limit=&cursor=`'),
+        t('الـ endpoint: `GET /api/v1/products?category=&minPrice=&maxPrice=&sort=price|-price&limit=&cursor=`', '`GET /api/v1/products?category=&minPrice=&maxPrice=&sort=price|-price&limit=&cursor=`'),
         t('cursor بيعتمد على `(price_cents, id)` ومشفر base64url ومعاه اسم الـ sort', 'A cursor based on `(price_cents, id)`, base64url-encoded, carrying the sort name'),
         t('`limit` افتراضي 20 وأقصى 50، ورد بـ `data` و `page.nextCursor`', 'Default `limit` 20, max 50, response with `data` and `page.nextCursor`'),
         t('اكتب الـ index المناسب', 'Write the appropriate index'),

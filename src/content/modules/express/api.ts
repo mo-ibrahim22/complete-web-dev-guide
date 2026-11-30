@@ -1304,7 +1304,7 @@ router.get('/:id', requireAuth, validate({ params: idParamSchema }), ctrl.getOne
         difficulty: 'intermediate',
         requirements: [
           t('دعم `?fields=name,price` لاختيار الـ fields المرجعة', 'Support `?fields=name,price` to choose returned fields'),
-          t('whitelist: name, price, stock, images, slug', 'Whitelist: name, price, stock, images, slug'),
+          t('الـ whitelist: name, price, stock, images, slug', 'Whitelist: name, price, stock, images, slug'),
           t('أي field تاني يرجع 400', 'Any other field returns 400'),
         ],
         solution: {

@@ -6,9 +6,10 @@ import dockerCompose from './infra/docker-compose';
 import kubernetes from './infra/kubernetes';
 import cicd from './infra/cicd';
 import observability from './infra/observability';
+import deployNode from './infra/deploy-node';
 
 const mod: ModuleContent = {
   id: 'infra',
-  lessons: [serversLinux, nginxReverseProxy, docker, dockerCompose, kubernetes, cicd, observability].flat(),
+  lessons: [serversLinux, nginxReverseProxy, docker, dockerCompose, kubernetes, cicd, observability, deployNode].flat(),
 };
 export default mod;

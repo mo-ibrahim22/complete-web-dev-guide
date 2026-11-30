@@ -1237,6 +1237,309 @@ echo $price(1000.0); // 1026`,
       t('الـ routes في Slim و Laravel ممكن تبقى closures: `Route::get(\'/\', fn() => view(\'home\'))`.', 'Routes in Slim and Laravel can be closures: `Route::get(\'/\', fn() => view(\'home\'))`.'),
     ],
   },
+  // ─────────────────────────────────────────────── php-arrays
+  {
+    id: 'php-arrays',
+    title: t('الـ Arrays والـ Array Functions', 'Arrays and Array Functions'),
+    summary: t(
+      'الـ array في PHP هو ordered map: list و dictionary في نفس الوقت. هنشوف الأنواع، الـ destructuring، وأهم الـ functions: map و filter و reduce و sort و column و merge — ومتى تستخدم كل واحدة.',
+      'A PHP array is an ordered map: list and dictionary at once. We cover the kinds, destructuring, and the key functions — map, filter, reduce, sort, column, merge — and when to use each.',
+    ),
+    difficulty: 'beginner',
+    minutes: 20,
+    group: basics,
+    prerequisites: ['php-functions'],
+    objectives: [
+      t('تفهم إن الـ array في PHP ordered hash map', 'Understand that a PHP array is an ordered hash map'),
+      t('تستخدم الـ indexed والـ associative والـ multidimensional arrays', 'Use indexed, associative and multidimensional arrays'),
+      t('تحوّل الداتا بـ `array_map` و `array_filter` و `array_reduce` و `array_column`', 'Transform data with `array_map`, `array_filter`, `array_reduce` and `array_column`'),
+      t('تختار الـ sort function الصح وتتجنب مصايد `array_merge` و `in_array`', 'Pick the right sort function and avoid `array_merge` and `in_array` traps'),
+    ],
+    sections: [
+      sec('kinds', t('أنواع الـ arrays', 'Kinds of arrays'), [
+        p(
+          "مفيش في PHP حاجة اسمها list منفصلة عن map: الـ `array` واحد بس، keys (int أو string) مرتبة حسب الإضافة. لو الـ keys `0..n-1` بالترتيب بنسميه *list*، ولو string keys بنسميه *associative*.",
+          'PHP has no separate list and map: there is a single `array` with ordered keys (int or string) in insertion order. When keys are `0..n-1` in order we call it a *list*; with string keys, *associative*.',
+        ),
+        code('php', `
+          <?php
+          $cities = ['Cairo', 'Alexandria', 'Giza'];              // list
+          $product = ['id' => 7, 'name' => 'Laptop', 'price' => 25000];  // associative
+          $orders = [                                               // multidimensional
+              ['id' => 1, 'customer' => 'Mona', 'total' => 900, 'status' => 'paid'],
+              ['id' => 2, 'customer' => 'Ali',  'total' => 150, 'status' => 'pending'],
+              ['id' => 3, 'customer' => 'Sara', 'total' => 2400, 'status' => 'paid'],
+          ];
+
+          $cities[] = 'Luxor';                  // append
+          $product['stock'] = 12;               // add key
+          unset($product['price']);             // remove key
+
+          echo count($cities), ' ', $orders[2]['customer'], PHP_EOL;
+          var_dump(array_is_list($cities), array_is_list($product));
+          var_dump(isset($product['stock']), array_key_exists('price', $product));
+        `, {
+          notes: [
+            [11, '`[]` بيضيف في الآخر بـ key = أكبر int + 1.', '`[]` appends with key = highest int + 1.'],
+            [13, '`unset` بيشيل العنصر بس مابيعيدش ترقيم الـ keys.', '`unset` removes an element but does not reindex keys.'],
+            [16, '`array_is_list` (8.1) بيتأكد إن الـ keys `0..n-1`.', '`array_is_list` (8.1) checks keys are `0..n-1`.'],
+            [17, '`isset` بيرجع false لو القيمة null؛ `array_key_exists` بيشوف الـ key بس.', '`isset` returns false for null values; `array_key_exists` checks only the key.'],
+          ],
+          output: `
+            4 Sara
+            bool(true)
+            bool(false)
+            bool(true)
+            bool(false)
+          `,
+        }),
+      ]),
+      sec('destructuring', t('الـ Destructuring والـ spread', 'Destructuring and spread'), [
+        code('php', `
+          <?php
+          [$first, , $third] = ['Cairo', 'Alexandria', 'Giza'];
+          ['name' => $name, 'price' => $price] = ['id' => 7, 'name' => 'Laptop', 'price' => 25000];
+          [$a, $b] = [1, 2];
+          [$a, $b] = [$b, $a];              // swap
+
+          foreach ([['Mona', 900], ['Ali', 150]] as [$customer, $total]) {
+              echo "{$customer}: {$total} ";
+          }
+          echo PHP_EOL, "{$first} {$third} {$name} {$price} {$a}{$b}", PHP_EOL;
+
+          $defaults = ['currency' => 'EGP', 'perPage' => 20];
+          $options = [...$defaults, 'perPage' => 50];      // string keys in spread: 8.1+
+          print_r($options);
+        `, {
+          notes: [
+            [2, 'تقدر تسيب مكان فاضي عشان تعدّي عنصر.', 'Leave a slot empty to skip an element.'],
+            [3, 'destructuring بالـ keys — زي object destructuring في JS.', 'Keyed destructuring — like object destructuring in JS.'],
+            [7, 'destructuring جوه `foreach` مباشرة.', 'Destructuring directly inside `foreach`.'],
+            [13, 'الـ key المتكرر: الأخير بيكسب.', 'Duplicate key: the last one wins.'],
+          ],
+          output: `
+            Mona: 900 Ali: 150
+            Cairo Giza Laptop 25000 21
+            Array
+            (
+                [currency] => EGP
+                [perPage] => 50
+            )
+          `,
+        }),
+      ]),
+      sec('functional', t('map و filter و reduce و column', 'map, filter, reduce and column'), [
+        code('php', `
+          <?php
+          $orders = [
+              ['id' => 1, 'customer' => 'Mona', 'total' => 900, 'status' => 'paid'],
+              ['id' => 2, 'customer' => 'Ali',  'total' => 150, 'status' => 'pending'],
+              ['id' => 3, 'customer' => 'Sara', 'total' => 2400, 'status' => 'paid'],
+          ];
+
+          $paid = array_filter($orders, fn(array $o) => $o['status'] === 'paid');
+          $revenue = array_reduce($paid, fn(int $sum, array $o) => $sum + $o['total'], 0);
+          $labels = array_map(fn(array $o) => "#{$o['id']} {$o['customer']}", $orders);
+          $byId = array_column($orders, null, 'id');
+          $totals = array_column($orders, 'total', 'customer');
+          $big = array_find($orders, fn(array $o) => $o['total'] > 1000);
+
+          echo $revenue, PHP_EOL;
+          print_r(array_keys($paid));
+          echo implode(' | ', $labels), PHP_EOL;
+          echo $byId[3]['customer'], ' ', json_encode($totals), ' ', $big['customer'], PHP_EOL;
+        `, {
+          notes: [
+            [8, '`array_filter` بيحافظ على الـ keys الأصلية — لاحظ الـ output (0 و 2).', '`array_filter` preserves original keys — note the output (0 and 2).'],
+            [9, '`array_reduce` بياخد قيمة ابتدائية في الآخر.', '`array_reduce` takes the initial value last.'],
+            [10, 'خلي بالك: `array_map` الـ callback الأول، و `array_filter` الـ array الأول.', 'Watch out: `array_map` takes the callback first, `array_filter` the array first.'],
+            [11, '`array_column($rows, null, \'id\')` بيعمل index بالـ id — مفيد جدا لنتايج الـ DB.', '`array_column($rows, null, \'id\')` indexes rows by id — very handy for DB results.'],
+            [13, '`array_find` جديدة في PHP 8.4 (ومعاها `array_any` و `array_all`).', '`array_find` is new in PHP 8.4 (along with `array_any` and `array_all`).'],
+          ],
+          output: `
+            3300
+            Array
+            (
+                [0] => 0
+                [1] => 2
+            )
+            #1 Mona | #2 Ali | #3 Sara
+            Sara {"Mona":900,"Ali":150,"Sara":2400} Sara
+          `,
+        }),
+        tip(
+          "لو عايز list نضيفة بعد `array_filter` (مثلا قبل `json_encode` عشان يطلع JSON array مش object) استخدم `array_values(...)`.",
+          'For a clean list after `array_filter` (e.g. before `json_encode`, so it becomes a JSON array rather than an object) wrap it in `array_values(...)`.',
+        ),
+      ]),
+      sec('sorting', t('الـ Sorting والـ searching والـ merging', 'Sorting, searching and merging'), [
+        table(
+          ['Function', t('بيرتب بـ', 'Sorts by'), t('بيحافظ على الـ keys؟', 'Keeps keys?')],
+          ['`sort` / `rsort`', t('القيمة', 'Value'), t('لأ', 'No')],
+          ['`asort` / `arsort`', t('القيمة', 'Value'), t('أيوه', 'Yes')],
+          ['`ksort` / `krsort`', 'Key', t('أيوه', 'Yes')],
+          ['`usort`', t('comparator بتاعك', 'Your comparator'), t('لأ', 'No')],
+          ['`uasort` / `uksort`', t('comparator بتاعك', 'Your comparator'), t('أيوه', 'Yes')],
+        ),
+        code('php', `
+          <?php
+          $orders = [
+              ['customer' => 'Mona', 'total' => 900],
+              ['customer' => 'Ali',  'total' => 900],
+              ['customer' => 'Sara', 'total' => 2400],
+          ];
+          usort($orders, fn($a, $b) => [$b['total'], $a['customer']] <=> [$a['total'], $b['customer']]);
+          echo implode(',', array_column($orders, 'customer')), PHP_EOL;
+
+          var_dump(in_array('1e1', ['10']), in_array('1e1', ['10'], true));
+
+          $a = [0 => 'x', 1 => 'y'];
+          $b = [0 => 'z', 5 => 'w'];
+          print_r(array_merge($a, $b));
+          print_r($a + $b);
+        `, {
+          notes: [
+            [7, 'sort بأكتر من field: total تنازلي، وبعدين الاسم تصاعدي — بمقارنة arrays بالـ spaceship.', 'Multi-field sort: total descending, then name ascending — by comparing arrays with the spaceship.'],
+            [7, 'الـ sort functions بتعدّل الـ array نفسه (by reference) وبترجع `true`.', 'Sort functions modify the array in place (by reference) and return `true`.'],
+            [10, '`in_array` من غير `true` بيعمل loose comparison — ابعت `true` دايما.', '`in_array` without `true` compares loosely — always pass `true`.'],
+            [14, '`array_merge` بيعيد ترقيم الـ int keys ويضيف.', '`array_merge` renumbers int keys and appends.'],
+            [15, '`+` بيحتفظ بالـ keys، والأول بيكسب عند التكرار.', '`+` keeps keys; the left side wins on duplicates.'],
+          ],
+          output: `
+            Sara,Ali,Mona
+            bool(true)
+            bool(false)
+            Array
+            (
+                [0] => x
+                [1] => y
+                [2] => z
+                [3] => w
+            )
+            Array
+            (
+                [0] => x
+                [1] => y
+                [5] => w
+            )
+          `,
+        }),
+        h('Functions تانية هتستخدمها كل يوم', 'Other everyday functions'),
+        ul(
+          ['`array_keys`, `array_values`, `array_flip`, `array_combine($keys, $values)`', '`array_keys`, `array_values`, `array_flip`, `array_combine($keys, $values)`'],
+          ['`array_slice` (pagination في الـ memory)، `array_splice`، `array_chunk` (batches)', '`array_slice` (in-memory pagination), `array_splice`, `array_chunk` (batches)'],
+          ['`array_unique`، `array_diff`، `array_intersect_key` (whitelist لـ keys)', '`array_unique`, `array_diff`, `array_intersect_key` (whitelisting keys)'],
+          ['`array_search($v, $arr, true)` بيرجع الـ key أو `false` — قارن بـ `!== false`', '`array_search($v, $arr, true)` returns the key or `false` — compare with `!== false`'],
+          ['`range(1, 10)`، `array_fill`، `compact`/`extract` (تجنب `extract` مع input)', '`range(1, 10)`, `array_fill`, `compact`/`extract` (never `extract` user input)'],
+        ),
+        mistake(
+          "`if (array_search('Cairo', $cities))` — لو `Cairo` عند index 0 الشرط هيبقى false! قارن بـ `!== false`.",
+          "`if (array_search('Cairo', $cities))` — if `Cairo` is at index 0 the condition is false! Compare with `!== false`.",
+        ),
+        best(
+          "للـ داتا اللي ليها شكل ثابت (order، user) استخدم classes أو DTOs بدل associative arrays عشان الـ types والـ autocomplete — هنشوفه في [[php-oop]]. الـ arrays مكانها الـ collections والـ lookup maps.",
+          'For data with a fixed shape (an order, a user) use classes or DTOs instead of associative arrays, for types and autocomplete — see [[php-oop]]. Arrays shine as collections and lookup maps.',
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('`array_filter([5, 0, 7])` من غير callback بيرجع إيه؟', 'What does `array_filter([5, 0, 7])` without a callback return?'),
+        options: ['[5, 7]', '[0 => 5, 2 => 7]', '[5, 0, 7]', '[0]'],
+        answer: 1,
+        explanation: t('بيشيل القيم الـ falsy ويحافظ على الـ keys.', 'It removes falsy values and keeps keys.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('أنهي sort بيرتب associative array بالقيمة ويحافظ على الـ keys؟', 'Which sort orders an associative array by value and keeps keys?'),
+        options: ['sort', 'asort', 'ksort', 'usort'],
+        answer: 1,
+        explanation: t('الـ `a` = associative.', 'The `a` stands for associative.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('`[\'a\' => 1] + [\'a\' => 2, \'b\' => 3]` بيدي؟', '`[\'a\' => 1] + [\'a\' => 2, \'b\' => 3]` gives?'),
+        options: ["['a' => 2, 'b' => 3]", "['a' => 1, 'b' => 3]", "['a' => 1]", 'Error'],
+        answer: 1,
+        explanation: t('الـ `+` بيحتفظ بقيمة الطرف الشمال عند تكرار الـ key.', '`+` keeps the left value on duplicate keys.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('ليه بنبعت `true` كـ تالت argument لـ `in_array`؟', 'Why pass `true` as the third argument of `in_array`?'),
+        options: [t('أسرع', 'Faster'), t('strict comparison بـ `===`', 'Strict comparison with `===`'), t('case-insensitive', 'Case-insensitive'), t('بيرجع الـ key', 'Returns the key')],
+        answer: 1,
+        explanation: t('من غيره `\'1e1\'` تساوي `\'10\'`.', 'Without it `\'1e1\'` equals `\'10\'`.'),
+        difficulty: 'beginner',
+      },
+    ],
+    exercises: [
+      {
+        title: t('تقرير مبيعات', 'A sales report'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('من array orders (customer, city, total, status) احسب إجمالي المبيعات المدفوعة لكل city', 'From an orders array (customer, city, total, status) compute paid revenue per city'),
+          t('رتّب المدن تنازلي حسب الإيراد', 'Sort cities by revenue descending'),
+          t('رجّع أعلى 3 مدن بس', 'Return only the top 3 cities'),
+        ],
+        hints: [t('`array_filter` ← `array_reduce` لـ map ← `arsort` ← `array_slice(..., true)`', '`array_filter` → `array_reduce` into a map → `arsort` → `array_slice(..., true)`')],
+        solution: {
+          lang: 'php',
+          code: `<?php
+declare(strict_types=1);
+
+function revenueByCity(array $orders, int $top = 3): array
+{
+    $paid = array_filter($orders, fn(array $o) => $o['status'] === 'paid');
+
+    $byCity = array_reduce($paid, function (array $acc, array $o): array {
+        $acc[$o['city']] = ($acc[$o['city']] ?? 0) + $o['total'];
+        return $acc;
+    }, []);
+
+    arsort($byCity);
+    return array_slice($byCity, 0, $top, preserve_keys: true);
+}
+
+print_r(revenueByCity([
+    ['customer' => 'Mona', 'city' => 'Cairo', 'total' => 900, 'status' => 'paid'],
+    ['customer' => 'Ali', 'city' => 'Giza', 'total' => 150, 'status' => 'pending'],
+    ['customer' => 'Sara', 'city' => 'Alexandria', 'total' => 2400, 'status' => 'paid'],
+    ['customer' => 'Omar', 'city' => 'Cairo', 'total' => 1700, 'status' => 'paid'],
+]));
+// Cairo => 2600, Alexandria => 2400`,
+        },
+        explanation: t(
+          'الـ reduce بيبني map من city لمجموع، `arsort` بيرتب تنازلي بالقيمة ويحافظ على أسماء المدن، و `array_slice` مع `preserve_keys` (named argument) بياخد أول 3. في production الحساب ده يتعمل بـ `GROUP BY` في SQL.',
+          'Reduce builds a city → sum map, `arsort` orders by value descending keeping city names, and `array_slice` with `preserve_keys` (a named argument) takes the top 3. In production you would do this with SQL `GROUP BY`.',
+        ),
+      },
+    ],
+    interview: [
+      {
+        q: t('الـ array في PHP بيتخزن إزاي داخليا؟', 'How is a PHP array stored internally?'),
+        a: t(
+          'كـ ordered hash table (HashTable في الـ Zend Engine): hash للـ lookup بـ O(1) في المتوسط + ترتيب الإضافة محفوظ. لو الـ array *packed* (keys int متتالية) PHP بتستخدم شكل أوفر في الـ memory من غير hash. وبيتبعت by value مع copy-on-write، فالنسخ بيحصل بس لما تعدل.',
+          'As an ordered hash table (Zend Engine HashTable): hashing for average O(1) lookup with insertion order preserved. Packed arrays (sequential int keys) use a more compact layout without hashing. Arrays are passed by value with copy-on-write, so copying happens only on modification.',
+        ),
+        level: 'mid',
+        kind: 'concept',
+      },
+      {
+        q: t('`array_merge` مقابل `+` مقابل spread — إمتى تستخدم كل واحد؟', '`array_merge` vs `+` vs spread — when to use each?'),
+        a: t(
+          '`array_merge`: لتجميع lists (بيعيد ترقيم الـ int keys) أو دمج configs (الأخير بيكسب في الـ string keys). `+`: لما عايز defaults والطرف الشمال يكسب مع الحفاظ على الـ int keys. الـ spread `[...$a, ...$b]` نفس سلوك `array_merge` ومن 8.1 بيدعم string keys، وأسرع في الـ lists.',
+          '`array_merge`: concatenating lists (renumbers int keys) or merging configs (last wins on string keys). `+`: applying defaults where the left side wins and int keys are preserved. Spread `[...$a, ...$b]` behaves like `array_merge`, supports string keys since 8.1, and is faster for lists.',
+        ),
+        level: 'junior',
+        kind: 'concept',
+      },
+    ],
+    related: ['php-functions', 'php-strings-dates', 'php-oop'],
+    realWorld: [
+      t('نتايج PDO بـ `FETCH_ASSOC` بترجع list من associative arrays — `array_column` بيعمل منها lookup map.', 'PDO results with `FETCH_ASSOC` are lists of associative arrays — `array_column` turns them into lookup maps.'),
+      t('ملفات الـ config في Laravel و Symfony كلها arrays بترجع من `return [...]`.', 'Config files in Laravel and Symfony are arrays returned with `return [...]`.'),
+    ],
+  },
 ];
 
 export default lessons;

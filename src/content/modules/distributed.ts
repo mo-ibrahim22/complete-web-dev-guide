@@ -1,9 +1,8 @@
 import type { ModuleContent } from '../types';
-import theory from './distributed/theory';
-import patterns from './distributed/patterns';
+import fundamentals from './distributed/fundamentals';
 
 const mod: ModuleContent = {
   id: 'distributed',
-  lessons: [...theory, ...patterns],
+  lessons: [fundamentals],
 };
 export default mod;

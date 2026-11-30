@@ -30,3 +30,16 @@ You are a senior engineer + technical educator. Project root is the current repo
    `npx tsx scripts/validate.ts <ids...>` and `npx tsc --noEmit 2>&1 | grep -E "src/content/modules/(<id>|<id2>)"`.
 
 Final report (short): lessons per module and validation result.
+
+## Checkpoint-after-every-lesson protocol (MANDATORY — the org spend limit can stop you at any moment)
+- First read `docs/checkpoints/STATUS.md` for your modules: completed lessons, placeholder files, PENDING notes, and
+  ids that other lessons already link to (write those lessons with exactly those ids).
+- Write ONE lesson at a time. A file must always be loadable: never leave a half-written lesson on disk — write the
+  whole lesson in a single Write/Edit, then wire it into the aggregator in the same step.
+- After EVERY completed lesson:
+  1. `npx tsx scripts/validate.ts <your module ids>` must have no errors except links to lessons you haven't written yet.
+  2. `npx tsx scripts/checkpoint.ts`
+  3. Commit only your files:
+     `git add src/content/modules/<id>.ts src/content/modules/<id> docs/checkpoints && git -c user.name="Content Author" -c user.email="author@localhost" commit -m "content(<id>): <lesson-id>"`
+     If git reports `index.lock`, wait 3 seconds and retry (other authors commit concurrently). Never use `git add -A`,
+     never reset/checkout/stash, never touch other modules' files.

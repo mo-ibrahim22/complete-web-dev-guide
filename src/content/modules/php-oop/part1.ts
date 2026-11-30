@@ -455,6 +455,393 @@ echo $cart->total(); // 25700`,
       t('Carbon و `DateTimeImmutable` مثال على objects بتتنقل by handle — وده سبب إن `Carbon` المتغير (mutable) عمل bugs كتير.', 'Carbon and `DateTimeImmutable` illustrate handle semantics — which is why mutable `Carbon` caused many bugs.'),
     ],
   },
+
+  // ─────────────────────────────────────────────── php-oop-encapsulation
+  {
+    id: 'php-oop-encapsulation',
+    title: t('الـ Access Modifiers والـ Encapsulation والـ readonly', 'Access Modifiers, Encapsulation and readonly'),
+    summary: t(
+      'إزاي تحمي الـ state بتاع الـ object بـ `public`/`protected`/`private`، الـ readonly properties والـ classes، الـ immutable "withers"، والـ property hooks والـ asymmetric visibility في PHP 8.4.',
+      'Protecting object state with `public`/`protected`/`private`, readonly properties and classes, immutable "withers", and PHP 8.4 property hooks and asymmetric visibility.',
+    ),
+    difficulty: 'beginner',
+    minutes: 20,
+    group: pillars,
+    prerequisites: ['php-oop-classes-objects'],
+    objectives: [
+      t('تختار الـ visibility الصح لكل member', 'Pick the right visibility for each member'),
+      t('تفهم الـ encapsulation كـ "حماية invariants" مش مجرد getters/setters', 'Understand encapsulation as "protecting invariants", not just getters/setters'),
+      t('تستخدم `readonly` properties و classes وتبني immutable value objects', 'Use `readonly` properties and classes and build immutable value objects'),
+      t('تعرف property hooks و asymmetric visibility في PHP 8.4', 'Know property hooks and asymmetric visibility in PHP 8.4'),
+    ],
+    sections: [
+      sec('modifiers', t('الـ Access modifiers التلاتة', 'The three access modifiers'), [
+        table(
+          ['Modifier', t('مين يشوفه', 'Visible to'), t('استخدمه لـ', 'Use for')],
+          ['`public`', t('أي حد', 'Everyone'), t('الـ API الرسمي للـ class', "The class's official API")],
+          ['`protected`', t('الـ class نفسها والـ subclasses', 'The class and its subclasses'), t('extension points مقصودة للوراثة', 'Deliberate extension points for inheritance')],
+          ['`private`', t('الـ class نفسها بس', 'Only the class itself'), t('كل تفاصيل التنفيذ — ده الـ default الصح', 'All implementation details — the right default')],
+        ),
+        code('php', `
+          <?php
+          declare(strict_types=1);
+
+          class Wallet
+          {
+              private int $balance = 0;
+              protected array $history = [];
+
+              public function topUp(int $amount): void
+              {
+                  $this->guardPositive($amount);
+                  $this->balance += $amount;
+                  $this->history[] = ['topup', $amount];
+              }
+
+              public function balance(): int
+              {
+                  return $this->balance;
+              }
+
+              private function guardPositive(int $amount): void
+              {
+                  if ($amount <= 0) {
+                      throw new DomainException('Amount must be positive');
+                  }
+              }
+          }
+
+          $w = new Wallet();
+          $w->topUp(500);
+          echo $w->balance(), PHP_EOL;
+          $w->balance = 1_000_000;
+        `, {
+          notes: [
+            [6, 'محدش برا يقدر يغير الرصيد — لازم يعدي على `topUp`.', 'Nobody outside can change the balance — they must go through `topUp`.'],
+            [7, 'الـ subclass (مثلا `LoyaltyWallet`) تقدر تقرا الـ history.', 'A subclass (say `LoyaltyWallet`) may read the history.'],
+            [21, 'helper داخلي: لو غيرت اسمه بكرة مش هتكسر أي حد برا.', 'An internal helper: renaming it tomorrow breaks nobody outside.'],
+            [32, 'محاولة الكتابة في private property من برا.', 'Attempting to write a private property from outside.'],
+          ],
+          output: `
+            500
+            PHP Fatal error:  Uncaught Error: Cannot access private property Wallet::$balance
+          `,
+        }),
+        info(
+          "الـ visibility في PHP على مستوى **الـ class** مش الـ object: method في `Wallet` تقدر تقرا `$other->balance` بتاع wallet تاني. ده مفيد في `equals()` و `compareTo()`.",
+          'Visibility in PHP is **class-level**, not object-level: a method in `Wallet` may read `$other->balance` of another wallet. That is useful in `equals()` and `compareTo()`.',
+        ),
+      ]),
+      sec('invariants', t('الـ Encapsulation = حماية الـ invariants', 'Encapsulation = protecting invariants'), [
+        p(
+          "غلطة شائعة: تعمل كل property `private` وبعدين تعمل لكل واحدة getter و setter. كده انت ماعملتش encapsulation — انت عملت public property بخطوات أكتر. الـ encapsulation الحقيقي إن الـ object **يرفض** أي حالة غلط. الـ invariant هو قاعدة لازم تفضل صح طول عمر الـ object: \"الرصيد عمره ما يبقى سالب\"، \"الأوردر المدفوع مايتعدلش\".",
+          'A common mistake: make every property `private`, then add a getter and setter for each. That is not encapsulation — it is a public property with extra steps. Real encapsulation means the object **refuses** invalid states. An invariant is a rule that must hold for the object\'s whole life: "the balance is never negative", "a paid order cannot be edited".',
+        ),
+        code('php', `
+          <?php
+          declare(strict_types=1);
+
+          enum OrderStatus: string { case Draft = 'draft'; case Paid = 'paid'; }
+
+          final class Order
+          {
+              private OrderStatus $status = OrderStatus::Draft;
+              /** @var array<string,int> sku => qty */
+              private array $lines = [];
+
+              public function addLine(string $sku, int $qty): void
+              {
+                  if ($this->status !== OrderStatus::Draft) {
+                      throw new DomainException('Paid orders are locked');
+                  }
+                  if ($qty < 1) {
+                      throw new DomainException('Qty must be >= 1');
+                  }
+                  $this->lines[$sku] = ($this->lines[$sku] ?? 0) + $qty;
+              }
+
+              public function markPaid(): void
+              {
+                  if ($this->lines === []) {
+                      throw new DomainException('Cannot pay an empty order');
+                  }
+                  $this->status = OrderStatus::Paid;
+              }
+
+              public function lines(): array { return $this->lines; }
+          }
+        `, {
+          notes: [
+            [4, 'enum (PHP 8.1+) — هنشرحه بالتفصيل في [[php-oop-enums]].', 'An enum (PHP 8.1+) — covered in detail in [[php-oop-enums]].'],
+            [12, 'مفيش `setLines()` — فيه **أفعال** من الـ domain: `addLine`، `markPaid`.', 'No `setLines()` — there are domain **verbs**: `addLine`, `markPaid`.'],
+            [14, 'الـ invariant: الأوردر المدفوع مقفول.', 'The invariant: a paid order is locked.'],
+            [31, 'الـ array بيرجع نسخة (copy-on-write) فمحدش يقدر يعدّل الـ lines الداخلية عن طريقه.', 'The array is returned as a copy (copy-on-write), so nobody can mutate the internal lines through it.'],
+          ],
+        }),
+        mistake(
+          "لو method بترجع **object** داخلي (مثلا `DateTime` أو collection object)، اللي برا يقدر يعدّله لأن الـ objects by handle. رجّع immutable object أو `clone`.",
+          'If a method returns an internal **object** (a `DateTime` or a collection object), callers can mutate it, because objects travel by handle. Return an immutable object or a `clone`.',
+        ),
+        tip(
+          "قاعدة \"Tell, don't ask\": بدل `if ($order->getStatus() === 'draft') $order->setTotal(...)`، قول للـ object يعمل الحاجة: `$order->addLine(...)` وهو يقرر.",
+          'The "Tell, don\'t ask" rule: instead of `if ($order->getStatus() === \'draft\') $order->setTotal(...)`, tell the object what to do — `$order->addLine(...)` — and let it decide.',
+        ),
+      ]),
+      sec('readonly', t('الـ readonly properties والـ classes', 'readonly properties and classes'), [
+        p(
+          "`readonly` (PHP 8.1+) معناها إن الـ property تتكتب **مرة واحدة بس** ومن جوه الـ class (عادة في الـ constructor). بعد كده أي كتابة بترمي `Error`. ده مثالي للـ value objects والـ DTOs. و PHP 8.2 جابت `readonly class` اللي بتخلي كل الـ properties readonly.",
+          '`readonly` (PHP 8.1+) means a property is written **once only** and from inside the class (usually in the constructor). Any later write throws `Error`. Ideal for value objects and DTOs. PHP 8.2 added `readonly class`, which makes every property readonly.',
+        ),
+        code('php', `
+          <?php
+          declare(strict_types=1);
+
+          final readonly class Email
+          {
+              public function __construct(public string $value)
+              {
+                  if (!filter_var($value, FILTER_VALIDATE_EMAIL)) {
+                      throw new InvalidArgumentException("Invalid email: {$value}");
+                  }
+              }
+          }
+
+          final readonly class Money
+          {
+              public function __construct(public int $amount, public string $currency = 'EGP') {}
+
+              public function add(Money $other): self
+              {
+                  if ($other->currency !== $this->currency) {
+                      throw new LogicException('Currency mismatch');
+                  }
+                  return new self($this->amount + $other->amount, $this->currency);
+              }
+
+              public function withCurrency(string $currency): self
+              {
+                  return new self($this->amount, $currency);
+              }
+          }
+
+          $a = new Money(100);
+          $b = $a->add(new Money(50));
+          echo $a->amount, ' ', $b->amount, PHP_EOL;
+          $a->amount = 999;
+        `, {
+          notes: [
+            [4, '`readonly class` (PHP 8.2+): كل الـ properties readonly ولازم تكون typed.', '`readonly class` (PHP 8.2+): every property is readonly and must be typed.'],
+            [6, '`public` آمنة هنا لأنها readonly — تتقري بس.', '`public` is safe here because it is readonly — read-only access.'],
+            [24, 'العمليات بترجع object **جديد** بدل ما تعدّل الحالي (immutability).', 'Operations return a **new** object instead of mutating the current one (immutability).'],
+            [27, 'ده "wither": `withX()` بترجع نسخة بقيمة مختلفة.', 'This is a "wither": `withX()` returns a copy with one value changed.'],
+            [35, 'الكتابة بعد الـ initialization بترمي Error.', 'Writing after initialization throws an Error.'],
+          ],
+          output: `
+            100 150
+            PHP Fatal error:  Uncaught Error: Cannot modify readonly property Money::$amount
+          `,
+        }),
+        warn(
+          "`readonly` سطحية (shallow): `public readonly array $items` مش هتقدر تعمل لها reassign، لكن لو property readonly شايلة **object** mutable، تقدر تعدّل جوه الـ object ده عادي.",
+          '`readonly` is shallow: you cannot reassign `public readonly array $items`, but if a readonly property holds a mutable **object**, that object\'s internals can still change.',
+        ),
+        version(
+          "PHP 8.1: readonly properties. PHP 8.2: readonly classes. PHP 8.3: تقدر تعدّل readonly properties جوه `__clone()` (عشان deep-clone). PHP 8.4: الـ readonly properties بقت `protected(set)` ضمنيا بدل `private(set)`.",
+          'PHP 8.1: readonly properties. PHP 8.2: readonly classes. PHP 8.3: readonly properties may be reinitialized inside `__clone()` (for deep clones). PHP 8.4: readonly properties are implicitly `protected(set)` instead of `private(set)`.',
+        ),
+      ]),
+      sec('php84', t('PHP 8.4: Property hooks و Asymmetric visibility', 'PHP 8.4: property hooks and asymmetric visibility'), [
+        p(
+          "قبل 8.4 كنت مضطر تعمل `private` property و getter عشان تمنع الكتابة من برا. دلوقتي فيه **asymmetric visibility**: visibility للقراءة غير visibility للكتابة. وفيه **property hooks**: logic بيتنفذ لما حد يقرا أو يكتب الـ property — زي getters/setters بس مدمجة في الـ property نفسها.",
+          'Before 8.4 you needed a `private` property plus a getter to block outside writes. Now there is **asymmetric visibility**: one visibility for reading, another for writing. And **property hooks**: logic that runs when a property is read or written — getters/setters built into the property itself.',
+        ),
+        code('php', `
+          <?php
+          declare(strict_types=1);
+
+          final class User
+          {
+              public private(set) int $loginCount = 0;
+
+              public string $email {
+                  set(string $value) {
+                      $value = strtolower(trim($value));
+                      if (!filter_var($value, FILTER_VALIDATE_EMAIL)) {
+                          throw new InvalidArgumentException('Bad email');
+                      }
+                      $this->email = $value;
+                  }
+              }
+
+              public string $displayName {
+                  get => ucfirst(strstr($this->email, '@', true));
+              }
+
+              public function __construct(string $email) { $this->email = $email; }
+
+              public function recordLogin(): void { $this->loginCount++; }
+          }
+
+          $u = new User('  Ahmed@Example.COM ');
+          $u->recordLogin();
+          echo $u->email, ' | ', $u->displayName, ' | ', $u->loginCount, PHP_EOL;
+          $u->loginCount = 99;
+        `, {
+          notes: [
+            [6, 'تقرا من أي مكان، تكتب من جوه الـ class بس.', 'Readable everywhere, writable only from inside the class.'],
+            ['8-16', 'set hook: أي `$u->email = ...` بيعدي على الـ validation والـ normalization دي.', 'A set hook: every `$u->email = ...` goes through this validation and normalization.'],
+            [19, 'virtual property: مالهاش storage، بتتحسب كل مرة من `get`.', 'A virtual property: no storage, computed on each read by `get`.'],
+            [30, 'كتابة من برا على `private(set)`.', 'An outside write to a `private(set)` property.'],
+          ],
+          output: `
+            ahmed@example.com | Ahmed | 1
+            PHP Fatal error:  Uncaught Error: Cannot modify private(set) property User::$loginCount from global scope
+          `,
+        }),
+        version(
+          "Property hooks و asymmetric visibility محتاجين **PHP 8.4+**. لو الـ production لسه 8.2/8.3 استخدم private property + getter، أو readonly.",
+          'Property hooks and asymmetric visibility require **PHP 8.4+**. If production is still on 8.2/8.3, use a private property with a getter, or readonly.',
+        ),
+      ]),
+      sec('choose', t('تختار إيه إمتى؟', 'What to choose when'), [
+        table(
+          [t('الموقف', 'Situation'), t('الأداة', 'Tool')],
+          [t('Value object (Money، Email، Coordinates)', 'Value object (Money, Email, Coordinates)'), '`final readonly class` + withers'],
+          [t('DTO جاي من request أو رايح لـ response', 'DTO from a request or to a response'), '`readonly class` + promoted public properties'],
+          [t('Entity ليها حالة بتتغير بقواعد (Order، Account)', 'Entity with rule-driven state changes (Order, Account)'), t('`private` state + domain methods', '`private` state + domain methods')],
+          [t('قيمة الكل يقراها وانت بس تكتبها', 'Value everyone reads but only you write'), t('`public private(set)` (8.4) أو private + getter', '`public private(set)` (8.4) or private + getter')],
+          [t('normalization/validation عند الكتابة', 'Normalize/validate on write'), t('set hook (8.4) أو method', 'A set hook (8.4) or a method')],
+        ),
+        best(
+          "ابدأ بـ `private` لكل حاجة و `final` لكل class، ووسّع لما يبقى عندك سبب. اعمل الـ value objects immutable. واعتبر أي `public` member وعد (contract) قدام كل اللي بيستخدم الكود بتاعك — تغييره breaking change.",
+          'Start with `private` for everything and `final` on every class, widening only with a reason. Make value objects immutable. Treat every `public` member as a contract with every caller — changing it is a breaking change.',
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('`protected` method تقدر تتنادى من فين؟', 'Where can a `protected` method be called from?'),
+        options: [t('أي مكان', 'Anywhere'), t('الـ class والـ subclasses', 'The class and its subclasses'), t('الـ class بس', 'The class only'), t('نفس الـ namespace', 'The same namespace')],
+        answer: 1,
+        explanation: t('PHP مافيهاش package/namespace visibility.', 'PHP has no package/namespace visibility.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('`final readonly class Point { public function __construct(public array $tags) {} }` — ينفع `$p->tags[] = "x";`؟', '`final readonly class Point { public function __construct(public array $tags) {} }` — does `$p->tags[] = "x";` work?'),
+        options: [t('أيوه', 'Yes'), t('لأ، Error: Cannot modify readonly property', 'No, Error: Cannot modify readonly property'), t('بيعمل نسخة', 'It makes a copy'), t('warning بس', 'Only a warning')],
+        answer: 1,
+        explanation: t('تعديل array readonly = كتابة في الـ property نفسها، فممنوع. (لكن object جوه readonly property ممكن يتعدل جواه.)', 'Modifying a readonly array is a write to the property itself, so it fails. (An object held by a readonly property can still be mutated internally.)'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('`public private(set) int $count` معناها إيه؟', 'What does `public private(set) int $count` mean?'),
+        options: [
+          t('private تماما', 'Fully private'),
+          t('يتقري من برا ويتكتب من جوه الـ class بس', 'Readable outside, writable only inside the class'),
+          t('readonly', 'readonly'),
+          t('static', 'static'),
+        ],
+        answer: 1,
+        explanation: t('ده asymmetric visibility في PHP 8.4.', 'That is PHP 8.4 asymmetric visibility.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('أنهي ده encapsulation حقيقي؟', 'Which is real encapsulation?'),
+        options: [
+          t('`setBalance(int)` بتكتب أي رقم', '`setBalance(int)` writing any number'),
+          t('`withdraw(int)` بترفض لو الرصيد هيبقى سالب', '`withdraw(int)` refusing if the balance would go negative'),
+          t('public property', 'A public property'),
+          t('getter لكل property', 'A getter for every property'),
+        ],
+        answer: 1,
+        explanation: t('الـ object بيحمي الـ invariant بتاعه.', 'The object protects its own invariant.'),
+        difficulty: 'beginner',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Value object لـ DateRange', 'A DateRange value object'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('`final readonly class DateRange` فيها `start` و `end` من نوع `DateTimeImmutable`', '`final readonly class DateRange` with `start` and `end` of type `DateTimeImmutable`'),
+          t('ترفض لو `end` قبل `start`', 'Reject when `end` is before `start`'),
+          t('methods: `days(): int`، `contains(DateTimeImmutable)`، `overlaps(DateRange)`، `withEnd(DateTimeImmutable): self`', 'Methods: `days(): int`, `contains(DateTimeImmutable)`, `overlaps(DateRange)`, `withEnd(DateTimeImmutable): self`'),
+        ],
+        hints: [t('اتنين ranges بيتقاطعوا لو `a.start <= b.end && b.start <= a.end`', 'Two ranges overlap when `a.start <= b.end && b.start <= a.end`')],
+        solution: {
+          lang: 'php',
+          code: `<?php
+declare(strict_types=1);
+
+final readonly class DateRange
+{
+    public function __construct(
+        public DateTimeImmutable $start,
+        public DateTimeImmutable $end,
+    ) {
+        if ($end < $start) {
+            throw new InvalidArgumentException('End must not be before start');
+        }
+    }
+
+    public function days(): int
+    {
+        return (int) $this->start->diff($this->end)->days;
+    }
+
+    public function contains(DateTimeImmutable $d): bool
+    {
+        return $d >= $this->start && $d <= $this->end;
+    }
+
+    public function overlaps(DateRange $o): bool
+    {
+        return $this->start <= $o->end && $o->start <= $this->end;
+    }
+
+    public function withEnd(DateTimeImmutable $end): self
+    {
+        return new self($this->start, $end);
+    }
+}
+
+$stay = new DateRange(new DateTimeImmutable('2026-07-01'), new DateTimeImmutable('2026-07-05'));
+$other = new DateRange(new DateTimeImmutable('2026-07-04'), new DateTimeImmutable('2026-07-08'));
+var_dump($stay->days(), $stay->overlaps($other)); // int(4) bool(true)`,
+        },
+        explanation: t(
+          'لأن `DateTimeImmutable` نفسها immutable، الـ readonly هنا بقت deep فعليا. والـ `withEnd` بيعدي على الـ constructor تاني فالـ validation مضمونة حتى للنسخ الجديدة.',
+          'Because `DateTimeImmutable` is itself immutable, readonly here is effectively deep. `withEnd` goes through the constructor again, so validation also holds for derived copies.',
+        ),
+      },
+    ],
+    interview: [
+      {
+        q: t('هل الـ getters والـ setters لكل property تعتبر encapsulation؟', 'Are getters and setters for every property encapsulation?'),
+        a: t(
+          'لأ في الغالب. الـ encapsulation معناه إخفاء التمثيل الداخلي وحماية الـ invariants. setter بيقبل أي قيمة بيكشف الـ state زي public property بالظبط. الأحسن methods بأسماء من الـ domain (`withdraw`، `markPaid`) بتتحقق من القواعد، و value objects immutable.',
+          'Usually not. Encapsulation means hiding internal representation and protecting invariants. A setter that accepts any value exposes state exactly like a public property. Prefer domain-named methods (`withdraw`, `markPaid`) that enforce rules, plus immutable value objects.',
+        ),
+        level: 'junior',
+        kind: 'concept',
+        followUps: [t('إمتى الـ public property تبقى مقبولة؟', 'When is a public property acceptable?')],
+      },
+      {
+        q: t('إيه الفرق بين `readonly` و `const` و `private(set)`؟', 'What is the difference between `readonly`, `const` and `private(set)`?'),
+        a: t(
+          '`const` قيمة ثابتة على مستوى الـ class معروفة وقت الـ compile. `readonly` property قيمتها per-object وبتتكتب مرة واحدة (عادة في الـ constructor). `private(set)` (8.4) بتسمح للـ class تكتب أي عدد مرات بس بتمنع الكتابة من برا.',
+          '`const` is a class-level value known at compile time. A `readonly` property is per-object and written exactly once (usually in the constructor). `private(set)` (8.4) lets the class write any number of times but blocks outside writes.',
+        ),
+        level: 'mid',
+        kind: 'concept',
+      },
+    ],
+    related: ['php-oop-classes-objects', 'php-oop-inheritance-polymorphism', 'php-oop-enums', 'se-principles'],
+    realWorld: [
+      t('Laravel 11+ Data objects و `spatie/laravel-data` بيستخدموا readonly promoted properties للـ DTOs.', 'Laravel 11+ data objects and `spatie/laravel-data` use readonly promoted properties for DTOs.'),
+      t('مكتبة `brick/money` كلها immutable value objects بنفس فكرة `Money` هنا.', 'The `brick/money` library is built entirely from immutable value objects like the `Money` here.'),
+    ],
+  },
 ];
 
 export default lessons;

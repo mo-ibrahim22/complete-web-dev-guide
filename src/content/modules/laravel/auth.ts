@@ -374,5 +374,322 @@ public function store(Request $request)
   ],
 };
 
-const lessons: Lesson[] = [authentication];
+const sanctumPassport: Lesson = {
+  id: 'laravel-sanctum-passport',
+  title: t("الـ API Authentication: Sanctum و Passport", "API Authentication: Sanctum vs Passport"),
+  summary: t("تأمين الـ APIs: Sanctum للـ SPA cookies والـ personal tokens بالـ abilities، Passport لـ OAuth2 كامل، وإمتى تختار كل واحد.", "Securing APIs: Sanctum for SPA cookies and personal tokens with abilities, Passport for full OAuth2, and when to choose each."),
+  difficulty: 'intermediate',
+  minutes: 24,
+  group: G,
+  prerequisites: ['laravel-authentication', 'laravel-api-resources'],
+  objectives: [
+    t("تعمل SPA authentication بـ Sanctum cookies مع CSRF و CORS صح", "Set up Sanctum SPA cookie authentication with correct CSRF and CORS"),
+    t("تصدر وتلغي API tokens للموبايل بـ abilities و expiration", "Issue and revoke mobile API tokens with abilities and expiration"),
+    t("تفهم الـ OAuth2 grants اللي Passport بيقدمها (authorization code + PKCE، client credentials)", "Understand the OAuth2 grants Passport provides (authorization code + PKCE, client credentials)"),
+    t("تختار بين Sanctum و Passport بناءً على مين الـ clients", "Choose between Sanctum and Passport based on who the clients are"),
+  ],
+  sections: [
+    sec('problem', t("المشكلة: الـ API مالوش browser session", "The problem: an API has no browser session"), [
+      p("زي ما شفنا في [[laravel-authentication]]، الـ web guard بيعتمد على session cookie. بس تطبيق موبايل أو service تانية مش browser. محتاجين طريقة الـ client يثبت بيها شخصيته في كل request. Laravel بيديك أداتين رسميتين: **Sanctum** (خفيف، للـ clients بتوعك) و **Passport** (OAuth2 server كامل، لما clients تانية محتاجة تدخل باسم المستخدمين).",
+        "As we saw in [[laravel-authentication]], the web guard relies on a session cookie. A mobile app or another service is not a browser, so the client needs a way to prove its identity on every request. Laravel offers two official tools: **Sanctum** (lightweight, for your own clients) and **Passport** (a full OAuth2 server, for when other parties' clients act on behalf of your users)."),
+      p("تشبيه: Sanctum زي كارت العضوية في النادي — إنت اللي بتطلعه لأعضائك. Passport زي نظام \"تسجيل الدخول بحساب فوري\" — تطبيقات تانية بتطلب إذن المستخدم إنها تتصرف باسمه بصلاحيات محددة.",
+        "Analogy: Sanctum is a club membership card — you issue it to your own members. Passport is a \"Sign in with X\" system — third-party apps ask the user's permission to act on their behalf with limited scopes."),
+    ]),
+    sec('sanctum-spa', t("Sanctum: SPA cookie authentication", "Sanctum: SPA cookie authentication"), [
+      p("لو الـ SPA بتاعتك (React/Angular/Vue) على نفس الـ top-level domain بتاع الـ API، ما تستخدمش tokens خالص. Sanctum بيخلي الـ API يستخدم الـ session العادية بـ cookie `HttpOnly` — مفيش token في JavaScript يتسرق بـ XSS.",
+        "If your SPA (React/Angular/Vue) shares a top-level domain with the API, do not use tokens at all. Sanctum lets the API use the normal session with an `HttpOnly` cookie — no token in JavaScript for XSS to steal."),
+      code('bash', `
+        php artisan install:api        # installs Sanctum, creates routes/api.php + personal_access_tokens migration
+      `),
+      code('php', `
+        <?php
+        // bootstrap/app.php
+        ->withMiddleware(function (Middleware $middleware) {
+            $middleware->statefulApi();   // treat requests from stateful domains as session requests
+        })
+
+        // .env
+        // SANCTUM_STATEFUL_DOMAINS=app.example.com,localhost:5173
+        // SESSION_DOMAIN=.example.com
+        // FRONTEND_URL=https://app.example.com
+
+        // config/cors.php
+        'paths' => ['api/*', 'sanctum/csrf-cookie', 'login', 'logout'],
+        'allowed_origins' => [env('FRONTEND_URL')],
+        'supports_credentials' => true,
+
+        // routes/api.php
+        Route::middleware('auth:sanctum')->get('/user', fn (Request $r) => $r->user());
+      `, {
+        notes: [
+          [4, "`statefulApi()` بيضيف الـ session والـ CSRF middleware للـ requests الجاية من الـ domains المسجلة بس.", "`statefulApi()` adds session and CSRF middleware only for requests coming from registered stateful domains."],
+          [9, "`SESSION_DOMAIN` بنقطة في الأول عشان الـ cookie تتشارك بين `app.` و `api.`.", "A leading dot in `SESSION_DOMAIN` shares the cookie between `app.` and `api.`."],
+          [15, "`supports_credentials` لازم true عشان الـ browser يبعت الـ cookies cross-origin.", "`supports_credentials` must be true so the browser sends cookies cross-origin."],
+          [18, "الـ `auth:sanctum` guard بيجرب الـ session الأول، ولو مفيش بيدور على Bearer token.", "The `auth:sanctum` guard tries the session first, then falls back to a Bearer token."],
+        ],
+      }),
+      code('typescript', `
+        // SPA side (axios)
+        import axios from 'axios';
+        const api = axios.create({ baseURL: 'https://api.example.com', withCredentials: true, withXSRFToken: true });
+
+        await api.get('/sanctum/csrf-cookie');                 // sets XSRF-TOKEN cookie
+        await api.post('/login', { email, password });          // session cookie set (HttpOnly)
+        const { data: user } = await api.get('/api/user');      // authenticated via cookie
+      `, {
+        notes: [
+          [3, "`withCredentials` بيبعت الـ cookies، و `withXSRFToken` بيقرا `XSRF-TOKEN` ويبعته في header `X-XSRF-TOKEN`.", "`withCredentials` sends cookies; `withXSRFToken` reads `XSRF-TOKEN` and sends it as the `X-XSRF-TOKEN` header."],
+          [5, "لازم أول request يجيب الـ CSRF cookie قبل أي POST.", "The first call must fetch the CSRF cookie before any POST."],
+        ],
+      }),
+      diagram(`
+        sequenceDiagram
+          participant S as SPA app.example.com
+          participant A as API api.example.com
+          S->>A: GET /sanctum/csrf-cookie
+          A-->>S: Set-Cookie XSRF-TOKEN
+          S->>A: POST /login + X-XSRF-TOKEN
+          A-->>S: Set-Cookie laravel_session HttpOnly
+          S->>A: GET /api/orders with cookies
+          A->>A: auth:sanctum resolves session user
+          A-->>S: 200 JSON
+      `, t("Sanctum SPA flow", "Sanctum SPA flow")),
+      warn("أشهر مشكلة: 419 CSRF token mismatch أو 401 رغم الـ login. السبب تقريباً دايماً: الـ domain مش في `SANCTUM_STATEFUL_DOMAINS` (لازم بالـ port في الـ local)، أو `SESSION_DOMAIN` غلط، أو `supports_credentials` مش true.",
+        "The classic issue: 419 CSRF token mismatch, or 401 despite logging in. The cause is almost always: the domain is missing from `SANCTUM_STATEFUL_DOMAINS` (include the port locally), a wrong `SESSION_DOMAIN`, or `supports_credentials` not set to true."),
+    ]),
+    sec('sanctum-tokens', t("Sanctum: API tokens للموبايل", "Sanctum: API tokens for mobile"), [
+      p("للموبايل أو الـ CLI tools، Sanctum بيعمل **opaque tokens**: string عشوائي بيتخزن hashed (SHA-256) في جدول `personal_access_tokens`. كل token ممكن يبقى له **abilities** (زي scopes بسيطة) وتاريخ انتهاء.",
+        "For mobile or CLI tools, Sanctum issues **opaque tokens**: random strings stored hashed (SHA-256) in `personal_access_tokens`. Each token can carry **abilities** (simple scopes) and an expiry."),
+      code('php', `
+        <?php
+        use Laravel\\Sanctum\\HasApiTokens;
+
+        class User extends Authenticatable
+        {
+            use HasApiTokens, HasFactory, Notifiable;
+        }
+
+        // POST /api/v1/tokens  (mobile login)
+        public function store(Request $request)
+        {
+            $data = $request->validate([
+                'email' => 'required|email',
+                'password' => 'required',
+                'device_name' => 'required|string|max:100',
+            ]);
+
+            $user = User::where('email', $data['email'])->first();
+            if (! $user || ! Hash::check($data['password'], $user->password)) {
+                throw ValidationException::withMessages(['email' => __('auth.failed')]);
+            }
+
+            $token = $user->createToken(
+                $data['device_name'],
+                ['orders:read', 'orders:create'],
+                now()->addDays(30),
+            );
+
+            return response()->json(['token' => $token->plainTextToken, 'expires_at' => $token->accessToken->expires_at], 201);
+        }
+
+        // DELETE /api/v1/tokens/current  (logout this device)
+        public function destroy(Request $request)
+        {
+            $request->user()->currentAccessToken()->delete();
+            return response()->noContent();
+        }
+      `, {
+        notes: [
+          [24, "`createToken(name, abilities, expiresAt)` — الاسم بيظهر للـ user في صفحة \"الأجهزة\".", "`createToken(name, abilities, expiresAt)` — the name shows up on the user's \"devices\" page."],
+          [30, "`plainTextToken` بيظهر **مرة واحدة بس** بالشكل `id|random`؛ في الـ DB بيتخزن hash بس.", "`plainTextToken` is shown **only once**, formatted `id|random`; only the hash is stored."],
+          [36, "`currentAccessToken()->delete()` بيعمل logout للجهاز ده بس.", "`currentAccessToken()->delete()` logs out this device only."],
+        ],
+        output: `
+          HTTP/1.1 201 Created
+          {"token":"7|q8Zt3...","expires_at":"2026-12-30T10:00:00.000000Z"}
+        `,
+      }),
+      code('php', `
+        <?php
+        // checking abilities
+        if ($request->user()->tokenCan('orders:create')) { /* ... */ }
+
+        // bootstrap/app.php — register ability middleware aliases
+        $middleware->alias([
+            'abilities' => \\Laravel\\Sanctum\\Http\\Middleware\\CheckAbilities::class,
+            'ability'   => \\Laravel\\Sanctum\\Http\\Middleware\\CheckForAnyAbility::class,
+        ]);
+
+        Route::middleware(['auth:sanctum', 'abilities:orders:read,orders:create'])->post('/orders', /* all */);
+        Route::middleware(['auth:sanctum', 'ability:reports:read,admin'])->get('/reports', /* any */);
+
+        // housekeeping (routes/console.php)
+        Schedule::command('sanctum:prune-expired --hours=24')->daily();
+      `, {
+        notes: [
+          [3, "لو الـ request جاي بـ session (SPA)، `tokenCan` بيرجع true دايماً — عشان كده abilities مش بديل للـ Policies.", "For session (SPA) requests `tokenCan` always returns true — so abilities are no substitute for Policies."],
+          [11, "`abilities` = لازم كلهم، `ability` = أي واحد منهم.", "`abilities` = all required, `ability` = any one is enough."],
+        ],
+      }),
+      mistake("الاعتماد على الـ token abilities بس للـ authorization. الـ ability بتقول \"الـ token ده مسموح له يعمل orders\" مش \"الـ user ده يملك الـ order رقم 5\". لازم Policy كمان.",
+        "Relying on token abilities alone for authorization. An ability says \"this token may touch orders\", not \"this user owns order 5\". You still need a Policy."),
+    ]),
+    sec('passport', t("Passport: OAuth2 server كامل", "Passport: a full OAuth2 server"), [
+      p("Passport بيحول تطبيقك لـ **OAuth2 authorization server** (مبني على league/oauth2-server). محتاجه لما **third-party apps** عايزة تدخل على بيانات المستخدمين بإذنهم، أو عندك منظومة services بتعمل SSO.",
+        "Passport turns your app into an **OAuth2 authorization server** (built on league/oauth2-server). You need it when **third-party apps** must access users' data with their consent, or when you run an ecosystem of services needing SSO."),
+      code('bash', `
+        php artisan install:passport            # migrations, encryption keys, config
+        php artisan passport:client             # create an authorization-code client (redirect URI)
+        php artisan passport:client --client    # create a client-credentials (machine-to-machine) client
+      `),
+      code('php', `
+        <?php
+        // config/auth.php
+        'guards' => [
+            'api' => ['driver' => 'passport', 'provider' => 'users'],
+        ],
+
+        // User model
+        use Laravel\\Passport\\HasApiTokens;            // Passport's trait, not Sanctum's
+        use Laravel\\Passport\\Contracts\\OAuthenticatable;
+        class User extends Authenticatable implements OAuthenticatable { use HasApiTokens; }
+
+        // AppServiceProvider::boot()
+        Passport::tokensCan([
+            'orders:read' => 'Read your orders',
+            'profile:write' => 'Update your profile',
+        ]);
+        Passport::tokensExpireIn(now()->addMinutes(30));
+        Passport::refreshTokensExpireIn(now()->addDays(30));
+
+        // routes/api.php
+        Route::middleware('auth:api')->get('/me', fn (Request $r) => $r->user());
+      `, {
+        notes: [
+          [8, "Passport الحديث بيطلب الـ `OAuthenticatable` contract على الـ User model.", "Recent Passport versions require the `OAuthenticatable` contract on the User model."],
+          [13, "الـ scopes بتظهر للـ user في شاشة الموافقة (consent screen).", "Scopes are shown to the user on the consent screen."],
+          [17, "access tokens قصيرة + refresh tokens أطول — الـ refresh بيتعمله rotation.", "Short access tokens + longer refresh tokens — refresh tokens are rotated."],
+        ],
+      }),
+      diagram(`
+        sequenceDiagram
+          participant U as User browser
+          participant C as Third-party app
+          participant P as Your Laravel app with Passport
+          C->>U: redirect to /oauth/authorize?client_id&scope&code_challenge
+          U->>P: login + approve scopes
+          P-->>U: redirect to callback?code=abc
+          U->>C: code=abc
+          C->>P: POST /oauth/token code + code_verifier
+          P-->>C: access_token JWT + refresh_token
+          C->>P: GET /api/orders Bearer access_token
+      `, t("Authorization Code + PKCE عن طريق Passport", "Authorization Code + PKCE via Passport")),
+      table(
+        ['Grant', t("لمين", "For whom"), t("ملاحظات", "Notes")],
+        ['Authorization Code + PKCE', t("Third-party web/mobile/SPA apps", "Third-party web/mobile/SPA apps"), t("الموصى بيه للـ user-facing clients", "Recommended for user-facing clients")],
+        ['Client Credentials', t("Service-to-service من غير user", "Service-to-service without a user"), t("الـ token بيمثل الـ client نفسه", "The token represents the client itself")],
+        ['Device Authorization', t("Smart TVs و CLI tools", "Smart TVs and CLI tools"), t("الـ user يوافق من جهاز تاني", "The user approves from another device")],
+        ['Password grant', t("Legacy", "Legacy"), t("مقفول افتراضياً؛ ما تستخدموش في مشروع جديد", "Disabled by default; do not use in new projects")],
+        ['Implicit grant', t("Legacy", "Legacy"), t("Deprecated في OAuth 2.1 — استخدم PKCE", "Deprecated in OAuth 2.1 — use PKCE")],
+      ),
+      version("Passport 13 (Laravel 12): الـ password و implicit grants مقفولين افتراضياً، وفيه دعم للـ device authorization grant. القرار الموصى بيه للـ first-party apps هو Sanctum.",
+        "Passport 13 (Laravel 12): password and implicit grants are disabled by default and the device authorization grant is supported. For first-party apps the recommended choice is Sanctum."),
+    ]),
+    sec('comparison', t("Sanctum ولا Passport؟", "Sanctum vs Passport"), [
+      table(
+        [t("المعيار", "Criterion"), 'Sanctum', 'Passport'],
+        [t("الهدف", "Purpose"), t("Auth للـ clients بتوعك (SPA, mobile)", "Auth for your own clients (SPA, mobile)"), t("OAuth2 server لـ third parties", "OAuth2 server for third parties")],
+        [t("نوع الـ token", "Token type"), t("Opaque string، hash في الـ DB", "Opaque string, hashed in the DB"), t("JWT access token موقّع + refresh token", "Signed JWT access token + refresh token")],
+        [t("SPA cookie auth", "SPA cookie auth"), t("أيوه (الميزة الأساسية)", "Yes (a headline feature)"), t("مش هدفه", "Not its purpose")],
+        [t("Scopes", "Scopes"), t("Abilities بسيطة", "Simple abilities"), t("OAuth scopes + consent screen", "OAuth scopes + consent screen")],
+        [t("Refresh tokens", "Refresh tokens"), t("مفيش (tokens طويلة أو تعمل re-login)", "None (long-lived tokens or re-login)"), t("أيوه مع rotation", "Yes, with rotation")],
+        [t("Client credentials (M2M)", "Client credentials (M2M)"), t("مش مدعوم رسمياً", "Not officially supported"), t("مدعوم", "Supported")],
+        [t("التعقيد", "Complexity"), t("قليل جداً", "Very low"), t("أعلى: keys، clients، grants", "Higher: keys, clients, grants")],
+        [t("الأداء", "Performance"), t("DB lookup لكل request (cache ممكن)", "DB lookup per request (cacheable)"), t("التحقق من التوقيع + lookup للـ revocation", "Signature check + revocation lookup")],
+        [t("اختاره لما", "Choose when"), t("الـ frontend والموبايل بتوعك إنت", "You own the frontend and mobile apps"), t("شركاء/developers خارجيين أو SSO", "External partners/developers or SSO")],
+      ),
+      best("ابدأ بـ Sanctum في 90% من المشاريع. انقل لـ Passport لما يظهر احتياج حقيقي: \"عايزين partners يعملوا apps بتستخدم حسابات عملائنا\". ما تضيفش تعقيد OAuth2 من غير سبب.",
+        "Start with Sanctum in 90% of projects. Move to Passport when a real need appears: \"partners want to build apps using our customers' accounts\". Do not take on OAuth2 complexity without cause."),
+      tip("لو محتاج social login (Google/GitHub) ده **Socialite** — إنت هنا *client* لـ OAuth provider تاني، مش server. ممكن تجمع Socialite + Sanctum بسهولة.",
+        "If you need social login (Google/GitHub) that is **Socialite** — you are the OAuth *client* of another provider, not a server. Socialite + Sanctum combine easily."),
+    ]),
+  ],
+  quiz: [
+    { q: t("SPA على `app.shop.com` والـ API على `api.shop.com`. أأمن اختيار؟", "SPA on `app.shop.com`, API on `api.shop.com`. Safest choice?"),
+      options: [t("Sanctum token في localStorage", "Sanctum token in localStorage"), t("Sanctum SPA cookie auth", "Sanctum SPA cookie auth"), t("Passport password grant", "Passport password grant"), t("Basic auth", "Basic auth")],
+      answer: 1, explanation: t("نفس الـ site، فالـ HttpOnly cookie + CSRF أأمن من token يقدر الـ JS يقراه.", "Same site, so an HttpOnly cookie + CSRF is safer than a token readable by JS."), difficulty: 'intermediate' },
+    { q: t("Sanctum بيخزن الـ token إزاي في الـ DB؟", "How does Sanctum store tokens in the DB?"),
+      options: [t("Plain text", "Plain text"), t("SHA-256 hash", "SHA-256 hash"), t("Encrypted reversible", "Reversibly encrypted"), t("JWT", "JWT")],
+      answer: 1, explanation: t("الـ plain text بيظهر مرة واحدة للـ client؛ الـ DB فيها hash بس.", "Plain text is shown once to the client; the DB stores only the hash."), difficulty: 'beginner' },
+    { q: t("Service داخلية محتاجة تكلم الـ API من غير user. الـ grant المناسب في Passport؟", "An internal service must call the API without a user. Which Passport grant?"),
+      options: ['Authorization Code', 'Client Credentials', 'Implicit', 'Password'],
+      answer: 1, explanation: t("Client Credentials معمول للـ machine-to-machine.", "Client Credentials is built for machine-to-machine."), difficulty: 'intermediate' },
+    { q: t("`tokenCan('x')` بيرجع إيه لـ request جاي بـ Sanctum session cookie؟", "What does `tokenCan('x')` return for a Sanctum session-cookie request?"),
+      options: ['false', 'true', 'null', t("Exception", "An exception")],
+      answer: 1, explanation: t("الـ session requests بتاخد `TransientToken` اللي كل abilities بتاعته true.", "Session requests get a `TransientToken` whose abilities are all true."), difficulty: 'advanced' },
+  ],
+  exercises: [
+    {
+      title: t("إدارة أجهزة المستخدم", "User device management"), difficulty: 'intermediate',
+      requirements: [
+        t("`GET /api/v1/devices` يرجع tokens المستخدم (الاسم، آخر استخدام، الجهاز الحالي)", "`GET /api/v1/devices` lists the user's tokens (name, last used, current device)"),
+        t("`DELETE /api/v1/devices/{id}` يلغي token معين للمستخدم ده بس", "`DELETE /api/v1/devices/{id}` revokes a specific token belonging to this user only"),
+        t("`DELETE /api/v1/devices` يلغي كل الأجهزة ما عدا الحالي", "`DELETE /api/v1/devices` revokes all devices except the current one"),
+      ],
+      solution: { lang: 'php', code: `<?php
+class DeviceController
+{
+    public function index(Request $request)
+    {
+        $currentId = $request->user()->currentAccessToken()->id;
+
+        return $request->user()->tokens()->latest('last_used_at')->get()
+            ->map(fn ($t) => [
+                'id' => $t->id,
+                'name' => $t->name,
+                'last_used_at' => $t->last_used_at,
+                'current' => $t->id === $currentId,
+            ]);
+    }
+
+    public function destroy(Request $request, int $id)
+    {
+        $request->user()->tokens()->whereKey($id)->firstOrFail()->delete();
+        return response()->noContent();
+    }
+
+    public function destroyOthers(Request $request)
+    {
+        $request->user()->tokens()
+            ->whereKeyNot($request->user()->currentAccessToken()->id)
+            ->delete();
+        return response()->noContent();
+    }
+}` },
+      explanation: t("الـ query دايماً بتبدأ من `$request->user()->tokens()` فمستحيل user يلغي token حد تاني (IDOR). `firstOrFail` بيرجع 404 لو الـ token مش بتاعه.", "Queries always start from `$request->user()->tokens()`, making it impossible to revoke another user's token (IDOR). `firstOrFail` returns 404 for foreign tokens."),
+    },
+  ],
+  interview: [
+    { q: t("إمتى تختار Passport بدل Sanctum؟", "When would you choose Passport over Sanctum?"),
+      a: t("لما تحتاج OAuth2 حقيقي: third-party developers بيبنوا apps على حسابات المستخدمين (consent + scopes)، SSO بين منتجات، أو client credentials لـ M2M بـ standard. لو الـ clients كلها بتاعتك، Sanctum أبسط وكفاية.",
+        "When you need real OAuth2: third-party developers building on users' accounts (consent + scopes), SSO across products, or standards-based client credentials for M2M. If every client is yours, Sanctum is simpler and sufficient."),
+      level: 'mid', kind: 'concept' },
+    { q: t("الـ SPA بترجع 419 بعد الـ login على production بس. هتعمل debug إزاي؟", "The SPA gets 419 after login only in production. How do you debug?"),
+      a: t("أشيك: هل `/sanctum/csrf-cookie` اتنادى وبيرجع `XSRF-TOKEN`؟ الـ `SESSION_DOMAIN` (`.example.com`)، الـ `SANCTUM_STATEFUL_DOMAINS` فيها الـ domain بالظبط، `SESSION_SECURE_COOKIE=true` مع HTTPS، الـ CORS `supports_credentials`، والـ axios `withCredentials`. وأشوف الـ cookies في DevTools هل اتعملها block بسبب SameSite.",
+        "Check: is `/sanctum/csrf-cookie` called and returning `XSRF-TOKEN`? `SESSION_DOMAIN` (`.example.com`), the exact domain in `SANCTUM_STATEFUL_DOMAINS`, `SESSION_SECURE_COOKIE=true` with HTTPS, CORS `supports_credentials`, and axios `withCredentials`. Then inspect the cookies in DevTools for SameSite blocking."),
+      level: 'advanced', kind: 'debugging' },
+    { q: t("Sanctum مفيهوش refresh tokens. إزاي تتعامل مع ده في موبايل app؟", "Sanctum has no refresh tokens. How do you handle that in a mobile app?"),
+      a: t("token لكل جهاز بـ expiration معقول (مثلاً 30-90 يوم) + rotation: endpoint بيصدر token جديد ويمسح القديم وهو لسه صالح. تخزينه في Keychain/Keystore، وصفحة أجهزة للـ revoke. لو محتاج access tokens قصيرة جداً مع refresh، ده سبب منطقي لـ Passport.",
+        "One token per device with a reasonable expiry (e.g. 30–90 days) plus rotation: an endpoint issues a new token and deletes the old one while it is still valid. Store it in the Keychain/Keystore and offer a devices page for revocation. If you truly need very short access tokens with refresh, that is a sound reason for Passport."),
+      level: 'advanced', kind: 'scenario' },
+  ],
+  related: ['laravel-authentication', 'laravel-authorization', 'laravel-api-design', 'laravel-project-auth-api', 'security'],
+  realWorld: [
+    t("تطبيق موبايل بـ token لكل جهاز وصفحة \"الأجهزة المتصلة\"", "A mobile app with one token per device and a \"connected devices\" page"),
+    t("Dashboard بـ Angular على subdomain بيستخدم Sanctum cookies", "An Angular dashboard on a subdomain using Sanctum cookies"),
+    t("منصة بتسمح لـ partners يبنوا integrations بـ OAuth2 عن طريق Passport", "A platform letting partners build OAuth2 integrations via Passport"),
+  ],
+};
+
+const lessons: Lesson[] = [authentication, sanctumPassport];
 export default lessons;

@@ -566,6 +566,285 @@ export class AppModule implements NestModule {
       t('Stripe webhooks: middleware بيحتفظ بالـ raw body عشان التحقق من الـ signature.', 'Stripe webhooks: middleware preserves the raw body for signature verification.'),
     ],
   },
+
+  // ─────────────────────────────────────────────────────────────── 3
+  {
+    id: 'nestjs-guards',
+    title: t('الـ Guards: CanActivate و ExecutionContext و Authorization', 'Guards: CanActivate, ExecutionContext, and Authorization'),
+    summary: t(
+      'الـ guard هو اللي بيقرر الـ request يعدي للـ handler ولا لأ. هنكتب auth guard و roles guard و `@Public()` decorator و ownership guard، ونفهم الفرق بين 401 و 403 وإزاي الـ `Reflector` بيقرا الـ metadata.',
+      'A guard decides whether the request may reach the handler. We write an auth guard, a roles guard, a `@Public()` decorator, and an ownership guard, and learn 401 vs 403 and how the `Reflector` reads metadata.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 20,
+    group: G,
+    prerequisites: ['nestjs-request-pipeline', 'nestjs-decorators-metadata'],
+    objectives: [
+      t('تكتب guard بيعمل implement لـ `CanActivate`', 'Write a guard implementing `CanActivate`'),
+      t('تفرق بين authentication guard و authorization guard', 'Distinguish authentication guards from authorization guards'),
+      t('تستخدم `Reflector` و custom decorators للـ roles و public routes', 'Use `Reflector` and custom decorators for roles and public routes'),
+      t('تختار بين `false` و رمي exception مخصوص', 'Choose between returning `false` and throwing a specific exception'),
+    ],
+    sections: [
+      sec('what', t('الـ Guard يعني إيه؟', 'What is a guard?'), [
+        p(
+          'الـ guard هو class بيعمل implement لـ `CanActivate` وفيه method واحدة: `canActivate(context)` بترجع `boolean` أو `Promise<boolean>` أو `Observable<boolean>`. `true` = كمل، `false` = Nest بيرمي `ForbiddenException` (403). مسؤولية واحدة: **مين مسموحله يدخل**. زي البواب على باب العمارة: بيشوف الكارنيه ويقرر.',
+          'A guard is a class implementing `CanActivate` with one method: `canActivate(context)` returning `boolean`, `Promise<boolean>`, or `Observable<boolean>`. `true` = proceed, `false` = Nest throws `ForbiddenException` (403). Single responsibility: **who is allowed in**. Like a building doorman checking your ID card.',
+        ),
+        table(
+          ['', t('Authentication guard', 'Authentication guard'), t('Authorization guard', 'Authorization guard')],
+          [t('السؤال', 'Question'), t('إنت مين؟', 'Who are you?'), t('مسموحلك تعمل كده؟', 'Are you allowed to do this?')],
+          [t('بيعتمد على', 'Relies on'), t('token / session / API key', 'Token / session / API key'), t('`req.user` + metadata (`@Roles`)', '`req.user` + metadata (`@Roles`)')],
+          [t('الفشل', 'Failure'), '401 Unauthorized', '403 Forbidden'],
+          [t('مثال', 'Example'), 'JwtAuthGuard', 'RolesGuard, PoliciesGuard'],
+        ),
+      ]),
+      sec('auth-guard', t('Authentication guard بسيط', 'A simple authentication guard'), [
+        p(
+          'قبل ما نستخدم Passport (في [[nestjs-auth-jwt-refresh]])، خلينا نكتب JWT guard يدوي عشان نشوف إن مفيش سحر:',
+          'Before using Passport (in [[nestjs-auth-jwt-refresh]]), let us write a JWT guard by hand to see there is no magic:',
+        ),
+        code('typescript', `
+          @Injectable()
+          export class JwtAuthGuard implements CanActivate {
+            constructor(
+              private readonly jwt: JwtService,
+              private readonly reflector: Reflector,
+            ) {}
+
+            async canActivate(ctx: ExecutionContext): Promise<boolean> {
+              const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
+                ctx.getHandler(),
+                ctx.getClass(),
+              ]);
+              if (isPublic) return true;
+
+              const req = ctx.switchToHttp().getRequest<Request>();
+              const [scheme, token] = req.headers.authorization?.split(' ') ?? [];
+              if (scheme !== 'Bearer' || !token) throw new UnauthorizedException('Missing bearer token');
+
+              try {
+                req.user = await this.jwt.verifyAsync<JwtPayload>(token);
+              } catch {
+                throw new UnauthorizedException('Invalid or expired token');
+              }
+              return true;
+            }
+          }
+
+          // public.decorator.ts
+          export const IS_PUBLIC_KEY = 'isPublic';
+          export const Public = () => SetMetadata(IS_PUBLIC_KEY, true);
+        `, {
+          notes: [
+            [9, 'بيدور على `@Public()` على الـ method الأول ثم الـ class.', 'Looks for `@Public()` on the method first, then the class.'],
+            [18, 'بنرمي 401 صريح بدل `return false` اللي كان هيبقى 403 — الـ client لازم يعرف إنه محتاج يعمل login.', 'We throw an explicit 401 instead of `return false`, which would be 403 — the client must know to log in.'],
+            [21, '`verifyAsync` بيتحقق من الـ signature والـ `exp`.', '`verifyAsync` checks both the signature and `exp`.'],
+          ],
+        }),
+        code('typescript', `
+          // app.module.ts — كل الـ routes محمية by default
+          providers: [{ provide: APP_GUARD, useClass: JwtAuthGuard }]
+
+          @Controller('auth')
+          export class AuthController {
+            @Public()
+            @Post('login')
+            login(@Body() dto: LoginDto) { /* ... */ }
+
+            @Get('me')
+            me(@CurrentUser() user: JwtPayload) { return user; }
+          }
+        `),
+        best(
+          '**Secure by default**: الـ auth guard يبقى global، والـ public routes تتعلم صراحةً بـ `@Public()`. العكس (تفتكر تحط `@UseGuards` على كل controller) معناه إن أول endpoint تنساه هيبقى مفتوح.',
+          '**Secure by default**: make the auth guard global and explicitly mark public routes with `@Public()`. The opposite (remembering `@UseGuards` on each controller) means the first endpoint you forget is wide open.',
+        ),
+      ]),
+      sec('roles', t('Roles guard بالـ Reflector', 'A roles guard with the Reflector'), [
+        code('typescript', `
+          export enum Role { User = 'user', Editor = 'editor', Admin = 'admin' }
+
+          // roles.decorator.ts — Nest 10+ typed decorator
+          export const Roles = Reflector.createDecorator<Role[]>();
+
+          @Injectable()
+          export class RolesGuard implements CanActivate {
+            constructor(private readonly reflector: Reflector) {}
+
+            canActivate(ctx: ExecutionContext): boolean {
+              const required = this.reflector.getAllAndOverride(Roles, [ctx.getHandler(), ctx.getClass()]);
+              if (!required?.length) return true;
+
+              const { user } = ctx.switchToHttp().getRequest<{ user?: JwtPayload }>();
+              if (!user) throw new UnauthorizedException();
+              return required.some((role) => user.roles.includes(role));
+            }
+          }
+
+          @Controller('articles')
+          @Roles([Role.Editor, Role.Admin])
+          export class ArticlesController {
+            @Get() list() {}                         // editor or admin
+
+            @Delete(':id')
+            @Roles([Role.Admin])                     // overrides: admin only
+            remove(@Param('id') id: string) {}
+          }
+        `, {
+          notes: [
+            [4, '`Reflector.createDecorator` بيعمل decorator و key مع type safety من غير `SetMetadata` يدوي.', '`Reflector.createDecorator` creates a decorator and key with type safety, without manual `SetMetadata`.'],
+            [11, '`getAllAndOverride` = الـ method يغلب الـ class. لو عايز تجمع الاتنين استخدم `getAllAndMerge`.', '`getAllAndOverride` = method wins over class. To combine both use `getAllAndMerge`.'],
+            [16, '`some` = أي role من المطلوبين كفاية. لو عايز كلهم استخدم `every`.', '`some` = any required role suffices. Use `every` to require all.'],
+          ],
+          output: `
+            DELETE /articles/9   (user.roles = ['editor']) → 403 Forbidden resource
+            DELETE /articles/9   (user.roles = ['admin'])  → 200
+          `,
+        }),
+        info(
+          'ترتيب التسجيل مهم: `JwtAuthGuard` لازم يتنفذ قبل `RolesGuard` عشان `req.user` يبقى موجود. لو الاتنين `APP_GUARD` سجلهم بالترتيب ده في نفس الـ module.',
+          'Registration order matters: `JwtAuthGuard` must run before `RolesGuard` so `req.user` exists. If both are `APP_GUARD`, register them in that order within the same module.',
+        ),
+      ]),
+      sec('ownership', t('Ownership و resource-based checks', 'Ownership and resource-based checks'), [
+        p(
+          'الـ roles مش كفاية لقاعدة زي "المستخدم يعدل الـ order بتاعه بس". هنا الـ guard محتاج يجيب الـ resource. فيه رأيين: تعملها في guard (واضح ومتجمع) أو في الـ service (لأن الـ service كده كده هيجيب الـ resource). الـ guard مناسب لما القاعدة بسيطة ومتكررة.',
+          'Roles are not enough for a rule like "users may edit only their own order". The guard then needs to load the resource. There are two schools: do it in a guard (explicit and centralized) or in the service (since the service loads the resource anyway). A guard fits when the rule is simple and repeated.',
+        ),
+        code('typescript', `
+          @Injectable()
+          export class OrderOwnerGuard implements CanActivate {
+            constructor(private readonly orders: OrdersService) {}
+
+            async canActivate(ctx: ExecutionContext) {
+              const req = ctx.switchToHttp().getRequest();
+              const user: JwtPayload = req.user;
+              if (user.roles.includes(Role.Admin)) return true;
+
+              const order = await this.orders.findOne(Number(req.params.id));
+              if (!order) throw new NotFoundException();
+              if (order.customerId !== user.sub) throw new ForbiddenException('Not your order');
+
+              req.order = order;           // تجنب query تانية في الـ handler
+              return true;
+            }
+          }
+
+          @Patch(':id')
+          @UseGuards(OrderOwnerGuard)
+          update(@Req() req: { order: Order }, @Body() dto: UpdateOrderDto) {
+            return this.orders.update(req.order, dto);
+          }
+        `, {
+          notes: [
+            [10, 'خلي بالك: `req.params.id` لسه string هنا — الـ pipes ماتنفذتش.', 'Note: `req.params.id` is still a string here — pipes have not run yet.'],
+            [12, 'بعض الفرق بترجع 404 بدل 403 عشان ماتكشفش إن الـ resource موجود.', 'Some teams return 404 instead of 403 to avoid revealing the resource exists.'],
+          ],
+        }),
+        warn(
+          'الـ guards بتتنفذ **قبل** الـ pipes، فأي param بتقراه من `req.params` أو `req.body` جوه الـ guard لسه ماتعملوش validation ولا transform. اعمل الـ parsing بنفسك بحذر.',
+          'Guards run **before** pipes, so any param read from `req.params` or `req.body` inside a guard is unvalidated and untransformed. Parse it yourself carefully.',
+        ),
+      ]),
+      sec('mistakes', t('أخطاء شائعة', 'Common mistakes'), [
+        mistake(
+          'ترجع `false` من الـ auth guard لما الـ token مش موجود. ده بيطلع 403، والـ frontend مش هيعمل refresh/redirect للـ login لأنه بيستنى 401.',
+          'Returning `false` from the auth guard when the token is missing. That yields 403, and the frontend will not refresh/redirect to login because it expects 401.',
+        ),
+        mistake(
+          'تقرا الـ roles من الـ request body أو header يبعته الـ client. الـ roles لازم تيجي من مصدر موثوق: الـ JWT الموقّع أو الداتابيز.',
+          'Reading roles from the request body or a client-sent header. Roles must come from a trusted source: the signed JWT or the database.',
+        ),
+        mistake(
+          'تنسى إن الـ guards بتشتغل على WebSockets و microservices برضه — `switchToHttp()` في gateway هيرجع objects غلط. استخدم `ctx.getType()`.',
+          'Forgetting guards also run on WebSockets and microservices — `switchToHttp()` inside a gateway returns the wrong objects. Use `ctx.getType()`.',
+        ),
+        ul(
+          ['خلي كل guard مسؤول عن سؤال واحد.', 'Keep each guard answering one question.'],
+          ['ارمي exceptions مخصوصة (`UnauthorizedException` vs `ForbiddenException`).', 'Throw specific exceptions (`UnauthorizedException` vs `ForbiddenException`).'],
+          ['الـ permissions المعقدة (CASL/policies) اتشرحت في [[nestjs-auth-rbac]].', 'Complex permissions (CASL/policies) are covered in [[nestjs-auth-rbac]].'],
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('`canActivate` رجعت `false`. الـ status code إيه؟', '`canActivate` returned `false`. What is the status code?'),
+        options: ['401', '403', '400', '404'],
+        answer: 1,
+        explanation: t('Nest بيرمي `ForbiddenException` تلقائي.', 'Nest throws `ForbiddenException` automatically.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('`@Roles([Admin])` على الـ method و `@Roles([Editor])` على الـ class مع `getAllAndOverride`. القيمة إيه؟', '`@Roles([Admin])` on the method and `@Roles([Editor])` on the class with `getAllAndOverride`. What is the value?'),
+        options: ['[Editor]', '[Admin]', '[Admin, Editor]', 'undefined'],
+        answer: 1,
+        explanation: t('الـ handler بيغلب.', 'The handler wins.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('ليه `req.params.id` جوه الـ guard string حتى مع `ParseIntPipe`؟', 'Why is `req.params.id` a string inside a guard even with `ParseIntPipe`?'),
+        options: [t('bug', 'A bug'), t('الـ guards بتتنفذ قبل الـ pipes', 'Guards run before pipes'), t('الـ guards مش بتشوف الـ params', 'Guards cannot see params'), t('لازم `transform: true`', '`transform: true` is required')],
+        answer: 1,
+        explanation: t('ترتيب الـ pipeline.', 'Pipeline order.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('API key guard', 'An API key guard'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('`@ApiKeyProtected()` decorator على الـ controllers اللي بيستخدمها partners', 'An `@ApiKeyProtected()` decorator for partner-facing controllers'),
+          t('الـ guard يقرا `x-api-key` ويقارنه بقايمة من الـ config بـ constant-time comparison', 'The guard reads `x-api-key` and compares it against a config list using constant-time comparison'),
+          t('401 لو مش موجود، 403 لو غلط', '401 if missing, 403 if wrong'),
+        ],
+        solution: {
+          lang: 'typescript',
+          code: `export const ApiKeyProtected = Reflector.createDecorator<boolean>({ transform: () => true });
+
+@Injectable()
+export class ApiKeyGuard implements CanActivate {
+  private readonly keys: Buffer[];
+  constructor(private readonly reflector: Reflector, config: ConfigService) {
+    this.keys = config.getOrThrow<string>('PARTNER_API_KEYS').split(',').map((k) => Buffer.from(k));
+  }
+
+  canActivate(ctx: ExecutionContext) {
+    const needed = this.reflector.getAllAndOverride(ApiKeyProtected, [ctx.getHandler(), ctx.getClass()]);
+    if (!needed) return true;
+    const header = ctx.switchToHttp().getRequest<Request>().header('x-api-key');
+    if (!header) throw new UnauthorizedException('Missing API key');
+    const given = Buffer.from(header);
+    const ok = this.keys.some((k) => k.length === given.length && timingSafeEqual(k, given));
+    if (!ok) throw new ForbiddenException('Invalid API key');
+    return true;
+  }
+}`,
+        },
+        explanation: t('`timingSafeEqual` بيمنع timing attacks، والـ decorator بيخلي الـ guard global بس شغال على الـ routes المعلّمة.', '`timingSafeEqual` prevents timing attacks, and the decorator lets the guard be global yet active only on marked routes.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('إزاي تعمل كل الـ routes محمية ماعدا شوية public؟', 'How do you protect all routes except a few public ones?'),
+        a: t('`APP_GUARD` بالـ auth guard، و `@Public()` = `SetMetadata(IS_PUBLIC_KEY, true)`، والـ guard يعمل `reflector.getAllAndOverride(IS_PUBLIC_KEY, [handler, class])` ويرجع `true` لو موجود.', '`APP_GUARD` with the auth guard, `@Public()` = `SetMetadata(IS_PUBLIC_KEY, true)`, and the guard calls `reflector.getAllAndOverride(IS_PUBLIC_KEY, [handler, class])` returning `true` when set.'),
+        level: 'junior',
+        kind: 'coding',
+      },
+      {
+        q: t('الـ ownership check تعمله في guard ولا service؟', 'Should an ownership check live in a guard or a service?'),
+        a: t('الاتنين مقبول. الـ guard بيخلي القاعدة declarative وظاهرة على الـ route، بس بيعمل query زيادة إلا لو حطيت الـ resource على الـ request. الـ service أنسب لما القاعدة جزء من الـ domain أو محتاجة transaction، وبيتختبر أسهل. المهم إن القاعدة تبقى في مكان واحد.', 'Both are acceptable. A guard makes the rule declarative and visible on the route, but costs an extra query unless you attach the resource to the request. The service fits when the rule is part of the domain or needs a transaction, and it is easier to test. What matters is that the rule lives in one place.'),
+        level: 'mid',
+        kind: 'scenario',
+      },
+    ],
+    related: ['nestjs-request-pipeline', 'nestjs-auth-rbac', 'nestjs-auth-jwt-refresh', 'nestjs-decorators-metadata'],
+    realWorld: [
+      t('Admin panels: `@Roles(Admin)` على controller كامل و `@Public()` على endpoint الـ login.', 'Admin panels: `@Roles(Admin)` on an entire controller and `@Public()` on the login endpoint.'),
+      t('B2B APIs: API key guard للـ partners و JWT guard للـ users على نفس التطبيق.', 'B2B APIs: an API key guard for partners and a JWT guard for users in the same app.'),
+    ],
+  },
 ];
 
 export default lessons;

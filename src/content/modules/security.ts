@@ -11,9 +11,10 @@ import encryption from './security/encryption';
 import sqlInjection from './security/sql-injection';
 import xss from './security/xss';
 import csrfCors from './security/csrf-cors';
+import rateLimiting from './security/rate-limiting';
 
 const mod: ModuleContent = {
   id: 'security',
-  lessons: [authnAuthz, sessionsCookies, jwt, refreshRotation, passwordHashing, oauth2Pkce, oidc, rbacPermissions, encryption, sqlInjection, xss, csrfCors],
+  lessons: [authnAuthz, sessionsCookies, jwt, refreshRotation, passwordHashing, oauth2Pkce, oidc, rbacPermissions, encryption, sqlInjection, xss, csrfCors, rateLimiting],
 };
 export default mod;

@@ -4,9 +4,10 @@ import advanced from './php/advanced';
 import io from './php/io';
 import composer from './php/composer';
 import database from './php/database';
+import dbPatterns from './php/db-patterns';
 
 const mod: ModuleContent = {
   id: 'php',
-  lessons: [...basics, ...advanced, ...io, ...composer, ...database],
+  lessons: [...basics, ...advanced, ...io, ...composer, ...database, ...dbPatterns],
 };
 export default mod;

@@ -285,7 +285,7 @@ const lessons: Lesson[] = [
         title: t('تحويل رصيد بين محفظتين', 'Transfer balance between two wallets'),
         difficulty: 'advanced',
         requirements: [
-          t('function `transfer(PDO $pdo, int $from, int $to, int $amount): void`', 'A function `transfer(PDO $pdo, int $from, int $to, int $amount): void`'),
+          t('اكتب function `transfer(PDO $pdo, int $from, int $to, int $amount): void`', 'A function `transfer(PDO $pdo, int $from, int $to, int $amount): void`'),
           t('اقفل الصفين بـ `FOR UPDATE` بترتيب ثابت (الـ id الأصغر الأول) عشان تتجنب deadlock', 'Lock both rows with `FOR UPDATE` in a fixed order (smaller id first) to avoid deadlocks'),
           t('ارمي exception لو الرصيد مش كفاية، و rollback', 'Throw and roll back on insufficient balance'),
         ],

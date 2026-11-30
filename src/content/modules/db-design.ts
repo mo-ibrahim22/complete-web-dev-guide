@@ -3,9 +3,10 @@ import choosingDatabase from './db-design/choosing-database';
 import relationalModeling from './db-design/relational-modeling';
 import documentModeling from './db-design/document-modeling';
 import indexingStrategies from './db-design/indexing-strategies';
+import queryOptimization from './db-design/query-optimization';
 
 const mod: ModuleContent = {
   id: 'db-design',
-  lessons: [choosingDatabase, relationalModeling, documentModeling, indexingStrategies].flat(),
+  lessons: [choosingDatabase, relationalModeling, documentModeling, indexingStrategies, queryOptimization].flat(),
 };
 export default mod;

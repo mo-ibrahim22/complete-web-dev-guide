@@ -576,6 +576,250 @@ async onPlaced(@Payload() evt: { messageId: string; orderId: number }, @Ctx() ct
       t('Kafka بيغذّي الـ analytics والـ search indexes من events الأوردرات.', 'Kafka feeds analytics and search indexes from order events.'),
     ],
   },
+  // ───────────────────────────────────────────────────────────── 3. Gateway & distributed architecture
+  {
+    id: 'nestjs-microservices-gateway',
+    title: t('API Gateway والتواصل بين الـ Services والـ Distributed Architecture', 'API Gateway, Service Communication and Distributed Architecture'),
+    summary: t(
+      'إزاي تبني API gateway في Nest (auth، aggregation، rate limiting)، وتتعامل مع الـ distributed transactions بالـ Saga، والـ tracing، والـ monorepo للـ contracts.',
+      'How to build an API gateway in Nest (auth, aggregation, rate limiting), handle distributed transactions with sagas, trace requests, and share contracts via a monorepo.',
+    ),
+    difficulty: 'advanced',
+    minutes: 23,
+    group: G,
+    prerequisites: ['nestjs-microservices-transports'],
+    objectives: [
+      t('تصمم API gateway بيعمل auth مرة واحدة ويوزّع الـ requests', 'Design an API gateway that authenticates once and routes requests'),
+      t('تعمل aggregation من أكتر من service بالتوازي', 'Aggregate data from several services in parallel'),
+      t('تطبّق Saga (choreography و orchestration) بدل الـ distributed transactions', 'Apply sagas (choreography and orchestration) instead of distributed transactions'),
+      t('تنظّم الـ contracts في Nest monorepo', 'Organise contracts in a Nest monorepo'),
+    ],
+    sections: [
+      sec('arch', t('الصورة الكاملة', 'The big picture'), [
+        diagram(`
+          flowchart LR
+            C["Clients: Web / Mobile"] --> LB["Load Balancer / Nginx"]
+            LB --> GW["API Gateway - NestJS HTTP"]
+            GW -- "TCP/gRPC send" --> U["Users Service"]
+            GW -- "TCP/gRPC send" --> O["Orders Service"]
+            GW -- "TCP/gRPC send" --> P["Catalog Service"]
+            O -- "emit order.placed" --> MQ[("RabbitMQ / Kafka")]
+            MQ --> B["Billing Service"]
+            MQ --> N["Notifications Service"]
+            U --- UDB[("users DB")]
+            O --- ODB[("orders DB")]
+            B --- BDB[("billing DB")]
+        `, t('الـ gateway هو الباب الوحيد للعملاء؛ الـ services بتتكلم sync للـ queries و async للأحداث.', 'The gateway is the only door for clients; services talk synchronously for queries and asynchronously for events.')),
+        ul(
+          ["**الـ Gateway**: authentication، rate limiting، CORS، request aggregation، تحويل الأخطاء لـ HTTP. مفيش business logic.", "**Gateway**: authentication, rate limiting, CORS, request aggregation, mapping errors to HTTP. No business logic."],
+          ["**كل service** بتملك الـ data بتاعتها — مفيش service بتقرا من DB service تانية.", "**Each service** owns its data — no service reads another service's database."],
+          ["**الـ Broker** بيفصل الـ producers عن الـ consumers زمنياً.", "**The broker** decouples producers from consumers in time."],
+        ),
+      ]),
+      sec('gateway', t('Gateway في Nest: Auth مرة واحدة + Aggregation', 'A Nest gateway: authenticate once + aggregation'), [
+        code('typescript', `
+          @Controller('dashboard')
+          @UseGuards(JwtAuthGuard)
+          export class DashboardController {
+            constructor(
+              @Inject('USERS') private readonly users: ClientProxy,
+              @Inject('ORDERS') private readonly orders: ClientProxy,
+            ) {}
+
+            @Get()
+            async get(@CurrentUser() user: AuthUser) {
+              const ctx = { userId: user.id, roles: user.roles, correlationId: randomUUID() };
+              const [profile, recent] = await Promise.all([
+                lastValueFrom(this.users.send('users.profile', { ...ctx }).pipe(timeout(1000))),
+                lastValueFrom(
+                  this.orders.send('orders.recent', { ...ctx, limit: 5 }).pipe(
+                    timeout(1000),
+                    catchError(() => of([])), // degrade gracefully
+                  ),
+                ),
+              ]);
+              return { profile, recentOrders: recent };
+            }
+          }
+        `, {
+          notes: [
+            [2, 'الـ JWT بيتتحقق منه **هنا بس**؛ الـ services الداخلية بتستلم `userId` و `roles` موثوقين.', 'The JWT is verified **only here**; internal services receive trusted `userId` and `roles`.'],
+            [12, '`Promise.all` = الـ calls بالتوازي، فالـ latency = أبطأ call مش مجموعهم.', '`Promise.all` = calls run in parallel, so latency = slowest call, not the sum.'],
+            [17, 'لو الـ orders واقعة، الـ dashboard يفضل شغال بـ list فاضية بدل 500.', 'If orders is down, the dashboard still works with an empty list instead of a 500.'],
+          ],
+        }),
+        warn(
+          "الـ internal network مش trust zone تلقائياً. في بيئات حساسة استخدم mTLS بين الـ services أو service mesh، وماتعرضش ports الـ microservices للإنترنت.",
+          "The internal network is not automatically a trust zone. In sensitive environments use mTLS between services or a service mesh, and never expose microservice ports to the internet.",
+        ),
+      ]),
+      sec('saga', t('الـ Saga بدل الـ Distributed Transaction', 'Sagas instead of distributed transactions'), [
+        p(
+          "مفيش `BEGIN ... COMMIT` بيغطي 3 databases. الـ Saga = سلسلة local transactions، ولكل خطوة **compensating action** بتلغي أثرها لو خطوة بعدها فشلت. مثال الأوردر: احجز المخزون → اخصم الفلوس → أكد الأوردر. لو الخصم فشل → فك حجز المخزون → ألغي الأوردر.",
+          "There is no `BEGIN ... COMMIT` across 3 databases. A saga is a sequence of local transactions, each with a **compensating action** that undoes it if a later step fails. Order example: reserve stock → charge payment → confirm order. If the charge fails → release stock → cancel order.",
+        ),
+        diagram(`
+          sequenceDiagram
+            participant O as Orders
+            participant I as Inventory
+            participant B as Billing
+            O->>O: create order PENDING
+            O-)I: order.placed
+            I->>I: reserve stock
+            I-)B: stock.reserved
+            B->>B: charge card - FAILS
+            B-)I: payment.failed
+            I->>I: release stock (compensation)
+            B-)O: payment.failed
+            O->>O: mark CANCELLED (compensation)
+        `),
+        table(
+          [t('النوع', 'Style'), t('الفكرة', 'Idea'), t('مميزات', 'Pros'), t('عيوب', 'Cons')],
+          ['Choreography', t('كل service بتسمع events وتتصرف', 'Each service reacts to events'), t('مفيش مركز، coupling قليل', 'No central point, low coupling'), t('صعب تشوف الـ flow كله', 'Hard to see the whole flow')],
+          ['Orchestration', t('service (orchestrator) بتدي أوامر بالترتيب وبتحفظ state', 'An orchestrator issues commands in order and keeps state'), t('الـ flow واضح في مكان واحد', 'Flow visible in one place'), t('الـ orchestrator ممكن يبقى god service', 'Orchestrator may become a god service')],
+        ),
+        code('typescript', `
+          // Orchestrator state machine (orders-service), persisted per order
+          type SagaStep = 'RESERVING' | 'CHARGING' | 'CONFIRMED' | 'COMPENSATING' | 'CANCELLED';
+
+          @EventPattern('stock.reserved')
+          async onReserved(@Payload() e: { orderId: string }) {
+            await this.saga.transition(e.orderId, 'RESERVING', 'CHARGING');
+            this.billing.emit('billing.charge', { orderId: e.orderId, idempotencyKey: \`charge-\${e.orderId}\` });
+          }
+
+          @EventPattern('payment.failed')
+          async onPaymentFailed(@Payload() e: { orderId: string }) {
+            await this.saga.transition(e.orderId, 'CHARGING', 'COMPENSATING');
+            this.inventory.emit('inventory.release', { orderId: e.orderId });
+          }
+        `, {
+          notes: [
+            [6, '`transition(from, to)` بيعمل `UPDATE ... WHERE step = from` — لو الـ event اتكرر مش هيعمل حاجة.', '`transition(from, to)` runs `UPDATE ... WHERE step = from` — a duplicate event does nothing.'],
+            [7, 'الـ idempotency key بيمنع خصم مزدوج لو الأمر اتبعت مرتين.', 'The idempotency key prevents a double charge if the command is sent twice.'],
+          ],
+        }),
+      ]),
+      sec('monorepo', t('Nest Monorepo والـ Contracts', 'Nest monorepo and contracts'), [
+        code('bash', `
+          nest new shop && cd shop
+          nest g app api-gateway
+          nest g app orders-service
+          nest g library contracts
+          # apps/api-gateway, apps/orders-service, libs/contracts
+        `),
+        code('typescript', `
+          // libs/contracts/src/orders.ts
+          export const ORDERS_PATTERNS = {
+            GET: 'orders.get',
+            RECENT: 'orders.recent',
+          } as const;
+
+          export const ORDER_EVENTS = { PLACED: 'order.placed.v1' } as const;
+
+          export interface OrderPlacedV1 {
+            orderId: string;
+            userId: string;
+            total: number;      // minor units (piasters/cents)
+            occurredAt: string; // ISO
+          }
+        `, {
+          notes: [
+            [7, 'حط version في اسم الـ event؛ لما الشكل يتغير بشكل breaking تنشر `v2` جنب `v1` لفترة.', 'Version the event name; on a breaking change publish `v2` alongside `v1` for a while.'],
+            [11, 'الفلوس بالـ minor units (integer) عشان تتجنب أخطاء الـ floating point.', 'Money in minor units (integer) to avoid floating-point errors.'],
+          ],
+        }),
+        best(
+          "الـ consumers لازم يكونوا **tolerant readers**: يتجاهلوا الـ fields الجديدة ومايقعوش عليها، عشان الـ producer يقدر يضيف fields من غير ما يكسر حد.",
+          "Consumers must be **tolerant readers**: ignore unknown fields instead of failing, so producers can add fields without breaking anyone.",
+        ),
+      ]),
+      sec('ops', t('الـ Observability في نظام موزع', 'Observability in a distributed system'), [
+        ul(
+          ["**Correlation ID**: الـ gateway بيولّده (أو ياخده من `x-request-id`) وبيمرره في كل message؛ كل log فيه الـ ID.", "**Correlation ID**: the gateway generates it (or takes `x-request-id`) and passes it in every message; every log line includes it."],
+          ["**Distributed tracing**: OpenTelemetry SDK + auto-instrumentation لـ HTTP و amqplib و kafkajs و pg → Jaeger/Tempo.", "**Distributed tracing**: OpenTelemetry SDK + auto-instrumentation for HTTP, amqplib, kafkajs and pg → Jaeger/Tempo."],
+          ["**Health**: كل service فيها Terminus `MicroserviceHealthIndicator` للـ broker و DB.", "**Health**: each service exposes Terminus `MicroserviceHealthIndicator` for the broker and DB."],
+          ["**Metrics**: queue depth، consumer lag (Kafka)، error rate، p95 latency لكل pattern.", "**Metrics**: queue depth, consumer lag (Kafka), error rate, p95 latency per pattern."],
+        ),
+        mistake(
+          "Shared database بين الـ services «عشان أسهل» — كده أي تغيير في الـ schema بيكسر services تانية، وانت رجعت monolith بس أبطأ.",
+          "A shared database between services \"because it's easier\" — any schema change then breaks other services, and you are back to a monolith, only slower.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('مين المفروض يتحقق من الـ JWT في architecture فيها gateway؟', 'Who should verify the JWT in a gateway architecture?'),
+        options: [t('كل service', 'Every service'), t('الـ gateway، والـ services تستلم identity موثوقة', 'The gateway; services receive a trusted identity'), t('الـ DB', 'The DB'), t('محدش', 'No one')],
+        answer: 1,
+        explanation: t('ومع mTLS أو network policies عشان محدش يتجاوز الـ gateway.', 'Together with mTLS or network policies so nobody bypasses the gateway.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('الـ compensating action في الـ Saga هي إيه؟', 'What is a compensating action in a saga?'),
+        options: [t('rollback للـ DB', 'A DB rollback'), t('عملية business بتلغي أثر خطوة سابقة', 'A business operation that undoes a previous step'), t('retry', 'A retry'), t('lock', 'A lock')],
+        answer: 1,
+        explanation: t('الخطوة السابقة اتعملها commit خلاص، فلازم عملية عكسية.', 'The previous step already committed, so an inverse operation is needed.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('إيه عيب الـ choreography الأساسي؟', 'Main drawback of choreography?'),
+        options: [t('single point of failure', 'Single point of failure'), t('صعب تتابع الـ flow الكامل', 'Hard to follow the whole flow'), t('مش بيدعم events', 'No events'), t('بطيء جداً', 'Very slow')],
+        answer: 1,
+        explanation: t('الـ logic متوزع على services كتير.', 'Logic is spread across many services.'),
+        difficulty: 'advanced',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Aggregation endpoint بـ degradation', 'Aggregation endpoint with degradation'),
+        difficulty: 'advanced',
+        requirements: [
+          t('`GET /products/:id` يجمع catalog (إجباري) و reviews (اختياري) و stock (اختياري)', '`GET /products/:id` combines catalog (required), reviews (optional) and stock (optional)'),
+          t('لو catalog وقع → 503؛ لو التانيين وقعوا → `null` في الـ field', 'If catalog fails → 503; if the others fail → `null` in that field'),
+        ],
+        solution: {
+          lang: 'typescript',
+          code: `@Get(':id')
+async get(@Param('id') id: string) {
+  const call = <T>(c: ClientProxy, p: string) => lastValueFrom(c.send<T>(p, { id }).pipe(timeout(800)));
+  const [product, reviews, stock] = await Promise.allSettled([
+    call(this.catalog, 'catalog.get'), call(this.reviews, 'reviews.summary'), call(this.stock, 'stock.get'),
+  ]);
+  if (product.status === 'rejected') throw new ServiceUnavailableException('catalog unavailable');
+  return {
+    ...product.value,
+    reviews: reviews.status === 'fulfilled' ? reviews.value : null,
+    stock: stock.status === 'fulfilled' ? stock.value : null,
+  };
+}`,
+        },
+        explanation: t('`allSettled` مش بيقف عند أول فشل، فتقدر تقرر لكل dependency لوحدها.', '`allSettled` does not stop at the first failure, so you decide per dependency.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('صمم flow لعمل order في microservices من غير distributed transaction.', 'Design an order-placement flow across microservices without a distributed transaction.'),
+        a: t(
+          'Orders تكتب order PENDING + outbox event في transaction واحدة. Inventory تسمع وتحجز (أو ترفض). Billing تخصم بـ idempotency key. النجاح → Orders تعمل CONFIRMED. أي فشل → compensations (release stock، refund) والأوردر CANCELLED. كل consumer idempotent، والـ saga state محفوظ عشان تقدر تكمل بعد crash، وفيه timeout يلغي الأوردرات العالقة.',
+          'Orders writes a PENDING order plus an outbox event in one transaction. Inventory listens and reserves (or rejects). Billing charges with an idempotency key. Success → Orders marks CONFIRMED. Any failure → compensations (release stock, refund) and the order becomes CANCELLED. Every consumer is idempotent, saga state is persisted so it resumes after a crash, and a timeout cancels stuck orders.',
+        ),
+        level: 'advanced',
+        kind: 'system-design',
+      },
+      {
+        q: t('إيه المسؤوليات اللي ماينفعش تحطها في الـ API gateway؟', 'What responsibilities should never live in the API gateway?'),
+        a: t('الـ business rules (حساب الخصومات، صلاحيات على مستوى الـ resource)، والوصول المباشر لـ DBs الـ services. الـ gateway cross-cutting بس: auth، rate limit، routing، aggregation بسيط.', 'Business rules (discount calculation, resource-level authorisation) and direct access to service databases. The gateway is cross-cutting only: auth, rate limiting, routing, simple aggregation.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+    ],
+    related: ['nestjs-microservices-transports', 'nestjs-project-microservices-shop', 'distributed', 'backend-arch'],
+    realWorld: [
+      t('Netflix و Amazon بيستخدموا gateway لكل نوع client (BFF) فوق مئات الـ services.', 'Netflix and Amazon run a gateway per client type (BFF) in front of hundreds of services.'),
+      t('شركات التوصيل بتستخدم sagas لربط الأوردر بالمطعم والمندوب والدفع.', 'Delivery companies use sagas to coordinate order, restaurant, courier and payment.'),
+    ],
+  },
 ];
 
 export default lessons;

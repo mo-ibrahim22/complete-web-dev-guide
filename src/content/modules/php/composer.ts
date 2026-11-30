@@ -229,7 +229,7 @@ const lessons: Lesson[] = [
         q: t('أنهي PSR بيعرّف الـ Logger interface؟', 'Which PSR defines the logger interface?'),
         options: ['PSR-3', 'PSR-4', 'PSR-7', 'PSR-11'],
         answer: 0,
-        explanation: t('PSR-3 = `Psr\\Log\\LoggerInterface`.', 'PSR-3 is `Psr\\Log\\LoggerInterface`.'),
+        explanation: t('الـ PSR-3 هو `Psr\\Log\\LoggerInterface`.', 'PSR-3 is `Psr\\Log\\LoggerInterface`.'),
         difficulty: 'beginner',
       },
       {

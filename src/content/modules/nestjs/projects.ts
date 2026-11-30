@@ -825,10 +825,355 @@ async revokeSession(@CurrentUser('id') userId: string, @Param('familyId', ParseU
         kind: 'concept',
       },
     ],
-    related: ['nestjs-project-auth-api', 'nestjs-guards', 'nestjs-typeorm', 'nestjs-project-rbac', 'databases'],
+    related: ['nestjs-project-auth-api', 'nestjs-guards', 'nestjs-typeorm', 'nestjs-project-rbac', 'sql'],
     realWorld: [
       t('Linear و Jira بيستخدموا fractional indexing للـ drag-and-drop في الـ boards.', 'Linear and Jira use fractional indexing for board drag-and-drop.'),
       t('الـ 409 Conflict مع version هو نفس فكرة الـ `ETag` / `If-Match` في HTTP.', 'A 409 with a version is the same idea as HTTP `ETag` / `If-Match`.'),
+    ],
+  },
+  // ───────────────────────────────────────────────────────────── 3. E-commerce backend
+  {
+    id: 'nestjs-project-ecommerce',
+    title: t('مشروع: E-commerce Backend (catalog، cart، checkout، payments)', 'Project: E-commerce Backend (catalog, cart, checkout, payments)'),
+    summary: t(
+      'Backend لمتجر: catalog بـ variants و search، cart، checkout بـ transaction و row locking عشان الـ stock، idempotency keys، و payment webhooks موثّقة.',
+      'A store backend: a catalog with variants and search, a cart, a transactional checkout with row locking for stock, idempotency keys and verified payment webhooks.',
+    ),
+    difficulty: 'advanced',
+    minutes: 25,
+    group: G,
+    prerequisites: ['nestjs-project-auth-api', 'nestjs-typeorm', 'nestjs-queues-bullmq'],
+    objectives: [
+      t('تصمم schema لـ products و variants و orders بـ price snapshots', 'Design a schema for products, variants and orders with price snapshots'),
+      t('تعمل checkout آمن من الـ overselling بـ transaction و `SELECT ... FOR UPDATE`', 'Build an oversell-safe checkout with a transaction and `SELECT ... FOR UPDATE`'),
+      t('تطبّق idempotency keys عشان الـ double-submit ميعملش order مرتين', 'Apply idempotency keys so a double submit never creates two orders'),
+      t('تستقبل payment webhooks بـ signature verification و state machine', 'Handle payment webhooks with signature verification and a state machine'),
+    ],
+    sections: [
+      sec('requirements', t('الـ Requirements', 'Requirements'), [
+        p(
+          "تخيل متجر هدوم أونلاين بيعمل sale الجمعة البيضا. 500 واحد بيدوسوا \"اشتري\" على آخر 20 تيشيرت مقاس M في نفس الثانية. لو الـ backend بيعمل `read stock → check → write` من غير قفل، هتبيع 60 تيشيرت وعندك 20. المشروع ده كله عن الحاجات اللي بتبوظ لما الفلوس والـ concurrency يتقابلوا.",
+          "Picture an online clothing store running a Black Friday sale. 500 people press \"Buy\" on the last 20 size-M shirts in the same second. If the backend does `read stock → check → write` without locking, you sell 60 shirts while holding 20. This project is all about what breaks when money meets concurrency.",
+        ),
+        table(
+          [t('Module', 'Module'), t('المسؤولية', 'Responsibility')],
+          ['CatalogModule', t('products، variants (مقاس/لون)، categories، search و filters', 'Products, variants (size/colour), categories, search and filters')],
+          ['CartModule', t('cart لكل user في Redis أو Postgres، بيتحسب سعره من الـ catalog وقت العرض', 'A per-user cart in Redis or Postgres, priced from the catalog at read time')],
+          ['OrdersModule', t('checkout، order state machine، order history', 'Checkout, order state machine, order history')],
+          ['PaymentsModule', t('payment intents مع provider (Stripe/Paymob) و webhooks', 'Payment intents with a provider (Stripe/Paymob) and webhooks')],
+          ['InventoryModule', t('الـ stock والـ reservations والإرجاع', 'Stock, reservations and restocking')],
+        ),
+        ul(
+          ["الأسعار integers بالقروش (`priceCents`) — مفيش floats في الفلوس أبداً.", "Prices are integers in minor units (`priceCents`) — never floats for money."],
+          ["الـ order بيحفظ snapshot من السعر والاسم وقت الشراء، مش reference بس.", "An order stores a snapshot of price and name at purchase time, not only a reference."],
+          ["مستحيل نبيع أكتر من الـ stock، ومستحيل double-click يعمل order مرتين.", "Overselling is impossible, and a double click can never create two orders."],
+        ),
+      ]),
+      sec('schema', t('الـ DB schema', 'DB schema'), [
+        diagram(`
+          erDiagram
+            PRODUCT ||--o{ VARIANT : has
+            VARIANT ||--o{ ORDER_ITEM : "sold as"
+            ORDER ||--|{ ORDER_ITEM : contains
+            USER ||--o{ ORDER : places
+            ORDER ||--o{ PAYMENT : "paid by"
+            VARIANT {
+              uuid id
+              string sku
+              int priceCents
+              int stock
+            }
+            ORDER {
+              uuid id
+              string status
+              int totalCents
+              string idempotencyKey
+            }
+            ORDER_ITEM {
+              uuid variantId
+              string nameSnapshot
+              int unitPriceCents
+              int qty
+            }
+        `),
+        code('typescript', `
+          @Entity('variants')
+          @Check('"stock" >= 0')
+          export class Variant {
+            @PrimaryGeneratedColumn('uuid') id: string;
+            @Column({ unique: true }) sku: string;
+            @ManyToOne(() => Product, (p) => p.variants) product: Product;
+            @Column('int') priceCents: number;
+            @Column('int') stock: number;
+            @Column('jsonb', { default: {} }) attributes: Record<string, string>; // { size: 'M', color: 'black' }
+          }
+
+          @Entity('orders')
+          @Unique(['userId', 'idempotencyKey'])
+          export class Order {
+            @PrimaryGeneratedColumn('uuid') id: string;
+            @Column('uuid') userId: string;
+            @Column() idempotencyKey: string;
+            @Column({ type: 'enum', enum: OrderStatus, default: OrderStatus.PendingPayment })
+            status: OrderStatus;
+            @Column('int') totalCents: number;
+            @OneToMany(() => OrderItem, (i) => i.order, { cascade: ['insert'] }) items: OrderItem[];
+            @CreateDateColumn() createdAt: Date;
+          }
+        `, {
+          notes: [
+            [2, 'الـ CHECK constraint هو خط الدفاع الأخير: حتى لو الـ code غلط، الـ DB هترفض stock سالب.', 'The CHECK constraint is the last line of defence: even buggy code cannot make stock negative.'],
+            [13, 'unique على `(userId, idempotencyKey)` بيخلي الـ DB نفسها تمنع الـ order المكرر.', 'A unique `(userId, idempotencyKey)` makes the DB itself reject duplicate orders.'],
+          ],
+        }),
+      ]),
+      sec('checkout', t('الـ Checkout: transaction و row locks', 'Checkout: transactions and row locks'), [
+        p(
+          "الـ checkout لازم يبقى atomic: يا إما كل الـ items اتحجزت والـ order اتعمل، يا إما مفيش حاجة حصلت. وعشان الـ concurrency، بنقفل rows الـ variants بـ `pessimistic_write` (يعني `SELECT ... FOR UPDATE`) — أي checkout تاني على نفس المقاس هيستنى لحد ما الأول يخلص.",
+          "Checkout must be atomic: either every item is reserved and the order created, or nothing happened. For concurrency we lock the variant rows with `pessimistic_write` (`SELECT ... FOR UPDATE`) — any other checkout on the same variant waits until the first finishes.",
+        ),
+        code('typescript', `
+          @Injectable()
+          export class CheckoutService {
+            constructor(private readonly ds: DataSource, private readonly payments: PaymentsService) {}
+
+            async checkout(userId: string, key: string, dto: CheckoutDto) {
+              const existing = await this.ds.getRepository(Order).findOneBy({ userId, idempotencyKey: key });
+              if (existing) return existing;                       // replayed request -> same result
+
+              const order = await this.ds.transaction(async (em) => {
+                const ids = [...dto.items.map((i) => i.variantId)].sort();   // stable lock order
+                const variants = await em.getRepository(Variant).find({
+                  where: { id: In(ids) },
+                  relations: { product: true },
+                  lock: { mode: 'pessimistic_write', tables: ['variants'] },
+                  order: { id: 'ASC' },
+                });
+                if (variants.length !== ids.length) throw new NotFoundException('Variant not found');
+
+                const byId = new Map(variants.map((v) => [v.id, v]));
+                let total = 0;
+                const items = dto.items.map(({ variantId, qty }) => {
+                  const v = byId.get(variantId)!;
+                  if (v.stock < qty) throw new ConflictException({ code: 'OUT_OF_STOCK', sku: v.sku });
+                  v.stock -= qty;
+                  total += v.priceCents * qty;
+                  return em.create(OrderItem, { variantId, qty, unitPriceCents: v.priceCents, nameSnapshot: v.product.name });
+                });
+
+                await em.save(variants);
+                return em.save(em.create(Order, { userId, idempotencyKey: key, totalCents: total, items }));
+              });
+
+              const intent = await this.payments.createIntent(order.id, order.totalCents);
+              return { ...order, clientSecret: intent.clientSecret };
+            }
+          }
+        `, {
+          notes: [
+            [6, 'Fast path: لو الـ key ده اتعمل قبل كده نرجّع نفس الـ order. الـ unique constraint بيغطي الـ race بين طلبين متزامنين.', 'Fast path: if the key was used before, return the same order. The unique constraint covers the race between two concurrent requests.'],
+            [10, 'ترتيب الـ IDs قبل القفل بيمنع deadlock لما اتنين بيشتروا نفس الـ variants بترتيب مختلف.', 'Sorting IDs before locking prevents deadlocks when two buyers lock the same variants in a different order.'],
+            [14, '`FOR UPDATE` على جدول variants بس، مش على products اللي جاية بالـ join.', '`FOR UPDATE` only on the variants table, not on the joined products.'],
+            [23, 'أي exception جوه الـ callback بتعمل rollback لكل حاجة تلقائياً.', 'Any exception inside the callback rolls everything back automatically.'],
+            [33, 'الـ payment intent بيتعمل برّه الـ transaction: منحطش HTTP call بطيء والـ rows مقفولة.', 'The payment intent is created outside the transaction: never hold row locks during a slow HTTP call.'],
+          ],
+          output: `
+            POST /orders/checkout  Idempotency-Key: 7f3c...  -> 201 { id: "o_91", status: "pending_payment", totalCents: 49800 }
+            POST /orders/checkout  Idempotency-Key: 7f3c...  -> 201 { id: "o_91", ... }   (same order, no new stock change)
+            POST /orders/checkout  (stock exhausted)         -> 409 { code: "OUT_OF_STOCK", sku: "TS-BLK-M" }
+          `,
+        }),
+        code('typescript', `
+          export const IdempotencyKey = createParamDecorator((_: unknown, ctx: ExecutionContext) => {
+            const key = ctx.switchToHttp().getRequest().headers['idempotency-key'];
+            if (typeof key !== 'string' || !/^[\\w-]{16,64}$/.test(key)) {
+              throw new BadRequestException('Idempotency-Key header is required');
+            }
+            return key;
+          });
+
+          @Post('checkout')
+          checkout(@CurrentUser() u: AuthUser, @IdempotencyKey() key: string, @Body() dto: CheckoutDto) {
+            return this.checkoutService.checkout(u.id, key, dto);
+          }
+        `, { title: t('Custom param decorator للـ Idempotency-Key', 'A custom param decorator for Idempotency-Key') }),
+        table(
+          [t('الأسلوب', 'Approach'), t('امتى', 'When'), t('المشكلة', 'Caveat')],
+          ['Pessimistic lock (FOR UPDATE)', t('contention عالية على rows قليلة (sale)', 'High contention on few rows (a sale)'), t('الطلبات بتستنى؛ لازم transactions قصيرة', 'Requests wait; transactions must be short')],
+          ['Atomic UPDATE ... WHERE stock >= qty', t('item واحد في الطلب', 'Single-item orders'), t('صعب مع cart فيه items كتير', 'Awkward for multi-item carts')],
+          ['Optimistic (version)', t('contention قليلة', 'Low contention'), t('retries كتير وقت الـ sale', 'Many retries during a sale')],
+          ['Redis reservation', t('flash sales بحجم ضخم', 'Massive flash sales'), t('لازم reconcile مع الـ DB', 'Needs reconciliation with the DB')],
+        ),
+      ]),
+      sec('payments', t('الـ Payments و Webhooks', 'Payments and webhooks'), [
+        p(
+          "عمرك ما تصدّق الـ frontend لما يقول \"الدفع نجح\". المصدر الوحيد للحقيقة هو الـ webhook اللي جاي من الـ payment provider وعليه signature. والـ webhook ممكن يوصل مرتين أو بترتيب غلط، فالـ handler لازم يبقى idempotent ويحترم الـ state machine.",
+          "Never trust the frontend saying \"payment succeeded\". The only source of truth is the signed webhook from the payment provider. Webhooks may arrive twice or out of order, so the handler must be idempotent and respect the state machine.",
+        ),
+        diagram(`
+          stateDiagram-v2
+            [*] --> pending_payment
+            pending_payment --> paid: "payment.succeeded"
+            pending_payment --> cancelled: "payment.failed / timeout"
+            paid --> shipped
+            shipped --> delivered
+            paid --> refunded
+            cancelled --> [*]
+        `),
+        code('typescript', `
+          // main.ts: keep the raw body for signature verification
+          const app = await NestFactory.create(AppModule, { rawBody: true });
+
+          @Controller('webhooks')
+          export class PaymentWebhookController {
+            constructor(private readonly payments: PaymentsService, private readonly orders: OrdersService) {}
+
+            @Public()
+            @Post('payments')
+            @HttpCode(200)
+            async handle(@Req() req: RawBodyRequest<Request>, @Headers('stripe-signature') sig: string) {
+              const event = this.payments.verify(req.rawBody!, sig);   // throws 400 on a bad signature
+              if (event.type === 'payment_intent.succeeded') {
+                await this.orders.markPaid(event.data.object.metadata.orderId, event.id);
+              }
+              return { received: true };
+            }
+          }
+
+          async markPaid(orderId: string, eventId: string) {
+            const res = await this.repo.update(
+              { id: orderId, status: OrderStatus.PendingPayment },
+              { status: OrderStatus.Paid, paymentEventId: eventId },
+            );
+            if (res.affected) await this.queue.add('order-paid', { orderId }, { jobId: \`paid:\${orderId}\` });
+          }
+        `, {
+          notes: [
+            [2, '`rawBody: true` لازم لأن الـ signature محسوبة على الـ bytes الأصلية، مش على الـ JSON بعد الـ parse.', '`rawBody: true` is required because the signature covers the original bytes, not the parsed JSON.'],
+            [22, 'الـ WHERE فيه الـ status الحالي: الـ transition بيحصل مرة واحدة بس حتى لو الـ webhook اتكرر.', 'The WHERE includes the current status: the transition happens exactly once even if the webhook repeats.'],
+            [26, 'الـ `jobId` الثابت بيمنع BullMQ من إضافة نفس الـ job مرتين (إيميل التأكيد، الفاتورة).', 'A fixed `jobId` prevents BullMQ from enqueuing the same job twice (confirmation email, invoice).'],
+          ],
+        }),
+        warn(
+          "الـ orders اللي فضلت `pending_payment` أكتر من 30 دقيقة لازم stock بتاعها يرجع. اعمل delayed job وقت الـ checkout (`delay: 30 * 60_000`) يلغي الـ order ويرجّع الـ stock لو لسه مش مدفوع.",
+          "Orders left `pending_payment` for more than 30 minutes must release their stock. Enqueue a delayed job at checkout (`delay: 30 * 60_000`) that cancels the order and restocks if still unpaid.",
+        ),
+      ]),
+      sec('catalog', t('الـ Catalog: search و caching', 'Catalog: search and caching'), [
+        code('typescript', `
+          export class SearchProductsQuery {
+            @IsOptional() @IsString() @MaxLength(100) q?: string;
+            @IsOptional() @IsUUID() categoryId?: string;
+            @IsOptional() @Type(() => Number) @IsInt() @Min(0) minPrice?: number;
+            @IsOptional() @Type(() => Number) @IsInt() maxPrice?: number;
+            @IsOptional() @IsIn(['price_asc', 'price_desc', 'newest']) sort: string = 'newest';
+          }
+
+          @Get()
+          @UseInterceptors(CacheInterceptor)
+          @CacheTTL(30_000)
+          search(@Query() q: SearchProductsQuery) {
+            return this.catalog.search(q);   // Postgres full-text: to_tsvector(name || ' ' || description)
+          }
+        `, {
+          notes: [
+            [10, 'الـ catalog read-heavy جداً: cache لـ 30 ثانية بيشيل أغلب الحمل عن الـ DB.', 'The catalog is extremely read-heavy: a 30-second cache removes most of the DB load.'],
+            [13, 'Postgres FTS كفاية لآلاف المنتجات؛ لما توصل لملايين أو محتاج typo tolerance روح لـ Meilisearch/Elasticsearch.', 'Postgres FTS is enough for thousands of products; at millions or when you need typo tolerance, move to Meilisearch/Elasticsearch.'],
+          ],
+        }),
+        mistake(
+          "إنك تعمل cache للـ stock أو للسعر اللي بيتحسب بيه الـ checkout. الـ cache للعرض بس؛ الـ checkout دايماً بيقرا من الـ DB جوه الـ transaction.",
+          "Caching stock or the price used at checkout. Caching is for display only; checkout always reads from the DB inside the transaction.",
+        ),
+      ]),
+      sec('testing-deploy', t('الـ Testing والـ Security', 'Testing and security'), [
+        ul(
+          ["Concurrency test: stock = 5، ابعت 20 checkout بـ `Promise.all` على Postgres حقيقي (Testcontainers) — لازم 5 ينجحوا بالظبط و 15 ياخدوا 409.", "Concurrency test: stock = 5, fire 20 checkouts with `Promise.all` against real Postgres (Testcontainers) — exactly 5 must succeed and 15 get 409."],
+          ["Idempotency test: نفس الـ key مرتين ← نفس الـ order id والـ stock نقص مرة واحدة.", "Idempotency test: same key twice → same order id and stock decremented once."],
+          ["Webhook test: signature غلط ← 400؛ نفس الـ event مرتين ← job واحدة بس.", "Webhook test: bad signature → 400; the same event twice → only one job."],
+          ["Security: السعر عمره ما بييجي من الـ client؛ الـ admin endpoints ورا `@Roles('admin')`؛ rate limit على الـ checkout.", "Security: price never comes from the client; admin endpoints behind `@Roles('admin')`; rate limit the checkout."],
+        ),
+        best(
+          "خلي كل transition في الـ order state machine في مكان واحد (`OrdersService`) بـ conditional UPDATE. أي code تاني يغيّر `status` مباشرة هو bug مستني يحصل.",
+          "Keep every order state transition in one place (`OrdersService`) using conditional UPDATEs. Any other code changing `status` directly is a bug waiting to happen.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('ليه بنرتّب الـ variant IDs قبل ما نقفلها؟', 'Why sort variant IDs before locking them?'),
+        options: [t('للأداء', 'Performance'), t('عشان نمنع deadlocks بين transactions بتقفل نفس الـ rows', 'To prevent deadlocks between transactions locking the same rows'), t('الـ TypeORM بيطلب كده', 'TypeORM requires it'), t('عشان الـ cache', 'For caching')],
+        answer: 1,
+        explanation: t('لو A قفل X بعدين Y و B قفل Y بعدين X، كل واحد هيستنى التاني للأبد. ترتيب ثابت بيلغي الـ cycle.', 'If A locks X then Y and B locks Y then X, each waits on the other forever. A fixed order removes the cycle.'),
+        difficulty: 'advanced',
+      },
+      {
+        q: t('مين المصدر الموثوق إن الدفع نجح؟', 'What is the trusted source that payment succeeded?'),
+        options: [t('الـ frontend redirect', 'The frontend redirect'), t('الـ webhook الموقّع من الـ provider', 'The provider\'s signed webhook'), t('الـ localStorage', 'localStorage'), t('الـ user', 'The user')],
+        answer: 1,
+        explanation: t('الـ redirect ممكن يتزوّر أو ميوصلش؛ الـ webhook بـ signature متحقق منها على الـ raw body هو الحقيقة.', 'A redirect can be forged or never arrive; the webhook with a signature verified over the raw body is the truth.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('ليه الأسعار `int` بالقروش؟', 'Why are prices stored as `int` minor units?'),
+        options: [t('أصغر في الـ DB', 'Smaller in the DB'), t('الـ floats فيها rounding errors (0.1 + 0.2)', 'Floats have rounding errors (0.1 + 0.2)'), t('أسرع في الـ JSON', 'Faster in JSON'), t('مفيش سبب', 'No reason')],
+        answer: 1,
+        explanation: t('`0.1 + 0.2 !== 0.3` في JS. الـ integers بالقروش دقيقة تماماً.', '`0.1 + 0.2 !== 0.3` in JS. Integer minor units are exact.'),
+        difficulty: 'beginner',
+      },
+    ],
+    exercises: [
+      {
+        title: t('إلغاء الـ orders المنتهية', 'Expire unpaid orders'),
+        difficulty: 'advanced',
+        requirements: [
+          t('BullMQ processor لـ job `expire-order` بيتعمل بـ delay 30 دقيقة', 'A BullMQ processor for an `expire-order` job enqueued with a 30-minute delay'),
+          t('لو الـ order لسه `pending_payment` ← `cancelled` وارجّع الـ stock في transaction', 'If the order is still `pending_payment` → `cancelled` and restock in one transaction'),
+          t('لازم يبقى idempotent', 'It must be idempotent'),
+        ],
+        hints: [t('استخدم conditional UPDATE على الـ status وشوف `affected`', 'Use a conditional UPDATE on status and check `affected`')],
+        solution: {
+          lang: 'typescript',
+          code: `@Processor('orders')
+export class ExpireOrderProcessor extends WorkerHost {
+  constructor(private readonly ds: DataSource) { super(); }
+
+  async process(job: Job<{ orderId: string }>) {
+    await this.ds.transaction(async (em) => {
+      const res = await em.update(Order,
+        { id: job.data.orderId, status: OrderStatus.PendingPayment },
+        { status: OrderStatus.Cancelled });
+      if (!res.affected) return;                 // already paid or cancelled
+      const items = await em.findBy(OrderItem, { orderId: job.data.orderId });
+      for (const i of items) {
+        await em.increment(Variant, { id: i.variantId }, 'stock', i.qty);
+      }
+    });
+  }
+}`,
+        },
+        explanation: t('الـ conditional UPDATE هو اللي بيضمن إن الـ webhook والـ expiry مايتعارضوش: واحد بس هيكسب الـ transition.', 'The conditional UPDATE guarantees the webhook and the expiry never conflict: only one wins the transition.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('إزاي تمنع الـ overselling في checkout عليه ضغط عالي؟', 'How do you prevent overselling under a high-load checkout?'),
+        a: t('Transaction واحدة، `SELECT ... FOR UPDATE` على الـ variants بترتيب ثابت، check ثم decrement، و CHECK constraint `stock >= 0` كـ safety net. لـ item واحد ممكن `UPDATE variants SET stock = stock - :q WHERE id = :id AND stock >= :q` وتشوف affected rows. للـ flash sales الضخمة: reservation في Redis بـ `DECRBY` atomic ثم reconcile.', 'One transaction, `SELECT ... FOR UPDATE` on variants in a fixed order, check then decrement, plus a `stock >= 0` CHECK constraint as a safety net. For a single item, `UPDATE variants SET stock = stock - :q WHERE id = :id AND stock >= :q` and check affected rows. For huge flash sales: reserve in Redis with atomic `DECRBY` then reconcile.'),
+        level: 'advanced',
+        kind: 'scenario',
+        followUps: [t('إيه اللي يحصل لو الـ payment provider بطيء جوه الـ transaction؟', 'What happens if the payment provider call is slow inside the transaction?')],
+      },
+      {
+        q: t('يعني إيه idempotency key وإزاي تطبّقه؟', 'What is an idempotency key and how do you implement it?'),
+        a: t('Header بيبعته الـ client (UUID لكل محاولة checkout). السيرفر بيخزّنه مع النتيجة؛ لو نفس الـ key جه تاني يرجّع نفس النتيجة من غير ما يعيد التنفيذ. الـ race بين طلبين متزامنين بيتحل بـ unique constraint في الـ DB.', 'A header the client sends (a UUID per checkout attempt). The server stores it with the result; a repeated key returns the same result without re-executing. The race between two concurrent requests is solved with a DB unique constraint.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+    ],
+    related: ['nestjs-project-tasks', 'nestjs-typeorm', 'nestjs-queues-reliability', 'nestjs-project-microservices-shop', 'sql'],
+    realWorld: [
+      t('Stripe API نفسه بيدعم `Idempotency-Key` header على كل POST.', 'The Stripe API itself supports an `Idempotency-Key` header on every POST.'),
+      t('متاجر كتير بتحجز الـ stock وقت الـ checkout وترجّعه بعد مدة لو الدفع مخلصش — نفس الـ delayed job هنا.', 'Many stores reserve stock at checkout and release it after a timeout if payment does not complete — the same delayed job used here.'),
     ],
   },
 ];

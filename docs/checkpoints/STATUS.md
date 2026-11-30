@@ -310,7 +310,7 @@ remaining topics from `docs/SPEC.md` for that module.
 
 **Completed (1):** `api-design-rest-fundamentals`
 
-**Referenced but not written (create with these ids):** `api-design-validation-errors`, `api-design-rest-graphql-grpc`
+**Referenced but not written (create with these ids):** `api-design-validation-errors`, `api-design-versioning-contracts`, `api-design-rest-graphql-grpc`, `api-design-websockets-realtime`
 
 **Resume from:** review SPEC coverage and add missing topics
 
@@ -336,7 +336,7 @@ remaining topics from `docs/SPEC.md` for that module.
 
 **Completed (1):** `caching-messaging-caching-fundamentals`
 
-**Referenced but not written (create with these ids):** `caching-messaging-redis`, `caching-messaging-cache-aside`, `caching-messaging-http-cdn`
+**Referenced but not written (create with these ids):** `caching-messaging-brokers`, `caching-messaging-redis`, `caching-messaging-cache-aside`, `caching-messaging-http-cdn`
 
 **Resume from:** review SPEC coverage and add missing topics
 

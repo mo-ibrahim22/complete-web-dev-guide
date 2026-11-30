@@ -1,4 +1,4 @@
-import { t, p, h, ul, ol, code, diagram, table, tip, warn, mistake, best, sec } from '../../helpers';
+import { t, p, h, ul, ol, code, diagram, table, tip, info, warn, mistake, best, sec } from '../../helpers';
 import type { Lesson } from '../../types';
 
 const lessons: Lesson[] = [

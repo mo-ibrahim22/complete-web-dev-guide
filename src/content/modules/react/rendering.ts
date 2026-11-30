@@ -1,5 +1,6 @@
 import { t, p, h, ul, ol, code, diagram, table, tip, info, warn, mistake, best, version, sec } from '../../helpers';
 import type { Lesson } from '../../types';
+import reactPerformance from './lessons/performance';
 
 const group = t('الـ Rendering والأداء', 'Rendering and Performance');
 
@@ -349,5 +350,6 @@ function ProfilePage({ userId }: { userId: string }) {
       t('الـ \"Highlight updates\" في DevTools بيوري مين بيعمل render مع كل كتابة.', 'DevTools \"Highlight updates\" shows which components render on each keystroke.'),
     ],
   },
+  reactPerformance,
 ];
 export default lessons;

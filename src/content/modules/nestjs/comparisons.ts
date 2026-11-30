@@ -227,6 +227,261 @@ Consequences: two runtimes to operate; mitigated by one Docker/CI template.`,
       t('Adidas و Roche و Decathlon من مستخدمي Nest المعلنين، و Laravel منتشر جداً في السوق المصري والخليجي.', 'Adidas, Roche and Decathlon are publicly listed Nest users, while Laravel is very widespread in Egyptian and Gulf markets.'),
     ],
   },
+  // ───────────────────────────────────────────────────────────── 2. Nest vs Laravel: architecture & DI
+  {
+    id: 'nestjs-vs-laravel',
+    title: t('NestJS vs Laravel: الـ Architecture والـ DI والـ Modules', 'NestJS vs Laravel: Architecture, DI and Modules'),
+    summary: t(
+      'مقارنة شاملة: الفلسفة والـ ecosystem والـ DX، Nest DI vs Laravel Service Container، و Nest Modules vs Laravel Service Providers — بـ code جنب بعض.',
+      'A full comparison: philosophy, ecosystem and DX, Nest DI vs the Laravel Service Container, and Nest Modules vs Laravel Service Providers — with side-by-side code.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 22,
+    group: G,
+    prerequisites: ['nestjs-vs-runtimes', 'nestjs-dependency-injection'],
+    objectives: [
+      t('تقارن الـ DI في Nest (decorators و tokens) بالـ Service Container في Laravel (reflection و bindings)', 'Compare Nest DI (decorators and tokens) with Laravel\'s Service Container (reflection and bindings)'),
+      t('تفهم الفرق بين Nest modules (encapsulation) و Laravel service providers (bootstrapping)', 'Understand Nest modules (encapsulation) vs Laravel service providers (bootstrapping)'),
+      t('تنقل معرفتك من framework للتاني بسرعة', 'Transfer knowledge from one framework to the other quickly'),
+    ],
+    sections: [
+      sec('overview', t('الصورة الكبيرة', 'The big picture'), [
+        p(
+          "الاتنين مستوحيين من نفس الأفكار (Angular و Spring لـ Nest، و Rails و Symfony لـ Laravel): controllers و DI و middleware و ORM. الفرق في الفلسفة: Laravel \"batteries included\" بيدّيك كل حاجة جاهزة ومتظبطة بـ conventions و facades؛ Nest بيدّيك **architecture** صارمة وانت بتختار المكتبات (ORM، queue) وبتركّبها كـ modules.",
+          "Both draw on similar ideas (Angular and Spring for Nest, Rails and Symfony for Laravel): controllers, DI, middleware and an ORM. The difference is philosophy: Laravel is \"batteries included\", handing you everything pre-wired via conventions and facades; Nest gives you a strict **architecture** and you choose the libraries (ORM, queue) and plug them in as modules.",
+        ),
+        table(
+          [t('الجانب', 'Aspect'), 'NestJS', 'Laravel'],
+          [t('اللغة', 'Language'), t('TypeScript (static types وقت الـ compile)', 'TypeScript (compile-time static types)'), t('PHP 8.x (runtime types)', 'PHP 8.x (runtime types)')],
+          ['ORM', t('تختار: TypeORM، Prisma، Mongoose، MikroORM', 'Your choice: TypeORM, Prisma, Mongoose, MikroORM'), t('Eloquent (Active Record) مدمج', 'Built-in Eloquent (Active Record)')],
+          ['Auth', t('Passport/JWT تركّبه بنفسك', 'Passport/JWT you assemble'), t('Sanctum، Fortify، Breeze/Jetstream جاهزين', 'Sanctum, Fortify, Breeze/Jetstream ready')],
+          ['Queues', t('BullMQ عبر `@nestjs/bullmq`', 'BullMQ via `@nestjs/bullmq`'), t('Queues مدمجة + Horizon', 'Built-in queues + Horizon')],
+          ['Real-time', t('Gateways (Socket.IO/ws) طبيعية', 'Gateways (Socket.IO/ws), natural fit'), t('Broadcasting + Reverb', 'Broadcasting + Reverb')],
+          ['Microservices', t('transports مدمجة (TCP، RMQ، Kafka، gRPC)', 'Built-in transports (TCP, RMQ, Kafka, gRPC)'), t('مش core focus', 'Not a core focus')],
+          ['Admin UI', t('مفيش رسمي', 'No official one'), t('Filament، Nova', 'Filament, Nova')],
+          [t('سرعة الـ MVP', 'MVP speed'), t('متوسطة', 'Medium'), t('عالية جداً', 'Very high')],
+          ['CLI', t('`nest g resource`', '`nest g resource`'), t('`php artisan make:*`', '`php artisan make:*`')],
+        ),
+      ]),
+      sec('di', t('Nest DI vs Laravel Service Container', 'Nest DI vs Laravel Service Container'), [
+        p(
+          "الاتنين بيعملوا constructor injection تلقائي. Nest بيعرف الـ types من `design:paramtypes` اللي TypeScript بيولّدها؛ Laravel بيستخدم PHP Reflection على الـ constructor وقت الـ runtime. الفرق الكبير: Nest بيبني الـ graph كله **وقت الـ boot** ويعمل fail بدري لو فيه dependency ناقصة؛ Laravel بيعمل resolve **lazy** وقت ما تطلب الحاجة.",
+          "Both do automatic constructor injection. Nest learns types from the `design:paramtypes` metadata TypeScript emits; Laravel uses PHP Reflection on the constructor at runtime. The big difference: Nest builds the whole graph **at boot** and fails early on a missing dependency; Laravel resolves **lazily** when something is requested.",
+        ),
+        code('typescript', `
+          // Nest: bind an abstraction to an implementation
+          export abstract class PaymentGateway { abstract charge(cents: number): Promise<string>; }
+
+          @Module({
+            providers: [
+              { provide: PaymentGateway, useClass: StripeGateway },
+              { provide: 'TAX_RATE', useValue: 0.14 },
+            ],
+            exports: [PaymentGateway],
+          })
+          export class PaymentsModule {}
+
+          @Injectable()
+          export class CheckoutService {
+            constructor(private readonly gateway: PaymentGateway, @Inject('TAX_RATE') private readonly tax: number) {}
+          }
+        `, {
+          title: 'NestJS',
+          notes: [
+            [2, 'abstract class بدل interface عشان يبقى ليه وجود في الـ runtime ويتستخدم كـ token.', 'An abstract class instead of an interface so it exists at runtime and can serve as a token.'],
+          ],
+        }),
+        code('php', `
+          // Laravel: AppServiceProvider::register()
+          public function register(): void
+          {
+              $this->app->singleton(PaymentGateway::class, StripeGateway::class);
+              $this->app->bind('tax.rate', fn () => 0.14);
+          }
+
+          class CheckoutService
+          {
+              public function __construct(private PaymentGateway $gateway) {}
+          }
+
+          // resolved automatically in controllers, jobs, listeners...
+          $service = app(CheckoutService::class);
+        `, {
+          title: 'Laravel',
+          notes: [
+            [4, '`singleton` زي الـ DEFAULT scope في Nest؛ `bind` بيعمل instance جديد كل مرة زي TRANSIENT.', '`singleton` equals Nest\'s DEFAULT scope; `bind` creates a new instance each time, like TRANSIENT.'],
+            [10, 'الـ interface في PHP موجود في الـ runtime، فينفع يبقى key مباشرة — مش محتاج abstract class.', 'PHP interfaces exist at runtime, so they can be keys directly — no abstract class needed.'],
+          ],
+        }),
+        table(
+          [t('المفهوم', 'Concept'), 'NestJS', 'Laravel'],
+          [t('Singleton', 'Singleton'), t('Scope.DEFAULT', 'Scope.DEFAULT'), '`$app->singleton()`'],
+          [t('Instance جديد كل مرة', 'New instance each time'), 'Scope.TRANSIENT', '`$app->bind()`'],
+          [t('Per request', 'Per request'), 'Scope.REQUEST', t('`scoped()` (بيتمسح بين requests في Octane)', '`scoped()` (flushed between requests in Octane)')],
+          [t('Factory', 'Factory'), '`useFactory` + `inject`', t('closure في `bind`', 'A closure in `bind`')],
+          [t('Contextual binding', 'Contextual binding'), t('tokens مختلفة أو custom provider', 'Different tokens or custom providers'), '`$app->when(A::class)->needs(I::class)->give(B::class)`'],
+          [t('Static access', 'Static access'), t('مفيش (بقصد)', 'None (by design)'), t('Facades (`Cache::get`)', 'Facades (`Cache::get`)')],
+          [t('Method injection', 'Method injection'), t('في الـ handlers عبر param decorators بس', 'Only in handlers via param decorators'), t('في أي controller method', 'In any controller method')],
+        ),
+        info(
+          "الـ Facades في Laravel مريحة (`Cache::put(...)`) وبتتعمل لها mock بـ `Cache::shouldReceive`، بس بتخبّي الـ dependencies من الـ constructor. Nest مالوش facades فالـ dependencies دايماً ظاهرة.",
+          "Laravel facades are convenient (`Cache::put(...)`) and mockable via `Cache::shouldReceive`, but they hide dependencies from the constructor. Nest has no facades, so dependencies are always visible.",
+        ),
+      ]),
+      sec('modules-providers', t('Nest Modules vs Laravel Service Providers', 'Nest Modules vs Laravel Service Providers'), [
+        p(
+          "دي أكتر نقطة بتلخبط اللي جاي من Laravel. الـ Service Provider في Laravel مكان **bootstrapping**: بيسجّل bindings في container واحد global وبيعمل setup (routes، events، macros). الـ Module في Nest وحدة **encapsulation**: ليه providers private، وبيعمل export لحاجات محددة، والـ modules التانية لازم تعمله import صريح.",
+          "This is what confuses people coming from Laravel most. A Laravel Service Provider is a **bootstrapping** place: it registers bindings in one global container and performs setup (routes, events, macros). A Nest Module is a unit of **encapsulation**: it owns private providers, exports specific ones, and other modules must import it explicitly.",
+        ),
+        diagram(`
+          flowchart LR
+            subgraph Laravel
+              SP1["PaymentServiceProvider"] --> C[("Global container")]
+              SP2["OrderServiceProvider"] --> C
+              C --> ANY["any class can resolve anything"]
+            end
+            subgraph Nest
+              PM["PaymentsModule: exports PaymentGateway"] --> OM["OrdersModule imports PaymentsModule"]
+              OM --> OS["OrdersService can inject PaymentGateway only"]
+            end
+        `),
+        code('php', `
+          class PaymentServiceProvider extends ServiceProvider
+          {
+              public function register(): void      // bindings only
+              {
+                  $this->app->singleton(PaymentGateway::class, fn ($app) =>
+                      new StripeGateway(config('services.stripe.secret')));
+              }
+
+              public function boot(): void          // after all providers registered
+              {
+                  Event::listen(OrderPlaced::class, ChargeCustomer::class);
+                  $this->loadRoutesFrom(__DIR__.'/../routes/payments.php');
+              }
+          }
+        `, {
+          title: 'Laravel',
+          notes: [
+            [3, '`register` ≈ قايمة الـ providers في الـ Nest module.', '`register` ≈ the providers list of a Nest module.'],
+            [9, '`boot` ≈ `onModuleInit` في Nest: بيشتغل بعد ما كل حاجة اتسجلت.', '`boot` ≈ Nest\'s `onModuleInit`: runs after everything is registered.'],
+          ],
+        }),
+        code('typescript', `
+          @Module({
+            imports: [ConfigModule],
+            controllers: [PaymentsController],                // routes live with the module
+            providers: [
+              {
+                provide: PaymentGateway,
+                useFactory: (c: ConfigService) => new StripeGateway(c.getOrThrow('STRIPE_SECRET')),
+                inject: [ConfigService],
+              },
+              ChargeCustomerListener,                         // @OnEvent('order.placed')
+            ],
+            exports: [PaymentGateway],
+          })
+          export class PaymentsModule {}
+        `, { title: 'NestJS' }),
+        table(
+          [t('', ''), t('Nest Module', 'Nest Module'), t('Laravel Service Provider', 'Laravel Service Provider')],
+          [t('الهدف', 'Purpose'), t('encapsulation + تجميع feature', 'Encapsulation + feature grouping'), t('bootstrapping + تسجيل bindings', 'Bootstrapping + registering bindings')],
+          [t('الـ Visibility', 'Visibility'), t('private إلا لو exported', 'Private unless exported'), t('كل حاجة global', 'Everything global')],
+          [t('الـ Dependencies بين الـ features', 'Dependencies between features'), t('صريحة في `imports` (ممكن ترسم graph)', 'Explicit in `imports` (graphable)'), t('ضمنية', 'Implicit')],
+          [t('Deferred loading', 'Deferred loading'), t('`LazyModuleLoader`', '`LazyModuleLoader`'), t('`DeferrableProvider`', '`DeferrableProvider`')],
+          [t('Packages', 'Packages'), t('dynamic module (`forRoot`)', 'Dynamic module (`forRoot`)'), t('package service provider + auto-discovery', 'Package service provider + auto-discovery')],
+        ),
+        tip(
+          "لو جاي من Laravel: فكّر في كل Nest module كأنه package صغير جوه الـ app — ليه public API (exports) و internals. ده بالظبط اللي بيخلي الـ modular monolith في Nest سهل يتقسم بعدين.",
+          "Coming from Laravel: think of each Nest module as a small package inside the app — with a public API (exports) and internals. That is exactly what makes a Nest modular monolith easy to split later.",
+        ),
+      ]),
+      sec('dx', t('الـ DX والـ ecosystem والـ trade-offs', 'DX, ecosystem and trade-offs'), [
+        ul(
+          ["Laravel بيكسب في: سرعة البداية، الـ docs، Eloquent، Filament، Horizon، Forge/Vapor، وكمية الـ packages الجاهزة.", "Laravel wins on: speed to start, docs, Eloquent, Filament, Horizon, Forge/Vapor, and ready-made packages."],
+          ["Nest بيكسب في: type safety من الـ DB للـ frontend، real-time، microservices، monorepos مع React/Angular، والـ encapsulation الصارم في الفرق الكبيرة.", "Nest wins on: end-to-end type safety from DB to frontend, real-time, microservices, monorepos with React/Angular, and strict encapsulation for large teams."],
+          ["الاتنين ممتازين في الـ testing؛ Laravel عنده HTTP testing و factories مدمجة أجمل، و Nest عنده `overrideProvider` بسيط جداً.", "Both test well; Laravel has nicer built-in HTTP testing and factories, Nest has a very simple `overrideProvider`."],
+        ),
+        mistake(
+          "إنك تكتب Nest بعقلية Laravel facades: تعمل static helper classes أو global singletons بتتنادى من أي مكان. كده خسرت الـ DI والـ testability. حقن كل حاجة في الـ constructor.",
+          "Writing Nest with a Laravel-facade mindset: static helper classes or global singletons called from anywhere. That throws away DI and testability. Inject everything via the constructor.",
+        ),
+        best(
+          "خلي الـ business logic في الحالتين في services/actions مش في controllers ولا models، وبكده نقلها بين الـ frameworks بيبقى ترجمة syntax.",
+          "In both, keep business logic in services/actions rather than controllers or models, so porting between frameworks is mere syntax translation.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('أقرب حاجة لـ `$app->singleton()` في Nest؟', 'The closest Nest equivalent of `$app->singleton()`?'),
+        options: [t('provider بالـ scope الـ default', 'A provider with the default scope'), 'Scope.TRANSIENT', 'Scope.REQUEST', '@Global()'],
+        answer: 0,
+        explanation: t('الـ providers في Nest singletons بالـ default.', 'Nest providers are singletons by default.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('الفرق الأساسي بين Nest module و Laravel service provider؟', 'The key difference between a Nest module and a Laravel service provider?'),
+        options: [t('مفيش', 'None'), t('الـ module بيعمل encapsulation؛ الـ provider بيسجّل في container global', 'A module encapsulates; a provider registers into a global container'), t('الـ provider أسرع', 'The provider is faster'), t('الـ module للـ routes بس', 'Modules are only for routes')],
+        answer: 1,
+        explanation: t('في Nest الـ provider مش متاح برّه الـ module إلا لو exported وimported.', 'In Nest, a provider is not available outside its module unless exported and imported.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('ليه Nest محتاج abstract class أو token للـ abstraction بينما Laravel يقبل interface؟', 'Why does Nest need an abstract class or token for an abstraction while Laravel accepts an interface?'),
+        options: [t('Laravel أقدم', 'Laravel is older'), t('TypeScript interfaces بتتمسح وقت الـ compile؛ PHP interfaces موجودة في الـ runtime', 'TypeScript interfaces are erased at compile time; PHP interfaces exist at runtime'), t('Nest مبيدعمش OOP', 'Nest lacks OOP'), t('مفيش سبب', 'No reason')],
+        answer: 1,
+        explanation: t('الـ DI محتاج قيمة runtime يستخدمها كـ key.', 'DI needs a runtime value to use as a key.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('ترجم Service Provider لـ Nest module', 'Translate a Service Provider into a Nest module'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('Laravel provider بيعمل singleton لـ `SmsClient` من `config(\'services.sms\')`، ويسجّل listener لـ `UserRegistered`', 'A Laravel provider registers a singleton `SmsClient` from `config(\'services.sms\')` and a listener for `UserRegistered`'),
+          t('اكتب الـ Nest module المكافئ واعمل export للـ client بس', 'Write the equivalent Nest module, exporting only the client'),
+        ],
+        solution: {
+          lang: 'typescript',
+          code: `@Module({
+  imports: [ConfigModule],
+  providers: [
+    {
+      provide: SmsClient,
+      useFactory: (c: ConfigService) => new SmsClient(c.getOrThrow('SMS_API_KEY'), c.get('SMS_SENDER', 'MyApp')),
+      inject: [ConfigService],
+    },
+    SendWelcomeSmsListener,   // @OnEvent('user.registered')
+  ],
+  exports: [SmsClient],
+})
+export class SmsModule {}`,
+        },
+        explanation: t('الـ listener private جوه الـ module؛ الـ modules التانية تشوف الـ client بس.', 'The listener stays private inside the module; other modules see only the client.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('قارن الـ DI في Nest بالـ Service Container في Laravel.', 'Compare DI in Nest with the Laravel Service Container.'),
+        a: t('الاتنين IoC containers بـ constructor autowiring. Nest: الـ types من TS metadata، الـ graph بيتبني وقت الـ boot (fail-fast)، providers متقسمة على modules بـ visibility، و tokens للـ interfaces. Laravel: PHP Reflection، resolve lazy، container واحد global، bindings في service providers، contextual binding، و facades للـ static access. Nest أصرم في الـ boundaries؛ Laravel أمرن وأسرع في البداية.', 'Both are IoC containers with constructor autowiring. Nest: types from TS metadata, the graph built at boot (fail-fast), providers partitioned into modules with visibility, and tokens for interfaces. Laravel: PHP Reflection, lazy resolution, one global container, bindings in service providers, contextual binding and facades for static access. Nest is stricter on boundaries; Laravel is more flexible and quicker to start.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+      {
+        q: t('فريق Laravel هيبدأ مشروع Nest. إيه أهم 3 حاجات تنبههم ليها؟', 'A Laravel team is starting a Nest project. What three things do you warn them about?'),
+        a: t('(1) الـ modules بتعمل encapsulation: export/import صريح، ومفيش "أي حاجة من أي حاجة". (2) مفيش Eloquent ولا facades: repository/Prisma client متحقن، والـ transactions صريحة. (3) الـ process طويل العمر: ماتخزنش request state في properties الـ services، وخلي بالك من الـ blocking code والـ memory leaks.', '(1) Modules encapsulate: explicit export/import, no "anything from anywhere". (2) No Eloquent or facades: an injected repository/Prisma client and explicit transactions. (3) The process is long-lived: never keep request state in service properties, and beware blocking code and memory leaks.'),
+        level: 'mid',
+        kind: 'scenario',
+      },
+    ],
+    related: ['nestjs-vs-runtimes', 'nestjs-vs-pipeline-orm', 'nestjs-dependency-injection', 'nestjs-modules-controllers-providers', 'laravel'],
+    realWorld: [
+      t('Developers كتير بينقلوا من Laravel لـ Nest في شركات بتتحول لـ TypeScript full-stack.', 'Many developers move from Laravel to Nest at companies shifting to full-stack TypeScript.'),
+      t('الـ modular monolith في Nest بيقابله في Laravel packages داخلية أو domain folders زي ما في Laravel modules packages.', 'A Nest modular monolith corresponds in Laravel to internal packages or domain folders, as in Laravel modules packages.'),
+    ],
+  },
 ];
 
 export default lessons;

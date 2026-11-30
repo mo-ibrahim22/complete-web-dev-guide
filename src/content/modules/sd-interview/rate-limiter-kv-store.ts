@@ -263,5 +263,286 @@ console.log(rl.allow('u1', 2500)); // true`,
   ],
 };
 
-const lessons: Lesson[] = [rateLimiter];
+const kvStore: Lesson = {
+  id: 'sd-interview-kv-store',
+  title: t('تمرين: صمم Distributed Key-Value Store', 'Practice: Design a Distributed Key-Value Store'),
+  summary: t(
+    'walk-through زي Dynamo: consistent hashing، replication، quorum (N/R/W)، conflict resolution، وإزاي الـ node بيكتب على الـ disk (LSM tree).',
+    'A Dynamo-style walk-through: consistent hashing, replication, quorums (N/R/W), conflict resolution, and how a node writes to disk (LSM tree).',
+  ),
+  difficulty: 'advanced',
+  minutes: 25,
+  group: t('تمارين محلولة', 'Worked Exercises'),
+  prerequisites: ['sd-interview-framework', 'sd-interview-rate-limiter'],
+  objectives: [
+    t('توزع الـ keys على nodes بـ consistent hashing و virtual nodes', 'Partition keys across nodes with consistent hashing and virtual nodes'),
+    t('تختار N و R و W وتشرح تأثيرهم على الـ consistency والـ availability', 'Choose N, R and W and explain their effect on consistency and availability'),
+    t('تحل الـ conflicts بـ last-write-wins أو vector clocks', 'Resolve conflicts with last-write-wins or vector clocks'),
+    t('تشرح الـ write path والـ read path جوه node واحد (WAL، memtable، SSTable)', 'Explain the write and read paths inside a node (WAL, memtable, SSTable)'),
+  ],
+  sections: [
+    sec('requirements', t('Requirements و Estimation', 'Requirements and estimation'), [
+      p(
+        "الإنترفيور: \"صمم key-value store موزع زي DynamoDB أو Cassandra.\" ده سؤال مختلف عن الـ product questions: مفيش UI ولا users، كله عن الـ data distribution والـ failure handling. أول حاجة نتفق على الـ API والـ guarantees.",
+        "Interviewer: \"Design a distributed key-value store like DynamoDB or Cassandra.\" This differs from product questions: no UI or users, it is all about data distribution and failure handling. First, agree on the API and guarantees.",
+      ),
+      code('text', `
+        API
+          put(key, value)  -> ok          (value up to ~1 MB)
+          get(key)         -> value | versions[]
+          delete(key)      -> ok          (tombstone)
+        Non-functional
+          - Highly available for writes ("always writable" shopping-cart style)
+          - Tunable consistency per request
+          - Horizontal scale: add nodes without downtime
+          - p99 latency < 10 ms within a region
+        Estimation
+          - 10 TB data × 3 replicas = 30 TB  -> ~30 nodes with 1 TB usable each
+          - 200K ops/s, 80% reads           -> ~7K ops/s per node (easy for SSD)
+      `, {
+        notes: [
+          [6, 'الجملة دي معناها إننا بنميل لـ AP في الـ CAP — هتأثر على كل قرار بعد كده.', 'This line means we lean AP in CAP — it drives every later decision.'],
+          [11, 'الـ replication factor بيضرب الـ storage في 3.', 'The replication factor triples storage.'],
+        ],
+      }),
+      tip(
+        "قول بصوت عالي: \"هنفترض AP مع tunable consistency\". ده بيوري للإنترفيور إنك فاهم إن مفيش design واحد صح، وإنك بتربط الـ design بالـ requirement. شوف [[distributed]] للـ CAP و PACELC.",
+        "Say out loud: \"We will assume AP with tunable consistency.\" It shows the interviewer you know there is no single right design and that you tie design to requirements. See [[distributed]] for CAP and PACELC.",
+      ),
+    ]),
+    sec('partitioning', t('الـ Partitioning: Consistent Hashing', 'Partitioning: consistent hashing'), [
+      p(
+        "لو عملنا `hash(key) % N`، أي node يتضاف أو يقع هيخلي تقريبًا كل الـ keys تتنقل. الـ consistent hashing بيحط الـ nodes والـ keys على ring، وكل key بيروح لأول node clockwise. لما node يتضاف بيتنقل بس ~1/N من الـ keys.",
+        "With `hash(key) % N`, adding or losing a node remaps almost every key. Consistent hashing places nodes and keys on a ring; each key goes to the first node clockwise. Adding a node moves only ~1/N of keys.",
+      ),
+      code('typescript', `
+        import { createHash } from 'node:crypto';
+        const h = (s: string) => createHash('md5').update(s).digest().readUInt32BE(0);
+
+        class HashRing {
+          private ring: { pos: number; node: string }[] = [];
+          constructor(nodes: string[], private vnodes = 128) { nodes.forEach((n) => this.add(n)); }
+
+          add(node: string) {
+            for (let i = 0; i < this.vnodes; i++) this.ring.push({ pos: h(\`\${node}#\${i}\`), node });
+            this.ring.sort((a, b) => a.pos - b.pos);
+          }
+
+          /** First N distinct physical nodes clockwise from the key = its preference list. */
+          preferenceList(key: string, n = 3): string[] {
+            const k = h(key);
+            let i = this.ring.findIndex((e) => e.pos >= k);
+            if (i === -1) i = 0;
+            const out: string[] = [];
+            for (let j = 0; out.length < n && j < this.ring.length; j++) {
+              const node = this.ring[(i + j) % this.ring.length].node;
+              if (!out.includes(node)) out.push(node);
+            }
+            return out;
+          }
+        }
+
+        const ring = new HashRing(['A', 'B', 'C', 'D']);
+        console.log(ring.preferenceList('user:42'));
+      `, {
+        notes: [
+          [6, 'الـ virtual nodes بتوزع الحمل بالتساوي وبتخلي node جديد ياخد شوية من كل الـ nodes مش من جار واحد.', 'Virtual nodes even out load and let a new node take a little from every node, not from one neighbour.'],
+          [17, 'في production استخدم binary search بدل `findIndex` — O(log V).', 'In production use binary search instead of `findIndex` — O(log V).'],
+          [21, 'بنتخطى الـ vnodes اللي بتاعة نفس الـ physical node عشان الـ replicas تبقى على أجهزة مختلفة.', 'Skip vnodes of the same physical node so replicas land on different machines.'],
+        ],
+        output: "[ 'C', 'A', 'D' ]   // example; depends on hashes",
+      }),
+      diagram(`
+        flowchart LR
+          K["key user:42"] -->|"hash"| R(("Hash ring"))
+          R --> P1["Coordinator: node C"]
+          P1 -->|"replicate"| P2["node A"]
+          P1 -->|"replicate"| P3["node D"]
+      `, t('الـ key بيتكتب على أول 3 nodes مختلفين على الـ ring', 'A key is written to the first three distinct nodes on the ring')),
+    ]),
+    sec('quorum', t('الـ Replication والـ Quorum', 'Replication and quorums'), [
+      p(
+        "كل key بيتكتب على N replicas. الـ coordinator بيبعت للـ N، ويستنى W acknowledgements قبل ما يرد على الـ write، و R ردود قبل ما يرد على الـ read. لو `R + W > N` يبقى أي read quorum بيتقاطع مع آخر write quorum، فهتشوف آخر قيمة (في الظروف العادية).",
+        "Each key is stored on N replicas. The coordinator sends to all N, waits for W acks before confirming a write and R replies before answering a read. If `R + W > N`, every read quorum overlaps the latest write quorum, so you see the latest value (under normal conditions).",
+      ),
+      table(
+        [t('الإعداد', 'Setting'), t('السلوك', 'Behavior'), t('مناسب لـ', 'Good for')],
+        ['N=3, W=2, R=2', t('توازن: يستحمل وقوع node واحد في القراءة والكتابة', 'Balanced: tolerates one node down for reads and writes'), t('الـ default المعقول', 'Sensible default')],
+        ['N=3, W=1, R=1', t('أسرع وأعلى availability، بس ممكن تقرا قيمة قديمة', 'Fastest, most available, but reads may be stale'), t('sessions، counters تقريبية', 'Sessions, approximate counters')],
+        ['N=3, W=3, R=1', t('قراءة سريعة، الكتابة بتفشل لو أي replica واقع', 'Fast reads; writes fail if any replica is down'), t('read-heavy، كتابة نادرة', 'Read-heavy, rare writes')],
+        ['N=3, W=1, R=3', t('كتابة سريعة، القراءة بطيئة', 'Fast writes, slow reads'), t('logging/ingest', 'Logging/ingest')],
+      ),
+      h('لما replica يقع', 'When a replica is down'),
+      ul(
+        ["**Sloppy quorum + hinted handoff:** الكتابة بتروح لـ node تاني على الـ ring ومعاها \"hint\" إنها بتاعة node X؛ لما X يرجع، بتتسلمله. ده بيحافظ على \"always writable\".", "**Sloppy quorum + hinted handoff:** the write goes to another node on the ring with a \"hint\" that it belongs to node X; when X returns, it is handed back. This keeps the store \"always writable\"."],
+        ["**Read repair:** لو الـ coordinator لقى replica عنده version قديم أثناء الـ read، بيصلحه في الخلفية.", "**Read repair:** if the coordinator sees a stale replica during a read, it fixes it in the background."],
+        ["**Anti-entropy بـ Merkle trees:** process دوري بيقارن hash trees بين الـ replicas وينقل بس الـ ranges المختلفة.", "**Anti-entropy with Merkle trees:** a periodic process compares hash trees between replicas and transfers only differing ranges."],
+        ["**Gossip protocol:** كل node بيكلم nodes عشوائية كل ثانية ويتبادلوا حالة الـ membership — مفيش master يقع.", "**Gossip protocol:** each node talks to random peers every second exchanging membership state — no master to fail."],
+      ),
+    ]),
+    sec('conflicts', t('الـ Conflict Resolution', 'Conflict resolution'), [
+      p(
+        "مع W=1 أو sloppy quorum، اتنين clients ممكن يكتبوا نفس الـ key على replicas مختلفة في نفس الوقت. محتاجين نعرف: هل version منهم أحدث من التاني، ولا الاتنين concurrent؟",
+        "With W=1 or sloppy quorums, two clients can write the same key on different replicas at the same time. We must decide: is one version newer, or are they concurrent?",
+      ),
+      table(
+        [t('الطريقة', 'Approach'), t('إزاي', 'How'), t('العيب', 'Drawback')],
+        ['Last-write-wins (LWW)', t('timestamp أكبر يكسب (Cassandra)', 'Highest timestamp wins (Cassandra)'), t('بيضيع writes بصمت مع clock skew', 'Silently loses writes under clock skew')],
+        ['Vector clocks', t('counter لكل node؛ بنعرف مين قبل مين أو concurrent', 'A counter per node; detects happened-before vs concurrent'), t('الـ client لازم يعمل merge للـ siblings', 'Client must merge siblings')],
+        ['CRDTs', t('data types بتعمل merge لوحدها (counters، sets)', 'Data types that merge automatically (counters, sets)'), t('مش كل data تنفع', 'Not every data shape fits')],
+      ),
+      code('typescript', `
+        type VC = Record<string, number>;
+
+        function compare(a: VC, b: VC): 'before' | 'after' | 'equal' | 'concurrent' {
+          let aLess = false, bLess = false;
+          for (const n of new Set([...Object.keys(a), ...Object.keys(b)])) {
+            if ((a[n] ?? 0) < (b[n] ?? 0)) aLess = true;
+            if ((a[n] ?? 0) > (b[n] ?? 0)) bLess = true;
+          }
+          if (aLess && bLess) return 'concurrent';
+          if (aLess) return 'before';
+          if (bLess) return 'after';
+          return 'equal';
+        }
+
+        console.log(compare({ A: 2, B: 1 }, { A: 2, B: 2 })); // before
+        console.log(compare({ A: 3, B: 1 }, { A: 2, B: 2 })); // concurrent -> siblings
+      `, {
+        notes: [[9, 'لو كل واحد فيه counter أكبر من التاني في node ما، يبقى محدش شاف التاني → conflict حقيقي.', 'If each has a higher counter on some node, neither saw the other → a real conflict.']],
+        output: 'before\nconcurrent',
+      }),
+      info(
+        "Amazon Dynamo الأصلي رجّع الـ siblings للـ client: الـ shopping cart كان بيعمل union للـ items. DynamoDB الحالي بقى بيستخدم LWW وعنده strongly consistent reads اختيارية.",
+        "The original Amazon Dynamo returned siblings to the client: the shopping cart merged them with a union of items. Today's DynamoDB uses LWW and offers optional strongly consistent reads.",
+      ),
+    ]),
+    sec('storage-engine', t('جوه الـ Node: LSM Tree', 'Inside a node: the LSM tree'), [
+      p(
+        "الإنترفيور غالبًا هيسأل: \"والـ node نفسه بيخزن إزاي؟\" الإجابة المتوقعة لـ write-heavy store هي LSM tree (Cassandra، RocksDB، LevelDB): كل الكتابات sequential، ودي أسرع بكتير من random writes في B-tree.",
+        "The interviewer will often ask: \"How does a single node store data?\" The expected answer for a write-heavy store is an LSM tree (Cassandra, RocksDB, LevelDB): all writes are sequential, much faster than a B-tree's random writes.",
+      ),
+      diagram(`
+        flowchart TB
+          W["put k,v"] --> WAL["Append to WAL on disk"]
+          WAL --> MT["Memtable - sorted, in memory"]
+          MT -->|"full ~64MB"| SST["Flush to immutable SSTable"]
+          SST --> CMP["Background compaction merges SSTables"]
+          RD["get k"] --> MT
+          RD -->|"miss"| BF["Bloom filter per SSTable"]
+          BF -->|"maybe present"| SST
+      `),
+      ol(
+        ["**Write:** append للـ WAL (عشان الـ crash recovery) وبعدين insert في الـ memtable (sorted tree في الـ memory). خلاص — ack.", "**Write:** append to the WAL (for crash recovery), then insert into the memtable (a sorted in-memory tree). Done — ack."],
+        ["**Flush:** لما الـ memtable يتملي، يتكتب كـ SSTable (sorted، immutable) على الـ disk.", "**Flush:** when the memtable fills, it is written as an SSTable (sorted, immutable) to disk."],
+        ["**Read:** memtable الأول، بعدين الـ SSTables من الأحدث للأقدم. الـ Bloom filter بيقول \"أكيد مش هنا\" فبنتخطى الـ disk reads.", "**Read:** memtable first, then SSTables newest to oldest. A Bloom filter says \"definitely not here\" so we skip disk reads."],
+        ["**Delete:** بنكتب tombstone؛ الـ compaction هو اللي بيشيل الـ data فعلًا بعد grace period.", "**Delete:** write a tombstone; compaction actually removes the data after a grace period."],
+      ),
+      mistake(
+        "تمسح الـ tombstones فورًا. لو replica كان واقع وقت الـ delete ورجع بعد ما الـ tombstone اتمسح، الـ anti-entropy هيرجّع القيمة القديمة (\"zombie data\"). عشان كده Cassandra فيه `gc_grace_seconds`.",
+        "Purging tombstones immediately. If a replica was down during the delete and returns after the tombstone is gone, anti-entropy resurrects the old value (\"zombie data\"). That is why Cassandra has `gc_grace_seconds`.",
+      ),
+      best(
+        "اختم بملخص: consistent hashing للـ partitioning، N=3 مع quorum قابل للضبط، hinted handoff و Merkle trees للـ recovery، gossip للـ membership، و LSM tree للتخزين. وبعدين اسأل الإنترفيور يحب تتعمق في أنهي جزء.",
+        "Close with a summary: consistent hashing for partitioning, N=3 with tunable quorums, hinted handoff and Merkle trees for recovery, gossip for membership, and an LSM tree for storage. Then ask which part the interviewer wants to go deeper on.",
+      ),
+    ]),
+  ],
+  quiz: [
+    {
+      q: t('N=3. أنهي إعداد بيضمن إن الـ read يشوف آخر write (من غير failures)؟', 'N=3. Which setting guarantees reads see the latest write (without failures)?'),
+      options: ['W=1, R=1', 'W=2, R=2', 'W=1, R=2', 'W=2, R=1'],
+      answer: 1,
+      explanation: t('R + W = 4 > 3 فالـ quorums لازم يتقاطعوا.', 'R + W = 4 > 3, so the quorums must overlap.'),
+      difficulty: 'intermediate',
+    },
+    {
+      q: t('ليه virtual nodes؟', 'Why virtual nodes?'),
+      options: [t('عشان تقلل الـ replicas', 'To reduce replicas'), t('عشان توزيع الحمل يبقى متساوي ونقل الـ data يبقى من كل الـ nodes', 'For even load and to move data from all nodes when scaling'), t('عشان التشفير', 'For encryption'), t('عشان الـ LWW', 'For LWW')],
+      answer: 1,
+      explanation: t('node فيزيائي واحد بياخد مواقع كتير على الـ ring.', 'One physical node takes many positions on the ring.'),
+      difficulty: 'intermediate',
+    },
+    {
+      q: t('Vector clocks {A:1,B:2} و {A:2,B:1}؟', 'Vector clocks {A:1,B:2} and {A:2,B:1}?'),
+      options: [t('الأول أحدث', 'First is newer'), t('التاني أحدث', 'Second is newer'), t('concurrent', 'Concurrent'), t('متساويين', 'Equal')],
+      answer: 2,
+      explanation: t('كل واحد أكبر في node مختلف.', 'Each is greater on a different node.'),
+      difficulty: 'advanced',
+    },
+    {
+      q: t('وظيفة الـ Bloom filter في الـ LSM read path؟', 'Role of the Bloom filter in the LSM read path?'),
+      options: [t('بيرجّع القيمة', 'Returns the value'), t('بيقول إن الـ key أكيد مش في الـ SSTable فنتخطاه', 'Says a key is definitely absent from an SSTable so we skip it'), t('بيعمل compaction', 'Performs compaction'), t('بيشفر الـ data', 'Encrypts data')],
+      answer: 1,
+      explanation: t('مفيش false negatives، فيه false positives قليلة.', 'No false negatives, a few false positives.'),
+      difficulty: 'intermediate',
+    },
+  ],
+  exercises: [
+    {
+      title: t('قيس حركة الـ keys', 'Measure key movement'),
+      difficulty: 'intermediate',
+      requirements: [
+        t('وزع 10,000 key على 4 nodes بـ `hash % N` وبعدين بـ 5 nodes، واحسب نسبة الـ keys اللي اتنقلت', 'Distribute 10,000 keys over 4 nodes with `hash % N`, then 5 nodes, and compute the share of keys that moved'),
+        t('كرر نفس التجربة بـ HashRing', 'Repeat with the HashRing'),
+      ],
+      hints: [t('خزن mapping قبل وبعد وقارن', 'Store the mapping before and after and compare')],
+      expected: t('modulo: ~80% اتنقلوا. Ring: ~20% (≈ 1/5).', 'Modulo: ~80% moved. Ring: ~20% (≈ 1/5).'),
+      solution: {
+        lang: 'typescript',
+        code: `const keys = Array.from({ length: 10_000 }, (_, i) => 'k' + i);
+
+const modOwner = (k: string, n: number) => 'N' + (h(k) % n);
+const moved1 = keys.filter((k) => modOwner(k, 4) !== modOwner(k, 5)).length;
+
+const r4 = new HashRing(['N0', 'N1', 'N2', 'N3']);
+const before = keys.map((k) => r4.preferenceList(k, 1)[0]);
+r4.add('N4');
+const moved2 = keys.filter((k, i) => r4.preferenceList(k, 1)[0] !== before[i]).length;
+
+console.log('modulo moved', moved1 / keys.length); // ~0.8
+console.log('ring moved', moved2 / keys.length);   // ~0.2`,
+      },
+      explanation: t('مع modulo، key بيفضل مكانه بس لو `h % 4 == h % 5` (~20%). مع الـ ring، بس الـ keys اللي وقعت في ranges الـ node الجديد بتتنقل. Time O(K·log V) مع binary search.', 'With modulo, a key stays only if `h % 4 == h % 5` (~20%). With the ring, only keys falling into the new node\'s ranges move. Time O(K·log V) with binary search.'),
+    },
+  ],
+  interview: [
+    {
+      q: t('صمم key-value store موزع highly available.', 'Design a highly available distributed key-value store.'),
+      a: t(
+        'API: get/put/delete. Partitioning بـ consistent hashing و vnodes. Replication N=3 على nodes في AZs مختلفة. Coordinator لكل request مع tunable R/W (default 2/2). Sloppy quorum و hinted handoff عشان always-writable، و read repair و Merkle-tree anti-entropy للتصليح. Gossip للـ membership و failure detection. Conflicts: LWW أو vector clocks حسب الـ use case. التخزين: LSM tree (WAL + memtable + SSTables + Bloom filters + compaction).',
+        'API: get/put/delete. Partition with consistent hashing and vnodes. Replicate N=3 across AZs. A coordinator per request with tunable R/W (default 2/2). Sloppy quorums and hinted handoff for always-writable; read repair and Merkle-tree anti-entropy for convergence. Gossip for membership and failure detection. Conflicts: LWW or vector clocks per use case. Storage: an LSM tree (WAL + memtable + SSTables + Bloom filters + compaction).',
+      ),
+      level: 'advanced',
+      kind: 'system-design',
+      followUps: [t('إزاي تضيف node من غير downtime؟', 'How do you add a node without downtime?'), t('إزاي تعمل strongly consistent read؟', 'How do you offer a strongly consistent read?')],
+      mistakes: [t('`hash % N` للـ partitioning', 'Using `hash % N` for partitioning'), t('تنسى الـ conflict resolution خالص', 'Ignoring conflict resolution entirely')],
+    },
+    {
+      q: t('ليه LSM tree مش B-tree لـ store write-heavy؟', 'Why an LSM tree rather than a B-tree for a write-heavy store?'),
+      a: t(
+        'الـ LSM بيحول كل write لـ sequential append (WAL + flush)، فالـ write throughput عالي جدًا. التمن: read amplification (ممكن تدور في كذا SSTable، والـ Bloom filters بتخففها) و write amplification من الـ compaction. الـ B-tree أحسن لـ reads و range scans مع writes أقل.',
+        'An LSM turns every write into a sequential append (WAL + flush), giving very high write throughput. The cost: read amplification (several SSTables, mitigated by Bloom filters) and write amplification from compaction. B-trees suit read-heavy workloads and range scans with fewer writes.',
+      ),
+      level: 'advanced',
+      kind: 'concept',
+    },
+    {
+      q: t('إيه هو الـ hinted handoff؟', 'What is hinted handoff?'),
+      a: t(
+        'لما replica مستهدف يكون واقع، الـ write بيتكتب مؤقتًا على node تاني مع hint بالـ owner الأصلي. لما الـ owner يرجع (الـ gossip بيعرف)، الـ node بيسلمه الـ writes ويمسحها عنده.',
+        'When a target replica is down, the write is stored temporarily on another node with a hint naming the real owner. When the owner returns (detected via gossip), the node hands the writes over and deletes its copy.',
+      ),
+      level: 'mid',
+      kind: 'concept',
+    },
+  ],
+  related: ['sd-interview-rate-limiter', 'sd-interview-framework', 'distributed', 'scalability', 'db-design'],
+  realWorld: [
+    t('Amazon Dynamo paper (2007) هو أساس Cassandra و Riak و DynamoDB.', 'The Amazon Dynamo paper (2007) underpins Cassandra, Riak and DynamoDB.'),
+    t('RocksDB (LSM) بيستخدم كـ storage engine جوه CockroachDB و Kafka Streams و TiKV.', 'RocksDB (an LSM) is the storage engine inside CockroachDB, Kafka Streams and TiKV.'),
+  ],
+};
+
+const lessons: Lesson[] = [rateLimiter, kvStore];
 export default lessons;

@@ -329,6 +329,243 @@ class DemoController {
       t('Debugging "ليه الـ endpoint بيرجع 403 قبل الـ validation؟" — لأن الـ guards قبل الـ pipes.', 'Debugging "why does the endpoint return 403 before validation?" — because guards run before pipes.'),
     ],
   },
+
+  // ─────────────────────────────────────────────────────────────── 2
+  {
+    id: 'nestjs-middleware',
+    title: t('الـ Middleware في Nest: class و functional و global', 'Middleware in Nest: Class, Functional, and Global'),
+    summary: t(
+      'الـ middleware في Nest هو Express middleware بنفس الـ signature، بس تقدر تعمله class بالـ DI وتطبقه على routes معينة بـ `MiddlewareConsumer`. هنعمل request-id و logging و tenant resolution ونعرف حدوده.',
+      'Nest middleware is Express middleware with the same signature, but it can be a DI-enabled class applied to specific routes through `MiddlewareConsumer`. We build request-id, logging, and tenant resolution and learn its limits.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 15,
+    group: G,
+    prerequisites: ['nestjs-request-pipeline'],
+    objectives: [
+      t('تكتب class middleware و functional middleware', 'Write class middleware and functional middleware'),
+      t('تطبق middleware على routes و methods معينة وتستثني routes', 'Apply middleware to specific routes and methods, and exclude routes'),
+      t('تفرق بين `consumer.apply` و `app.use`', 'Distinguish `consumer.apply` from `app.use`'),
+      t('تعرف إمتى الـ middleware هو الأداة الغلط', 'Know when middleware is the wrong tool'),
+    ],
+    sections: [
+      sec('what', t('الـ middleware بيعمل إيه؟', 'What does middleware do?'), [
+        p(
+          'الـ middleware function بتاخد `(req, res, next)` وبتتنادى **قبل** ما الـ router يختار الـ handler. تقدر تقرا وتعدل `req` و `res`، تنهي الـ request (`res.status(429).end()`)، أو تنادي `next()` عشان تكمل. لو نسيت `next()` والـ response ماخلصش، الـ request هيفضل معلق لحد الـ timeout.',
+          'A middleware function receives `(req, res, next)` and runs **before** the router picks the handler. It can read and mutate `req` and `res`, end the request (`res.status(429).end()`), or call `next()` to continue. Forget `next()` without ending the response and the request hangs until timeout.',
+        ),
+        p(
+          'الفرق عن Express: في Nest الـ middleware ممكن يبقى class عليه `@Injectable()` فبيتحقن فيه services (زي `ConfigService` أو `TenantsService`)، وبيتسجل من جوه الـ module اللي بيستخدمه — مش في ملف واحد كبير.',
+          'The difference from Express: in Nest middleware can be an `@Injectable()` class, so services (such as `ConfigService` or `TenantsService`) can be injected, and it is registered from within the module that uses it — not in one giant file.',
+        ),
+      ]),
+      sec('class', t('Class middleware', 'Class middleware'), [
+        code('typescript', `
+          // src/common/middleware/request-id.middleware.ts
+          import { Injectable, NestMiddleware } from '@nestjs/common';
+          import { randomUUID } from 'node:crypto';
+          import type { Request, Response, NextFunction } from 'express';
+
+          @Injectable()
+          export class RequestIdMiddleware implements NestMiddleware {
+            use(req: Request, res: Response, next: NextFunction) {
+              const incoming = req.header('x-request-id');
+              const id = incoming && incoming.length <= 64 ? incoming : randomUUID();
+              req.headers['x-request-id'] = id;
+              res.setHeader('x-request-id', id);
+              next();
+            }
+          }
+        `, {
+          notes: [
+            [10, 'بنقبل الـ id من الـ load balancer لو موجود، بس بحد أقصى للطول عشان مايتحقنش في الـ logs.', 'Accept an upstream id from the load balancer, capped in length so it cannot pollute logs.'],
+            [13, 'لازم `next()` — غير كده الـ request هيقف هنا.', '`next()` is required — otherwise the request stops here.'],
+          ],
+        }),
+        code('typescript', `
+          @Injectable()
+          export class TenantMiddleware implements NestMiddleware {
+            constructor(private readonly tenants: TenantsService) {}
+
+            async use(req: Request & { tenant?: Tenant }, res: Response, next: NextFunction) {
+              const host = req.hostname;              // acme.shop.io
+              const slug = host.split('.')[0];
+              const tenant = await this.tenants.findBySlug(slug);
+              if (!tenant) throw new NotFoundException('Unknown tenant');
+              req.tenant = tenant;
+              next();
+            }
+          }
+        `, {
+          notes: [
+            [3, 'الـ DI شغال عادي لأن الـ class ده provider في الـ module.', 'DI works normally because the class is a provider in the module.'],
+            [9, 'الـ exception هنا بتتمسك بالـ global exception filter وبترجع 404 منسقة.', 'This exception is caught by the global exception filter and returns a formatted 404.'],
+          ],
+        }),
+      ]),
+      sec('apply', t('التطبيق بـ MiddlewareConsumer', 'Applying with MiddlewareConsumer'), [
+        p(
+          'الـ module بيعمل implement لـ `NestModule` ويكتب `configure()`. الـ `forRoutes` بياخد strings أو controllers أو objects فيها `path` و `method`. الـ `exclude` بيستثني routes.',
+          'The module implements `NestModule` and writes `configure()`. `forRoutes` accepts strings, controllers, or objects with `path` and `method`. `exclude` removes routes.',
+        ),
+        code('typescript', `
+          @Module({
+            imports: [TenantsModule],
+            controllers: [ProductsController, OrdersController],
+          })
+          export class ShopModule implements NestModule {
+            configure(consumer: MiddlewareConsumer) {
+              consumer
+                .apply(RequestIdMiddleware, TenantMiddleware)
+                .exclude(
+                  { path: 'health', method: RequestMethod.GET },
+                  'webhooks/*path',
+                )
+                .forRoutes(ProductsController, { path: 'orders', method: RequestMethod.POST });
+
+              consumer.apply(rawBodyLogger).forRoutes({ path: 'webhooks/*path', method: RequestMethod.ALL });
+            }
+          }
+        `, {
+          notes: [
+            [8, 'أكتر من middleware في `apply` بيتنفذوا بالترتيب.', 'Multiple middleware in `apply` run in order.'],
+            [11, 'Nest 11 مع Express 5: الـ wildcards لازم يبقى ليها اسم (`*path`).', 'Nest 11 with Express 5: wildcards must be named (`*path`).'],
+            [13, 'لما تمرر controller، الـ middleware بيتطبق على كل routes الـ controller ده.', 'Passing a controller applies the middleware to all of its routes.'],
+          ],
+        }),
+        version(
+          'Nest 11: الـ path `*` لوحده بقى `*path` (أو `{*path}` عشان يطابق الـ root كمان). Nest بيحاول يحول الـ patterns القديمة ويطلع warning، بس اكتبها بالصيغة الجديدة.',
+          'Nest 11: a bare `*` path became `*path` (or `{*path}` to also match the root). Nest tries to convert old patterns with a warning, but write the new syntax.',
+        ),
+      ]),
+      sec('functional', t('Functional middleware و global middleware', 'Functional and global middleware'), [
+        p(
+          'لو الـ middleware مالوش dependencies، اكتبه function عادية — أبسط وأسرع شوية. أي Express middleware موجود (helmet، compression، cookie-parser) هو functional middleware.',
+          'If the middleware has no dependencies, write a plain function — simpler and slightly faster. Any existing Express middleware (helmet, compression, cookie-parser) is functional middleware.',
+        ),
+        code('typescript', `
+          export function rawBodyLogger(req: Request, _res: Response, next: NextFunction) {
+            console.log('[webhook]', req.method, req.originalUrl);
+            next();
+          }
+
+          // main.ts — global middleware قبل أي حاجة
+          import helmet from 'helmet';
+          import cookieParser from 'cookie-parser';
+
+          const app = await NestFactory.create(AppModule);
+          app.use(helmet());
+          app.use(cookieParser());
+          app.enableCors({ origin: ['https://app.example.com'], credentials: true });
+        `),
+        table(
+          ['', 'app.use()', 'consumer.apply().forRoutes(\'*path\')'],
+          [t('الـ DI', 'DI'), t('لأ', 'No'), t('أيوه (لو class)', 'Yes (if a class)')],
+          [t('مكانه', 'Location'), 'main.ts', t('جوه الـ module', 'Inside the module')],
+          [t('الـ exceptions', 'Exceptions'), t('ممكن ماتعديش على الـ Nest filters', 'May bypass Nest filters'), t('بتتمسك بالـ filters', 'Caught by filters')],
+          [t('في الـ e2e', 'In e2e'), t('لازم تكررها', 'Must be repeated'), t('تلقائي', 'Automatic')],
+          [t('استخدامه', 'Use for'), t('helmet، compression، cors', 'helmet, compression, cors'), t('أي حاجة محتاجة services', 'Anything needing services')],
+        ),
+      ]),
+      sec('limits', t('حدود الـ middleware وأخطاء شائعة', 'Middleware limits and common mistakes'), [
+        mistake(
+          'عمل الـ authorization في middleware: `if (req.user.role !== \'admin\')`. الـ middleware مايعرفش الـ route محتاج أنهي role، فهتلاقي نفسك بتعمل `if (req.path.startsWith(\'/admin\'))` — هش جدًا. استخدم guard مع `@Roles()`.',
+          'Doing authorization in middleware: `if (req.user.role !== \'admin\')`. Middleware does not know what role the route needs, so you end up writing `if (req.path.startsWith(\'/admin\'))` — very brittle. Use a guard with `@Roles()`.',
+        ),
+        mistake(
+          'تحاول تعدل الـ response body في middleware بـ monkey-patching لـ `res.json`. ده شغل الـ interceptor — بيشوف القيمة اللي الـ handler رجعها قبل الـ serialization.',
+          'Trying to change the response body in middleware by monkey-patching `res.json`. That is an interceptor\'s job — it sees the handler\'s return value before serialization.',
+        ),
+        warn(
+          'مع Fastify adapter الـ `req` و `res` مش Express objects، والـ middleware بيستقبل الـ raw Node `IncomingMessage`/`ServerResponse`. لو كاتب middleware بيعتمد على `res.locals` أو `req.originalUrl` مش هيشتغل نفس الشكل.',
+          'With the Fastify adapter, `req` and `res` are not Express objects, and middleware receives the raw Node `IncomingMessage`/`ServerResponse`. Middleware relying on `res.locals` or `req.originalUrl` will not behave the same.',
+        ),
+        best(
+          'استخدم الـ middleware لحاجات مستوى الـ HTTP اللي مش بتهتم بالـ handler: security headers، request id، body size، CORS، raw body للـ webhooks، و `AsyncLocalStorage` context (زي `nestjs-cls`). كل الباقي له مكان أحسن في الـ pipeline.',
+          'Use middleware for HTTP-level concerns indifferent to the handler: security headers, request id, body size, CORS, raw body for webhooks, and `AsyncLocalStorage` context (such as `nestjs-cls`). Everything else has a better place in the pipeline.',
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('إيه اللي يحصل لو الـ middleware مانادى `next()` ولا أنهى الـ response؟', 'What happens if middleware neither calls `next()` nor ends the response?'),
+        options: [t('Nest بينادي next تلقائي', 'Nest calls next automatically'), t('الـ request بيفضل معلق لحد الـ timeout', 'The request hangs until timeout'), t('500', '500'), t('404', '404')],
+        answer: 1,
+        explanation: t('مفيش حاجة بتكمل السلسلة.', 'Nothing continues the chain.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('إزاي تخلي middleware يستخدم `ConfigService`؟', 'How can middleware use `ConfigService`?'),
+        options: [t('تعمله class بـ `@Injectable()` وتطبقه بـ `consumer.apply`', 'Make it an `@Injectable()` class applied via `consumer.apply`'), t('`app.use(new X())`', '`app.use(new X())`'), t('مستحيل', 'Impossible'), t('`APP_MIDDLEWARE`', '`APP_MIDDLEWARE`')],
+        answer: 0,
+        explanation: t('مفيش `APP_MIDDLEWARE` token؛ الـ DI متاح عن طريق الـ consumer.', 'There is no `APP_MIDDLEWARE` token; DI is available through the consumer.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('في Nest 11 إزاي تكتب route pattern لكل حاجة تحت `/admin`؟', 'In Nest 11, how do you match everything under `/admin`?'),
+        options: ["'admin/*'", "'admin/*path'", "'admin/(.*)'", "'admin/**'"],
+        answer: 1,
+        explanation: t('Express 5 بيطلب named wildcard.', 'Express 5 requires a named wildcard.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Maintenance mode middleware', 'A maintenance-mode middleware'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('لو `MAINTENANCE=true` في الـ config رجع 503 بـ `Retry-After: 600`', 'If `MAINTENANCE=true` in config, return 503 with `Retry-After: 600`'),
+          t('استثني `GET /health` وأي request فيه header `x-admin-bypass` صحيح', 'Exclude `GET /health` and any request carrying a valid `x-admin-bypass` header'),
+        ],
+        solution: {
+          lang: 'typescript',
+          code: `@Injectable()
+export class MaintenanceMiddleware implements NestMiddleware {
+  constructor(private readonly config: ConfigService) {}
+
+  use(req: Request, res: Response, next: NextFunction) {
+    const on = this.config.get<string>('MAINTENANCE') === 'true';
+    const bypass = req.header('x-admin-bypass') === this.config.get<string>('ADMIN_BYPASS_TOKEN');
+    if (on && !bypass) {
+      res.setHeader('Retry-After', '600');
+      res.status(503).json({ message: 'Down for maintenance' });
+      return;
+    }
+    next();
+  }
+}
+
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer.apply(MaintenanceMiddleware)
+      .exclude({ path: 'health', method: RequestMethod.GET })
+      .forRoutes('*path');
+  }
+}`,
+        },
+        explanation: t('ده استخدام مثالي للـ middleware: قرار على مستوى الـ HTTP مالوش علاقة بالـ handler.', 'An ideal middleware use: an HTTP-level decision unrelated to the handler.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('إيه الفرق بين middleware و guard في Nest؟', 'What is the difference between middleware and a guard in Nest?'),
+        a: t('الـ middleware بيتنفذ قبل الـ routing resolution وبيشوف `req/res/next` بس، فمايعرفش الـ handler ولا الـ metadata. الـ guard بيتنفذ بعده وبياخد `ExecutionContext` فيقدر يقرا `@Roles` من الـ handler، وبيرجع boolean واضح (false = 403)، وبيشتغل على HTTP و WS و RPC.', 'Middleware runs before route resolution and sees only `req/res/next`, so it knows neither the handler nor its metadata. A guard runs after it with an `ExecutionContext`, can read `@Roles` from the handler, returns a clear boolean (false = 403), and works over HTTP, WS, and RPC.'),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('إزاي تعمل request-scoped context (زي الـ request id) متاح في أي service من غير ما تمرره؟', 'How do you make request context (like the request id) available in any service without passing it around?'),
+        a: t('`AsyncLocalStorage` من `node:async_hooks` — middleware بيعمل `als.run(store, next)`، وأي كود في نفس الـ async chain يقرا `als.getStore()`. `nestjs-cls` بيغلف ده. أحسن من `Scope.REQUEST` لأنه مش بيعيد بناء الـ provider graph لكل request.', '`AsyncLocalStorage` from `node:async_hooks` — a middleware calls `als.run(store, next)`, and any code in the same async chain reads `als.getStore()`. `nestjs-cls` wraps this. It beats `Scope.REQUEST` because it does not rebuild the provider graph per request.'),
+        level: 'advanced',
+        kind: 'scenario',
+      },
+    ],
+    related: ['nestjs-request-pipeline', 'nestjs-guards', 'nestjs-custom-providers-scopes', 'express'],
+    realWorld: [
+      t('Multi-tenant SaaS: middleware بيحدد الـ tenant من الـ subdomain قبل أي حاجة.', 'Multi-tenant SaaS: middleware resolves the tenant from the subdomain before anything else.'),
+      t('Stripe webhooks: middleware بيحتفظ بالـ raw body عشان التحقق من الـ signature.', 'Stripe webhooks: middleware preserves the raw body for signature verification.'),
+    ],
+  },
 ];
 
 export default lessons;

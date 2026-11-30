@@ -156,7 +156,7 @@ Concurrent at 600ms: 1200`,
       q: t('Service بيستقبل 500 req/s وكل request بياخد 200ms. كام request شغالين في نفس الوقت في المتوسط؟', 'A service receives 500 req/s, each taking 200 ms. Average in-flight requests?'),
       options: ['2.5', '100', '500', '2500'],
       answer: 1,
-      explanation: t('Little\'s Law: 500 × 0.2 = 100.', "Little's Law: 500 × 0.2 = 100."),
+      explanation: t('حسب Little\'s Law: 500 × 0.2 = 100.', "Little's Law: 500 × 0.2 = 100."),
       difficulty: 'intermediate',
     },
     {

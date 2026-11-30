@@ -150,7 +150,7 @@ const lessons: Lesson[] = [
         q: t('10M DAU، كل مستخدم بيعمل 20 request في اليوم. الـ QPS المتوسط تقريبًا؟', '10M DAU, 20 requests per user per day. Approximate average QPS?'),
         options: ['~200', '~2,000', '~20,000', '~200,000'],
         answer: 1,
-        explanation: t('10^7 × 20 / 10^5 = 2 × 10^3.', '10^7 × 20 / 10^5 = 2 × 10^3.'),
+        explanation: t('الحسبة: 10^7 × 20 / 10^5 = 2 × 10^3.', '10^7 × 20 / 10^5 = 2 × 10^3.'),
         difficulty: 'beginner',
       },
       {

@@ -143,14 +143,14 @@ const isolation: Lesson = {
       }),
     ]),
     sec('lost-update-fixes', t('3 طرق لحل الـ lost update', 'Three fixes for lost updates'), [
-      h('1. Atomic update', '1. Atomic update'),
+      h('1. الـ Atomic update', '1. Atomic update'),
       code('sql', `
         UPDATE products SET stock = stock - 1
         WHERE id = 5 AND stock >= 1;
       `, {
         notes: [[1, 'الحساب بيحصل جوه الداتابيز على آخر قيمة، والصف بياخد lock لحد الـ commit. ده أبسط وأحسن حل لو ينفع.', 'The arithmetic happens inside the database on the latest value, with a row lock until commit. The simplest and best fix when possible.']],
       }),
-      h('2. Pessimistic locking: SELECT … FOR UPDATE', '2. Pessimistic locking: SELECT … FOR UPDATE'),
+      h('2. الـ Pessimistic locking بـ SELECT … FOR UPDATE', '2. Pessimistic locking: SELECT … FOR UPDATE'),
       code('sql', `
         BEGIN;
         SELECT stock, price FROM products WHERE id = 5 FOR UPDATE;
@@ -160,7 +160,7 @@ const isolation: Lesson = {
       `, {
         notes: [[2, 'أي transaction تانية عايزة تعمل FOR UPDATE أو UPDATE على نفس الصف هتستنى لحد الـ COMMIT.', 'Any other transaction trying FOR UPDATE or UPDATE on the same row waits until COMMIT.']],
       }),
-      h('3. Optimistic locking: version column', '3. Optimistic locking: version column'),
+      h('3. الـ Optimistic locking بعمود version', '3. Optimistic locking: version column'),
       code('sql', `
         SELECT id, stock, version FROM products WHERE id = 5;   -- stock 5, version 12
 

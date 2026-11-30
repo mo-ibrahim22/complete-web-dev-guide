@@ -424,6 +424,390 @@ const lessons: Lesson[] = [
       t('`@nestjs/swagger` بيقرا نفس الـ DTOs ويطلع الـ OpenAPI schema، فالـ docs والـ validation دايمًا متطابقين.', '`@nestjs/swagger` reads the same DTOs to produce the OpenAPI schema, so docs and validation always match.'),
     ],
   },
+
+  // ─────────────────────────────────────────────────────────────── 2
+  {
+    id: 'nestjs-validation-advanced',
+    title: t('Validation متقدم: Nested DTOs و Mapped Types و Custom Validators', 'Advanced Validation: Nested DTOs, Mapped Types, Custom Validators'),
+    summary: t(
+      'إزاي تعمل validate لـ objects و arrays متداخلة، تبني `UpdateDto` من `CreateDto` بـ `PartialType` و `PickType` و `OmitType` و `IntersectionType`، وتكتب custom validators (sync و async بالـ DI) وأمثلة validation حقيقية.',
+      'How to validate nested objects and arrays, derive an `UpdateDto` from a `CreateDto` with `PartialType`, `PickType`, `OmitType`, and `IntersectionType`, and write custom validators (sync and async with DI), plus real validation examples.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 22,
+    group: G,
+    prerequisites: ['nestjs-dtos-validationpipe'],
+    objectives: [
+      t('تعمل validate لـ nested objects و arrays of objects صح', 'Validate nested objects and arrays of objects correctly'),
+      t('تستخدم الـ mapped types عشان ما تكررش الـ DTOs', 'Use mapped types to avoid duplicating DTOs'),
+      t('تكتب custom validator decorator و async constraint بيستخدم services', 'Write a custom validator decorator and an async constraint that uses services'),
+      t('تستخدم conditional validation و validation groups', 'Use conditional validation and validation groups'),
+    ],
+    sections: [
+      sec('nested', t('الـ Nested validation', 'Nested validation'), [
+        p(
+          'أكتر bug شائع: تكتب `@ValidateNested()` وتفتكر إن الـ nested object اتعمله validate. الحقيقة إن class-validator محتاج الـ nested value يبقى **instance** من الـ class عشان يلاقي الـ rules بتاعته. الـ JSON بيوصل plain object، فلازم `@Type(() => AddressDto)` عشان class-transformer يحوله. من غير `@Type` الـ validation بيعدي بصمت.',
+          'The most common bug: you add `@ValidateNested()` and assume the nested object is validated. In reality class-validator needs the nested value to be an **instance** of the class to find its rules. JSON arrives as a plain object, so `@Type(() => AddressDto)` is required for class-transformer to convert it. Without `@Type`, validation silently passes.',
+        ),
+        code('typescript', `
+          import { Type } from 'class-transformer';
+          import { ValidateNested, IsArray, ArrayMinSize, IsInt, Min, IsString, IsNotEmpty, IsPostalCode } from 'class-validator';
+
+          export class AddressDto {
+            @IsString() @IsNotEmpty() street: string;
+            @IsString() @IsNotEmpty() city: string;
+            @IsPostalCode('any') postalCode: string;
+          }
+
+          export class OrderItemDto {
+            @IsInt() productId: number;
+            @IsInt() @Min(1) quantity: number;
+          }
+
+          export class CreateOrderDto {
+            @ValidateNested()
+            @Type(() => AddressDto)
+            shippingAddress: AddressDto;
+
+            @IsArray()
+            @ArrayMinSize(1)
+            @ValidateNested({ each: true })
+            @Type(() => OrderItemDto)
+            items: OrderItemDto[];
+          }
+        `, {
+          notes: [
+            [17, 'من غير السطر ده `shippingAddress` هيفضل plain object والـ rules بتاعة `AddressDto` مش هتتنفذ.', 'Without this line `shippingAddress` stays a plain object and `AddressDto` rules never run.'],
+            [21, '`each: true` عشان يعمل validate لكل عنصر في الـ array.', '`each: true` validates every element in the array.'],
+            [22, 'نفس الـ `@Type` بيشتغل على الـ arrays — بيحول كل عنصر.', 'The same `@Type` works on arrays — it converts each element.'],
+          ],
+          output: `
+            POST /orders {"shippingAddress":{"city":""},"items":[{"productId":1,"quantity":0}]}
+            → 400 ["shippingAddress.street should not be empty",
+                   "shippingAddress.city should not be empty",
+                   "shippingAddress.postalCode must be a postal code",
+                   "items.0.quantity must not be less than 1"]
+          `,
+        }),
+        warn(
+          'لو الـ client بعت `shippingAddress: "hello"` (string مش object) الـ `@ValidateNested` لوحده ممكن يعدّيه. ضيف `@IsObject()` أو `@IsDefined()` جنبه عشان تقفل الحالة دي.',
+          'If the client sends `shippingAddress: "hello"` (a string, not an object), `@ValidateNested` alone may let it through. Add `@IsObject()` or `@IsDefined()` alongside it to close that gap.',
+        ),
+        info(
+          'الـ `whitelist: true` بيشتغل على الـ nested برضه — بشرط إن `@Type` موجود. من غيره الـ properties الزيادة جوه الـ nested object هتعدي.',
+          '`whitelist: true` also applies to nested objects — provided `@Type` is present. Without it, extra properties inside the nested object pass through.',
+        ),
+      ]),
+      sec('mapped', t('الـ Mapped Types: CreateDto مقابل UpdateDto', 'Mapped types: CreateDto vs UpdateDto'), [
+        p(
+          'الـ `UpdateDto` عادة هو نفس الـ `CreateDto` بس كل حاجة optional. لو نسخته يدوي هيحصل drift: حد يزود rule في الـ Create وينساها في الـ Update. الـ mapped types من `@nestjs/mapped-types` (أو `@nestjs/swagger` لو بتستخدم Swagger) بتولد class جديد بينسخ الـ validation metadata والـ transformation metadata كمان.',
+          'An `UpdateDto` is usually the `CreateDto` with everything optional. Copying it by hand causes drift: someone adds a rule to Create and forgets Update. Mapped types from `@nestjs/mapped-types` (or `@nestjs/swagger` if you use Swagger) generate a new class that copies both validation and transformation metadata.',
+        ),
+        code('typescript', `
+          import { PartialType, PickType, OmitType, IntersectionType } from '@nestjs/mapped-types';
+
+          export class CreateUserDto {
+            @IsEmail() email: string;
+            @IsString() @Length(8, 72) password: string;
+            @IsString() name: string;
+            @IsOptional() @IsUrl() avatarUrl?: string;
+          }
+
+          // كل الـ fields optional، نفس الـ rules لما تتبعت
+          export class UpdateUserDto extends PartialType(OmitType(CreateUserDto, ['password'] as const)) {}
+
+          // بس email و password
+          export class LoginDto extends PickType(CreateUserDto, ['email', 'password'] as const) {}
+
+          export class AuditDto {
+            @IsString() reason: string;
+          }
+          // ادمج الاتنين
+          export class AdminUpdateUserDto extends IntersectionType(UpdateUserDto, AuditDto) {}
+        `, {
+          notes: [
+            [11, 'الـ password ليه endpoint منفصل (`PATCH /me/password`) بيطلب الـ password القديم.', 'Password gets its own endpoint (`PATCH /me/password`) that requires the old password.'],
+            [14, '`as const` مهم عشان TypeScript يفهم الـ keys كـ literal types.', '`as const` matters so TypeScript treats keys as literal types.'],
+          ],
+        }),
+        table(
+          ['Mapped type', t('النتيجة', 'Result'), t('استخدام شائع', 'Typical use')],
+          ['PartialType(A)', t('كل fields الـ A بقت optional', 'All fields of A optional'), 'UpdateDto / PATCH'],
+          ['PickType(A, keys)', t('بس الـ keys دي', 'Only those keys'), 'LoginDto'],
+          ['OmitType(A, keys)', t('كل حاجة ما عدا الـ keys', 'Everything except keys'), t('شيل `password` و `role`', 'Drop `password` and `role`')],
+          ['IntersectionType(A, B)', t('اتحاد الاتنين', 'Union of both'), t('فلتر + pagination', 'Filters + pagination')],
+        ),
+        tip(
+          'لو بتستخدم `@nestjs/swagger` استورد الـ mapped types **منه** مش من `@nestjs/mapped-types`، عشان الـ `@ApiProperty` metadata كمان يتنسخ ويظهر في الـ docs.',
+          'If you use `@nestjs/swagger`, import mapped types **from it** rather than `@nestjs/mapped-types`, so `@ApiProperty` metadata is copied too and shows up in the docs.',
+        ),
+        mistake(
+          'استخدام `PartialType` مع `PUT`. الـ `PUT` معناه replace كامل، فلازم كل الـ fields required (يعني `CreateDto` نفسه). `PartialType` مكانه الـ `PATCH`.',
+          'Using `PartialType` with `PUT`. `PUT` means full replacement, so every field is required (the `CreateDto` itself). `PartialType` belongs with `PATCH`.',
+        ),
+      ]),
+      sec('custom', t('Custom validators', 'Custom validators'), [
+        p(
+          'لما الـ built-in مايكفيش، فيه طريقتين: (1) `registerDecorator` لـ decorator بسيط sync، (2) class بيعمل implement لـ `ValidatorConstraintInterface` — ودي بتسمح بـ async وبالـ DI لو وصلت class-validator بالـ Nest container.',
+          'When built-ins are not enough there are two ways: (1) `registerDecorator` for a simple sync decorator, (2) a class implementing `ValidatorConstraintInterface` — which allows async and DI if you connect class-validator to the Nest container.',
+        ),
+        code('typescript', `
+          import { registerDecorator, ValidationOptions, ValidationArguments } from 'class-validator';
+
+          // @Match('password') على confirmPassword
+          export function Match(property: string, options?: ValidationOptions) {
+            return (object: object, propertyName: string) => {
+              registerDecorator({
+                name: 'match',
+                target: object.constructor,
+                propertyName,
+                constraints: [property],
+                options: { message: propertyName + ' must match ' + property, ...options },
+                validator: {
+                  validate(value: unknown, args: ValidationArguments) {
+                    const [related] = args.constraints;
+                    return value === (args.object as Record<string, unknown>)[related];
+                  },
+                },
+              });
+            };
+          }
+
+          export class ChangePasswordDto {
+            @IsString() currentPassword: string;
+            @IsString() @Length(8, 72) newPassword: string;
+            @Match('newPassword') confirmPassword: string;
+          }
+        `, {
+          notes: [
+            [15, '`args.object` هو الـ DTO كله، فتقدر تقارن بين fields.', '`args.object` is the whole DTO, so you can compare fields.'],
+          ],
+        }),
+        p(
+          'الـ async validator اللي محتاج داتابيز (مثلًا "الـ category موجودة؟"):',
+          'An async validator that needs the database (e.g. "does this category exist?"):',
+        ),
+        code('typescript', `
+          @ValidatorConstraint({ name: 'categoryExists', async: true })
+          @Injectable()
+          export class CategoryExistsRule implements ValidatorConstraintInterface {
+            constructor(private readonly categories: CategoriesService) {}
+
+            async validate(id: number) {
+              return typeof id === 'number' && (await this.categories.exists(id));
+            }
+            defaultMessage(args: ValidationArguments) {
+              return 'category ' + args.value + ' does not exist';
+            }
+          }
+
+          export function CategoryExists(options?: ValidationOptions) {
+            return (object: object, propertyName: string) =>
+              registerDecorator({ target: object.constructor, propertyName, options, validator: CategoryExistsRule });
+          }
+
+          // main.ts — خلي class-validator يستخدم الـ Nest container
+          import { useContainer } from 'class-validator';
+          const app = await NestFactory.create(AppModule);
+          useContainer(app.select(AppModule), { fallbackOnErrors: true });
+
+          // categories.module.ts
+          @Module({ providers: [CategoriesService, CategoryExistsRule], exports: [CategoryExistsRule] })
+          export class CategoriesModule {}
+        `, {
+          notes: [
+            [2, 'لازم يبقى `@Injectable()` ومتسجل كـ provider عشان الـ container يبنيه بالـ dependencies.', 'It must be `@Injectable()` and registered as a provider so the container builds it with dependencies.'],
+            [21, 'من غير `useContainer`، class-validator هيعمل `new CategoryExistsRule()` من غير args والـ service هيبقى `undefined`.', 'Without `useContainer`, class-validator calls `new CategoryExistsRule()` with no args and the service is `undefined`.'],
+          ],
+        }),
+        warn(
+          'الـ async validators بتعمل query لكل request ولكل عنصر في array (`each: true`). مع 100 item ده 100 query. للـ arrays الكبيرة اعمل الفحص في الـ service بـ query واحدة `WHERE id IN (...)`.',
+          'Async validators run a query per request and per array element (`each: true`). With 100 items that is 100 queries. For large arrays, check in the service with a single `WHERE id IN (...)` query.',
+        ),
+      ]),
+      sec('conditional', t('Conditional validation و groups', 'Conditional validation and groups'), [
+        p(
+          '`@ValidateIf(fn)` بيشغل باقي الـ validators على الـ property بس لو الـ function رجعت `true`. مفيد للـ forms اللي بتتغير حسب اختيار (طريقة الدفع مثلًا).',
+          '`@ValidateIf(fn)` runs the remaining validators on a property only when the function returns `true`. Useful for forms that change based on a choice (e.g. payment method).',
+        ),
+        code('typescript', `
+          export enum PaymentMethod { Card = 'card', Cash = 'cash', Wallet = 'wallet' }
+
+          export class CheckoutDto {
+            @IsEnum(PaymentMethod)
+            method: PaymentMethod;
+
+            @ValidateIf((o: CheckoutDto) => o.method === PaymentMethod.Card)
+            @IsString() @IsNotEmpty()
+            cardToken?: string;
+
+            @ValidateIf((o: CheckoutDto) => o.method === PaymentMethod.Wallet)
+            @IsPhoneNumber('EG')
+            walletPhone?: string;
+          }
+        `, {
+          output: `
+            {"method":"card"}                          → 400 cardToken should not be empty
+            {"method":"cash"}                          → 201
+            {"method":"wallet","walletPhone":"01012345678"} → 201
+          `,
+        }),
+        p(
+          'الـ **groups** بتخليك تستخدم نفس الـ DTO بقواعد مختلفة حسب السياق — بس في الأغلب الـ mapped types أوضح. استخدم الـ groups لما الفرق صغير جدًا.',
+          '**Groups** let one DTO apply different rules per context — but mapped types are usually clearer. Use groups only when the difference is tiny.',
+        ),
+        code('typescript', `
+          export class ProductDto {
+            @IsInt({ groups: ['update'] })
+            @IsEmpty({ groups: ['create'] })
+            id?: number;
+
+            @IsString({ always: true })
+            title: string;
+          }
+
+          @Post()
+          create(@Body(new ValidationPipe({ groups: ['create'] })) dto: ProductDto) {}
+        `),
+      ]),
+      sec('real', t('أمثلة validation حقيقية', 'Real request validation examples'), [
+        p(
+          'Endpoint بحث فيه pagination و sorting و filters — من أكتر الحاجات اللي بتتكرر في أي API. خلي الـ pagination DTO قابل لإعادة الاستخدام، والـ sort field يبقى whitelist عشان ماحدش يعمل sort على column حساس أو يحقن SQL.',
+          'A search endpoint with pagination, sorting, and filters — one of the most repeated patterns in any API. Make the pagination DTO reusable and whitelist the sort field so nobody sorts by a sensitive column or injects SQL.',
+        ),
+        code('typescript', `
+          export class PaginationQuery {
+            @Type(() => Number) @IsInt() @Min(1) page = 1;
+            @Type(() => Number) @IsInt() @Min(1) @Max(100) limit = 20;
+          }
+
+          const SORTABLE = ['createdAt', 'price', 'title'] as const;
+
+          export class ProductSearchFilters {
+            @IsOptional() @IsString() @MaxLength(100) q?: string;
+
+            @IsOptional() @IsIn(SORTABLE) sortBy: (typeof SORTABLE)[number] = 'createdAt';
+            @IsOptional() @IsIn(['asc', 'desc']) order: 'asc' | 'desc' = 'desc';
+
+            @IsOptional() @Type(() => Number) @IsNumber() @Min(0) minPrice?: number;
+            @IsOptional() @Type(() => Number) @IsNumber() @Min(0) maxPrice?: number;
+
+            @IsOptional()
+            @Transform(({ value }) => (Array.isArray(value) ? value : String(value).split(',')))
+            @IsString({ each: true })
+            tags?: string[];
+          }
+
+          export class ProductSearchQuery extends IntersectionType(PaginationQuery, ProductSearchFilters) {}
+
+          @Get()
+          search(@Query() q: ProductSearchQuery) {
+            return this.products.search(q);
+          }
+        `, {
+          notes: [
+            [11, '`@IsIn` بيمنع `?sortBy=passwordHash` أو أي injection في الـ ORDER BY.', '`@IsIn` blocks `?sortBy=passwordHash` or any ORDER BY injection.'],
+            [17, 'بيدعم `?tags=a,b` و `?tags=a&tags=b` الاتنين.', 'Supports both `?tags=a,b` and `?tags=a&tags=b`.'],
+          ],
+          output: `
+            GET /products?q=shoe&tags=men,running&minPrice=200&page=2
+            → q = { page: 2, limit: 20, q: 'shoe', sortBy: 'createdAt', order: 'desc', minPrice: 200, tags: ['men','running'] }
+          `,
+        }),
+        ol(
+          ['DTO لكل use case (Create/Update/Query) مش DTO واحد عملاق.', 'One DTO per use case (Create/Update/Query), not a single giant DTO.'],
+          ['ابني الـ variants بالـ mapped types عشان القواعد تفضل متزامنة.', 'Derive variants with mapped types so rules stay in sync.'],
+          ['`@Type` على كل nested object و كل رقم جاي من الـ query.', '`@Type` on every nested object and every number from the query.'],
+          ['حط حدود (`@MaxLength`، `@ArrayMaxSize`، `@Max`) على كل حاجة — دي حماية من DoS كمان.', 'Bound everything (`@MaxLength`, `@ArrayMaxSize`, `@Max`) — it is DoS protection too.'],
+        ),
+        best(
+          'اعمل response DTOs برضه (أو `ClassSerializerInterceptor` مع `@Exclude`) عشان ماترجعش `passwordHash` بالغلط. الـ validation للداخل، والـ serialization للخارج — اتشرحت في [[nestjs-interceptors]].',
+          'Build response DTOs too (or use `ClassSerializerInterceptor` with `@Exclude`) so you never leak `passwordHash`. Validation guards the way in; serialization guards the way out — covered in [[nestjs-interceptors]].',
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('عندك `@ValidateNested()` على `address` من غير `@Type`. إيه اللي هيحصل لو `address.city` فاضي؟', 'You have `@ValidateNested()` on `address` without `@Type`. What happens if `address.city` is empty?'),
+        options: [t('400', '400'), t('الـ validation بيعدي لأن `address` plain object', 'Validation passes because `address` is a plain object'), t('500', '500'), t('compile error', 'Compile error')],
+        answer: 1,
+        explanation: t('class-validator مش بيلاقي rules على plain object.', 'class-validator finds no rules on a plain object.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('أنهي mapped type مناسب لـ `PATCH /users/:id`؟', 'Which mapped type fits `PATCH /users/:id`?'),
+        options: ['PickType', 'PartialType', 'IntersectionType', t('ولا واحد', 'None')],
+        answer: 1,
+        explanation: t('الـ PATCH بيبعت جزء من الـ fields.', 'PATCH sends a subset of fields.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('ليه الـ async constraint بيرجع الـ service بـ `undefined`؟', 'Why is the service `undefined` inside an async constraint?'),
+        options: [t('نسيت `useContainer(app.select(AppModule))`', 'You forgot `useContainer(app.select(AppModule))`'), t('لازم `async: false`', 'It must be `async: false`'), t('الـ DTO لازم يبقى interface', 'The DTO must be an interface'), t('محتاج `forwardRef`', 'You need `forwardRef`')],
+        answer: 0,
+        explanation: t('من غيره class-validator بيعمل instance بنفسه بره الـ DI.', 'Without it class-validator instantiates the class itself, outside DI.'),
+        difficulty: 'advanced',
+      },
+    ],
+    exercises: [
+      {
+        title: t('DTO لإنشاء invoice', 'An invoice creation DTO'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('`customer` nested object فيه `name` و `email`', '`customer` nested object with `name` and `email`'),
+          t('`lines` array من 1 لـ 50 عنصر، كل واحد `description` و `qty >= 1` و `unitPrice > 0`', '`lines` array of 1–50 items, each with `description`, `qty >= 1`, and `unitPrice > 0`'),
+          t('`dueDate` ISO date، و `UpdateInvoiceDto` يبقى partial من غير `customer`', '`dueDate` ISO date, and `UpdateInvoiceDto` partial without `customer`'),
+        ],
+        solution: {
+          lang: 'typescript',
+          code: `class CustomerDto {
+  @IsString() @IsNotEmpty() name: string;
+  @IsEmail() email: string;
+}
+
+class InvoiceLineDto {
+  @IsString() @MaxLength(200) description: string;
+  @IsInt() @Min(1) qty: number;
+  @IsNumber({ maxDecimalPlaces: 2 }) @IsPositive() unitPrice: number;
+}
+
+export class CreateInvoiceDto {
+  @IsObject() @ValidateNested() @Type(() => CustomerDto)
+  customer: CustomerDto;
+
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50)
+  @ValidateNested({ each: true }) @Type(() => InvoiceLineDto)
+  lines: InvoiceLineDto[];
+
+  @IsISO8601({ strict: true })
+  dueDate: string;
+}
+
+export class UpdateInvoiceDto extends PartialType(OmitType(CreateInvoiceDto, ['customer'] as const)) {}`,
+        },
+        explanation: t('`@Type` على كل nested، حدود على الـ array، والـ Update متولد عشان مايحصلش drift.', '`@Type` on every nested value, bounds on the array, and the Update DTO is derived to avoid drift.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('ليه `@ValidateNested` محتاج `@Type`؟', 'Why does `@ValidateNested` need `@Type`?'),
+        a: t('لأن TypeScript مش بيطلع metadata عن نوع الـ property لما يكون array، وحتى للـ objects الـ JSON بيوصل plain. `@Type` بيقول لـ class-transformer يعمل instance من الـ class، و class-validator بيلاقي الـ rules على الـ prototype بتاع الـ instance ده.', 'Because TypeScript does not emit element-type metadata for arrays, and even for objects JSON arrives plain. `@Type` tells class-transformer to instantiate the class, and class-validator finds the rules on that instance\'s prototype.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+      {
+        q: t('إمتى تكتب custom async validator وإمتى تعمل الفحص في الـ service؟', 'When do you write a custom async validator versus checking in the service?'),
+        a: t('الـ validator مناسب لفحص بسيط بيرجع 400 بشكل موحد مع باقي الأخطاء (category موجودة). الـ service أحسن لما الفحص جزء من transaction أو business rule أو محتاج query مجمعة، أو لما الـ race condition مهمة (uniqueness) — وساعتها الداتابيز constraint هو الضمان الحقيقي.', 'A validator suits simple checks that should return a uniform 400 with other errors (category exists). The service is better when the check is part of a transaction or business rule, needs a batched query, or when races matter (uniqueness) — where a database constraint is the real guarantee.'),
+        level: 'advanced',
+        kind: 'scenario',
+      },
+    ],
+    related: ['nestjs-dtos-validationpipe', 'nestjs-pipes-exception-filters', 'nestjs-interceptors', 'nestjs-advanced-logging-swagger'],
+    realWorld: [
+      t('صفحات checkout فيها طرق دفع مختلفة بتستخدم `@ValidateIf` عشان كل طريقة ليها fields مختلفة.', 'Checkout pages with multiple payment methods use `@ValidateIf` because each method needs different fields.'),
+      t('الـ admin panels بتعتمد على `PaginationQuery` موحد في كل الـ list endpoints.', 'Admin panels rely on a shared `PaginationQuery` across every list endpoint.'),
+    ],
+  },
 ];
 
 export default lessons;

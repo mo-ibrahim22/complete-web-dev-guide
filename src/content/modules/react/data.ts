@@ -1,5 +1,5 @@
 import type { Lesson } from '../../types';
+import reactRouter from './lessons/router';
 
-// Placeholder — content is being authored.
-export const lessons: Lesson[] = [];
+export const lessons: Lesson[] = [reactRouter];
 export default lessons;

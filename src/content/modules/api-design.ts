@@ -5,6 +5,7 @@ import validationErrors from './api-design/validation-errors';
 import paginationFiltering from './api-design/pagination-filtering';
 
 import versioningContracts from './api-design/versioning-contracts';
+import fetchAxiosHttpClient from './api-design/fetch-axios-httpclient';
 const mod: ModuleContent = {
   id: 'api-design',
   lessons: [
@@ -13,6 +14,7 @@ const mod: ModuleContent = {
     validationErrors,
     paginationFiltering,
     versioningContracts,
+    fetchAxiosHttpClient,
   ],
 };
 export default mod;

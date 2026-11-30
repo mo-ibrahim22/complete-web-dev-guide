@@ -1,5 +1,6 @@
 import { t, p, h, ul, ol, code, diagram, table, tip, info, warn, mistake, best, version, sec } from '../../helpers';
 import type { Lesson } from '../../types';
+import microFrontends from './lessons/micro-frontends';
 import designSystems from './lessons/design-systems';
 
 const group = t('معمارية الـ Frontend', 'Frontend Architecture');
@@ -451,4 +452,5 @@ export const searchRestaurants = (q: string) =>
     ],
   },
   designSystems,
+  microFrontends,
 ];

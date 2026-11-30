@@ -313,5 +313,360 @@ class Trending
   ],
 };
 
-const lessons: Lesson[] = [cacheRedisBroadcasting];
+const notificationsMailStorage: Lesson = {
+  id: 'laravel-notifications-mail-storage',
+  title: t("الـ Notifications والـ Mail والـ File Storage", "Notifications, Mail and File Storage"),
+  summary: t("تبعت إيميلات بـ Mailables، تبعت notifications على أكتر من channel (mail، database، broadcast) من class واحد، وتخزن ملفات على local أو S3 بنفس الـ API.", "Send email with Mailables, deliver notifications over several channels (mail, database, broadcast) from one class, and store files on local disks or S3 with the same API."),
+  difficulty: 'intermediate',
+  minutes: 22,
+  group: G,
+  prerequisites: ['laravel-queues-jobs', 'laravel-events-observers'],
+  objectives: [
+    t("تكتب Mailable بـ `envelope` و `content` و `attachments` وتبعته queued", "Write a Mailable with `envelope`, `content` and `attachments` and send it queued"),
+    t("تفرق بين Mailable و Notification وتعرف إمتى تستخدم كل واحد", "Distinguish Mailables from Notifications and know when to use each"),
+    t("تبعت notification على mail و database و broadcast وتقرا الـ unread", "Send a notification via mail, database and broadcast, and read unread ones"),
+    t("تستخدم `Storage` disks (local، public، s3) و temporary URLs بأمان", "Use `Storage` disks (local, public, s3) and temporary URLs safely"),
+    t("تختبر الكل بـ `Mail::fake` و `Notification::fake` و `Storage::fake`", "Test all of it with `Mail::fake`, `Notification::fake` and `Storage::fake`"),
+  ],
+  sections: [
+    sec('mail', t("الـ Mail و Mailables", "Mail and Mailables"), [
+      p("بص، أي تطبيق حقيقي بيبعت إيميلات: تأكيد أوردر، فاتورة، reset password. في Laravel كل إيميل هو class اسمه **Mailable** — فيه الـ subject والـ view والـ attachments. الـ transport نفسه (SMTP، Postmark، SES، Resend) بيتحدد من الـ config، فالكود بتاعك ما يعرفش الإيميل بيتبعت إزاي.",
+        "Every real application sends email: order confirmations, invoices, password resets. In Laravel each email is a class called a **Mailable** that holds the subject, view and attachments. The transport itself (SMTP, Postmark, SES, Resend) is chosen in config, so your code does not know how mail is delivered."),
+      code('bash', `
+        php artisan make:mail OrderConfirmed --markdown=mail.orders.confirmed
+      `),
+      code('php', `
+        <?php
+        namespace App\\Mail;
+
+        use App\\Models\\Order;
+        use Illuminate\\Bus\\Queueable;
+        use Illuminate\\Contracts\\Queue\\ShouldQueue;
+        use Illuminate\\Mail\\Attachment;
+        use Illuminate\\Mail\\Mailable;
+        use Illuminate\\Mail\\Mailables\\Content;
+        use Illuminate\\Mail\\Mailables\\Envelope;
+        use Illuminate\\Queue\\SerializesModels;
+
+        class OrderConfirmed extends Mailable implements ShouldQueue
+        {
+            use Queueable, SerializesModels;
+
+            public function __construct(public Order $order) {}
+
+            public function envelope(): Envelope
+            {
+                return new Envelope(subject: "Order #{$this->order->number} confirmed");
+            }
+
+            public function content(): Content
+            {
+                return new Content(markdown: 'mail.orders.confirmed', with: [
+                    'url' => route('orders.show', $this->order),
+                ]);
+            }
+
+            public function attachments(): array
+            {
+                return [Attachment::fromStorageDisk('s3', $this->order->invoice_path)->as('invoice.pdf')];
+            }
+        }
+      `, {
+        notes: [
+          [13, "`ShouldQueue` على الـ Mailable معناه إن `send()` نفسها هتتحط في الـ queue — الـ request ما يستناش SMTP.", "`ShouldQueue` on the Mailable means even `send()` is queued — the request never waits on SMTP."],
+          [17, "الـ public properties بتبقى متاحة في الـ view تلقائياً. `SerializesModels` بيخزن الـ id بس ويرجع يجيب الـ model في الـ worker.", "Public properties are automatically available in the view. `SerializesModels` stores only the id and re-fetches the model in the worker."],
+          [33, "الملف بيتقري من الـ disk وقت الإرسال، مش وقت الـ dispatch.", "The file is read from the disk at send time, not dispatch time."],
+        ],
+      }),
+      code('php', `
+        <?php
+        use Illuminate\\Support\\Facades\\Mail;
+
+        Mail::to($order->user)->send(new OrderConfirmed($order));      // queued because of ShouldQueue
+        Mail::to('ops@shop.test')->cc($manager)->queue(new DailyReport($report));
+        Mail::to($user)->later(now()->addMinutes(10), new ReviewRequest($order));
+      `),
+      code('ini', `
+        # .env — local development: write mail to the log or to Mailpit
+        MAIL_MAILER=log
+        # MAIL_MAILER=smtp  MAIL_HOST=127.0.0.1  MAIL_PORT=1025   (Mailpit / Herd / Sail)
+        MAIL_FROM_ADDRESS="no-reply@shop.test"
+        MAIL_FROM_NAME="\${APP_NAME}"
+      `),
+      tip("في الـ development استخدم `MAIL_MAILER=log` أو Mailpit عشان ما تبعتش إيميل حقيقي لعميل بالغلط. وفي الـ production فيه `failover` mailer: لو الـ provider الأساسي وقع يجرب التاني.",
+        "In development use `MAIL_MAILER=log` or Mailpit so you never email a real customer by accident. In production there is a `failover` mailer that tries a second provider when the primary fails."),
+    ]),
+    sec('notifications', t("الـ Notifications: رسالة واحدة على أكتر من channel", "Notifications: one message, many channels"), [
+      p("الـ Mailable بيبعت إيميل وبس. الـ **Notification** بيوصف *حدث يهم المستخدم* (\"الأوردر اتشحن\") وبيقرر يتبعت على أنهي channels: `mail`، `database` (الجرس اللي في الـ navbar)، `broadcast` (real-time)، `vonage` (SMS)، أو channels من المجتمع (Slack، Telegram، FCM). كل channel ليها method: `toMail`، `toArray`، `toBroadcast`.",
+        "A Mailable only sends email. A **Notification** describes *an event the user cares about* (\"your order shipped\") and decides which channels deliver it: `mail`, `database` (the bell icon in the navbar), `broadcast` (real-time), `vonage` (SMS), or community channels (Slack, Telegram, FCM). Each channel has a method: `toMail`, `toArray`, `toBroadcast`."),
+      code('bash', `
+        php artisan make:notification OrderShipped
+        php artisan make:notifications-table && php artisan migrate
+      `),
+      code('php', `
+        <?php
+        namespace App\\Notifications;
+
+        use Illuminate\\Bus\\Queueable;
+        use Illuminate\\Contracts\\Queue\\ShouldQueue;
+        use Illuminate\\Notifications\\Messages\\BroadcastMessage;
+        use Illuminate\\Notifications\\Messages\\MailMessage;
+        use Illuminate\\Notifications\\Notification;
+
+        class OrderShipped extends Notification implements ShouldQueue
+        {
+            use Queueable;
+
+            public function __construct(public Order $order, public string $trackingNo) {}
+
+            public function via(object $notifiable): array
+            {
+                return $notifiable->prefers_sms
+                    ? ['vonage', 'database']
+                    : ['mail', 'database', 'broadcast'];
+            }
+
+            public function toMail(object $notifiable): MailMessage
+            {
+                return (new MailMessage)
+                    ->subject('Your order is on the way')
+                    ->greeting("Hi {$notifiable->name},")
+                    ->line("Order #{$this->order->number} has shipped.")
+                    ->action('Track order', route('orders.track', $this->order))
+                    ->line("Tracking number: {$this->trackingNo}");
+            }
+
+            public function toArray(object $notifiable): array
+            {
+                return ['order_id' => $this->order->id, 'tracking' => $this->trackingNo];
+            }
+
+            public function toBroadcast(object $notifiable): BroadcastMessage
+            {
+                return new BroadcastMessage($this->toArray($notifiable));
+            }
+        }
+      `, {
+        notes: [
+          [16, "`via` بتتنادى لكل مستخدم — تقدر تختار الـ channels حسب تفضيلاته.", "`via` runs per recipient — you can choose channels from their preferences."],
+          [24, "`MailMessage` بيبني إيميل جاهز بالـ template الافتراضي من غير ما تكتب view.", "`MailMessage` builds a ready email with the default template, no view required."],
+          [33, "`toArray` هو اللي بيتخزن JSON في عمود `data` في جدول `notifications`.", "`toArray` is what gets stored as JSON in the `data` column of the `notifications` table."],
+        ],
+      }),
+      code('php', `
+        <?php
+        // the User model uses the Notifiable trait
+        $order->user->notify(new OrderShipped($order, 'EG123456'));
+
+        // many recipients
+        Notification::send(User::role('admin')->get(), new LowStockAlert($product));
+
+        // on-demand: someone who is not a user in your DB
+        Notification::route('mail', 'supplier@acme.test')->notify(new PurchaseOrderCreated($po));
+
+        // reading the bell icon
+        $user->unreadNotifications()->limit(10)->get();
+        $user->unreadNotifications->markAsRead();
+      `),
+      diagram(t(`
+        flowchart LR
+          A["$user->notify()"] --> Q["Queue"]
+          Q --> V{"via()"}
+          V --> M["mail: toMail"]
+          V --> D["database: toArray"]
+          V --> B["broadcast: Reverb"]
+          D --> N["جدول notifications"]
+          B --> F["الـ Frontend عن طريق Echo"]
+      `, `
+        flowchart LR
+          A["$user->notify()"] --> Q["Queue"]
+          Q --> V{"via()"}
+          V --> M["mail: toMail"]
+          V --> D["database: toArray"]
+          V --> B["broadcast: Reverb"]
+          D --> N["notifications table"]
+          B --> F["Frontend via Echo"]
+      `), t("الـ notification الواحد بيتوزع على الـ channels بعد ما يتعمله queue.", "One notification fans out to its channels after being queued.")),
+      table(
+        [t("السؤال", "Question"), 'Mailable', 'Notification'],
+        [t("القنوات", "Channels"), t("إيميل بس", "Email only"), t("mail, database, broadcast, SMS, Slack...", "mail, database, broadcast, SMS, Slack...")],
+        [t("التصميم", "Design"), t("تحكم كامل في الـ view", "Full control of the view"), t("`MailMessage` جاهز (أو Mailable جوه `toMail`)", "Ready `MailMessage` (or return a Mailable from `toMail`)")],
+        [t("مناسب لـ", "Good for"), t("فواتير، newsletters، تقارير", "Invoices, newsletters, reports"), t("أحداث تخص المستخدم: شحن، تعليق، دفع", "User-facing events: shipped, comment, payment")],
+      ),
+      mistake("تبعت notification من غير `ShouldQueue` جوه request — كل channel (SMTP، SMS API) بيضيف ثانية أو أكتر على الـ response، ولو الـ provider وقع الـ request كله بيفشل.",
+        "Sending a notification without `ShouldQueue` inside a request — every channel (SMTP, SMS API) adds a second or more to the response, and if the provider is down the whole request fails."),
+      warn("لو بتبعت notification جوه DB transaction، استخدم `afterCommit()` (أو `after_commit` في الـ queue config) — وإلا الـ worker ممكن يشتغل قبل الـ commit ويلاقي الأوردر مش موجود.",
+        "If you notify inside a DB transaction, use `afterCommit()` (or `after_commit` in the queue config) — otherwise the worker may run before the commit and not find the order."),
+    ]),
+    sec('storage', t("الـ File Storage والـ disks", "File storage and disks"), [
+      p("الـ `Storage` facade مبني على Flysystem: نفس الـ API لكل الـ disks. بتعرف الـ disks في `config/filesystems.php`. في Laravel 11+ الـ `local` disk بقى `storage/app/private` (ملفات خاصة)، والـ `public` disk هو `storage/app/public` ومتاح للـ web بعد `php artisan storage:link`. في الـ production غالباً هتستخدم `s3` (أو أي S3-compatible زي R2 و MinIO).",
+        "The `Storage` facade is built on Flysystem: one API for every disk. Disks are defined in `config/filesystems.php`. Since Laravel 11 the `local` disk points to `storage/app/private` (private files), and the `public` disk is `storage/app/public`, web-accessible after `php artisan storage:link`. In production you will usually use `s3` (or any S3-compatible store such as R2 or MinIO)."),
+      code('php', `
+        <?php
+        use Illuminate\\Support\\Facades\\Storage;
+
+        // upload from a request (validated first!)
+        $path = $request->file('avatar')->store('avatars', 'public');     // avatars/9fX2...jpg
+        $user->update(['avatar_path' => $path]);
+        $url = Storage::disk('public')->url($path);                       // /storage/avatars/9fX2...jpg
+
+        // private file on S3 with a short-lived signed URL
+        $path = $request->file('invoice')->storeAs("invoices/{$order->id}", 'invoice.pdf', 's3');
+        $link = Storage::disk('s3')->temporaryUrl($path, now()->addMinutes(5));
+
+        // general operations
+        Storage::disk('s3')->put('exports/report.csv', $csv);
+        Storage::disk('s3')->exists($path);
+        Storage::disk('s3')->delete($oldPath);
+        return Storage::disk('s3')->download($path, 'my-invoice.pdf');
+      `, {
+        notes: [
+          [5, "`store` بيولد اسم عشوائي آمن — ما تستخدمش اسم الملف اللي جاي من المستخدم.", "`store` generates a safe random name — never use the client-supplied filename."],
+          [11, "temporary URL موقّع بينتهي بعد 5 دقايق: الملف يفضل private والـ bucket مش public.", "A signed temporary URL expiring in 5 minutes: the file stays private and the bucket is not public."],
+        ],
+      }),
+      code('ini', `
+        FILESYSTEM_DISK=s3
+        AWS_ACCESS_KEY_ID=...
+        AWS_SECRET_ACCESS_KEY=...
+        AWS_DEFAULT_REGION=eu-central-1
+        AWS_BUCKET=shop-prod-files
+        # AWS_ENDPOINT=https://<account>.r2.cloudflarestorage.com   (S3-compatible)
+      `),
+      best("خزّن في الـ DB الـ **path** مش الـ URL. الـ URL بيتغير لو غيرت الـ CDN أو الـ disk، والـ path لأ. ولّد الـ URL وقت العرض (في الـ API Resource).",
+        "Store the **path** in the DB, not the URL. URLs change when you switch CDN or disk; paths do not. Generate the URL at render time (in the API Resource)."),
+      warn("الـ validation للملفات (`mimes`، `max`، `image`، `dimensions`) إجباري قبل أي `store`. تفاصيل الـ upload الآمن في [[laravel-security]].",
+        "File validation (`mimes`, `max`, `image`, `dimensions`) is mandatory before any `store`. Secure-upload details are in [[laravel-security]]."),
+    ]),
+    sec('testing', t("اختبار الإيميلات والـ notifications والملفات", "Testing mail, notifications and files"), [
+      p("الـ fakes بتستبدل الـ implementation الحقيقية بواحدة بتسجل اللي حصل بس، فالـ test سريع وما يبعتش حاجة فعلاً. (الـ testing بالتفصيل في [[laravel-testing]].)",
+        "Fakes replace the real implementation with one that only records what happened, so tests are fast and nothing is actually sent. (Testing in depth in [[laravel-testing]].)"),
+      code('php', `
+        <?php
+        use Illuminate\\Http\\UploadedFile;
+
+        it('ships an order and notifies the customer', function () {
+            Notification::fake();
+            Mail::fake();
+            Storage::fake('s3');
+
+            $order = Order::factory()->paid()->create();
+
+            $this->actingAs(User::factory()->admin()->create())
+                ->postJson("/api/admin/orders/{$order->id}/ship", [
+                    'tracking_no' => 'EG123',
+                    'label' => UploadedFile::fake()->create('label.pdf', 120, 'application/pdf'),
+                ])
+                ->assertOk();
+
+            Notification::assertSentTo($order->user, OrderShipped::class,
+                fn (OrderShipped $n) => $n->trackingNo === 'EG123');
+            Mail::assertNothingSent();
+            Storage::disk('s3')->assertExists("labels/{$order->id}.pdf");
+        });
+      `, {
+        notes: [
+          [5, "لازم الـ fake يتعمل **قبل** الكود اللي بيبعت.", "The fake must be set up **before** the code that sends."],
+          [18, "الـ closure بيتأكد من محتوى الـ notification مش بس نوعها.", "The closure checks the notification's content, not just its type."],
+        ],
+      }),
+    ]),
+  ],
+  quiz: [
+    { q: t("عايز تبعت \"الأوردر اتشحن\" كإيميل وكمان يظهر في جرس الـ notifications. تستخدم إيه؟", "You want \"order shipped\" sent by email and shown in the bell icon. What do you use?"),
+      options: [t("Mailable بس", "A Mailable only"), t("Notification بـ `via` = mail و database", "A Notification with `via` = mail and database"), t("Event بس", "An event only"), t("Job بيكتب في الـ DB", "A job writing to the DB")],
+      answer: 1, explanation: t("الـ Notification مصمم لرسالة واحدة على أكتر من channel.", "Notifications are designed for one message over many channels."), difficulty: 'beginner' },
+    { q: t("في Laravel 11+ الـ `local` disk بيشاور على فين؟", "In Laravel 11+, where does the `local` disk point?"),
+      options: ['public/', 'storage/app/public', 'storage/app/private', 'resources/'],
+      answer: 2, explanation: t("الـ local بقى private افتراضياً؛ الـ public disk هو `storage/app/public`.", "Local is private by default; the public disk is `storage/app/public`."), difficulty: 'intermediate' },
+    { q: t("إيه أفضل طريقة تدي العميل لينك لفاتورة private على S3؟", "Best way to give a customer a link to a private invoice on S3?"),
+      options: [t("تخلي الـ bucket public", "Make the bucket public"), t("`temporaryUrl` بينتهي بعد دقايق", "A `temporaryUrl` expiring after minutes"), t("تبعت الـ AWS keys للـ frontend", "Send AWS keys to the frontend"), t("تحط الملف في `public/`", "Put the file in `public/`")],
+      answer: 1, explanation: t("signed URL قصير العمر بيدي access مؤقت من غير ما الملف يبقى public.", "A short-lived signed URL grants temporary access without making the file public."), difficulty: 'intermediate' },
+    { q: t("الـ test بيعمل `Notification::fake()` بعد الـ request. النتيجة؟", "A test calls `Notification::fake()` after the request. Result?"),
+      options: [t("شغال عادي", "Works fine"), t("الـ notification الحقيقي اتبعت والـ assertion هيفشل", "The real notification was sent and the assertion fails"), t("syntax error", "Syntax error"), t("بيتعمل retry", "It retries")],
+      answer: 1, explanation: t("الـ fake لازم يتسجل قبل الكود اللي بيبعت.", "The fake must be registered before the sending code runs."), difficulty: 'intermediate' },
+  ],
+  exercises: [
+    {
+      title: t("Notification لـ low stock", "A low-stock notification"), difficulty: 'intermediate',
+      requirements: [
+        t("لما مخزون منتج يقل عن 5 ابعت `LowStockAlert` لكل الأدمنز", "When a product's stock drops below 5, send `LowStockAlert` to all admins"),
+        t("الـ channels: database دايماً، و mail بس لو `notify_by_email` = true", "Channels: database always, mail only when `notify_by_email` is true"),
+        t("queued، وما يتبعتش أكتر من مرة كل ساعة لنفس المنتج", "Queued, and not sent more than once per hour per product"),
+        t("test بـ `Notification::fake`", "A test using `Notification::fake`"),
+      ],
+      hints: [t("استخدم `Cache::add` كـ throttle — بترجع false لو الـ key موجود.", "Use `Cache::add` as a throttle — it returns false if the key exists.")],
+      solution: { lang: 'php', code: `<?php
+class LowStockAlert extends Notification implements ShouldQueue
+{
+    use Queueable;
+
+    public function __construct(public Product $product) {}
+
+    public function via(object $admin): array
+    {
+        return $admin->notify_by_email ? ['database', 'mail'] : ['database'];
+    }
+
+    public function toMail(object $admin): MailMessage
+    {
+        return (new MailMessage)
+            ->subject("Low stock: {$this->product->name}")
+            ->line("Only {$this->product->stock} left.")
+            ->action('Restock', route('admin.products.edit', $this->product));
+    }
+
+    public function toArray(object $admin): array
+    {
+        return ['product_id' => $this->product->id, 'stock' => $this->product->stock];
+    }
+}
+
+class ProductObserver
+{
+    public function updated(Product $product): void
+    {
+        if ($product->wasChanged('stock') && $product->stock < 5
+            && Cache::add("low-stock:{$product->id}", true, now()->addHour())) {
+            Notification::send(User::where('is_admin', true)->get(), new LowStockAlert($product));
+        }
+    }
+}
+
+it('alerts admins once per hour', function () {
+    Notification::fake();
+    $admin = User::factory()->create(['is_admin' => true]);
+    $product = Product::factory()->create(['stock' => 10]);
+
+    $product->update(['stock' => 3]);
+    $product->update(['stock' => 2]);
+
+    Notification::assertSentToTimes($admin, LowStockAlert::class, 1);
+});` },
+      explanation: t("الـ observer بيكتشف التغيير، و `Cache::add` atomic فبيضمن إشعار واحد في الساعة حتى مع تحديثات متوازية. `via` بيقرر الـ channels لكل أدمن.", "The observer detects the change, and `Cache::add` is atomic, guaranteeing one alert per hour even with concurrent updates. `via` decides channels per admin."),
+    },
+  ],
+  interview: [
+    { q: t("إيه الفرق بين Mailable و Notification في Laravel؟", "What is the difference between a Mailable and a Notification in Laravel?"),
+      a: t("الـ Mailable بيمثل إيميل واحد بتحكم كامل في الـ view والـ attachments. الـ Notification بيمثل حدث للمستخدم وبيتبعت على channels متعددة (mail، database، broadcast، SMS) من class واحد، و `via()` بتختار الـ channels لكل مستخدم. ممكن `toMail` يرجع Mailable لو محتاج تصميم مخصص.",
+        "A Mailable represents one email with full control over view and attachments. A Notification represents a user-facing event delivered over multiple channels (mail, database, broadcast, SMS) from one class, with `via()` picking channels per recipient. `toMail` can return a Mailable when custom design is needed."),
+      level: 'junior', kind: 'concept' },
+    { q: t("إزاي تتعامل مع ملفات المستخدمين في app شغال على أكتر من server؟", "How do you handle user files in an app running on several servers?"),
+      a: t("ما تخزنش على الـ local disk لأن كل server ليه disk منفصل — استخدم object storage (S3/R2) عن طريق `Storage::disk('s3')`. خزن الـ path في الـ DB، اعرض private files بـ `temporaryUrl`، وحط CDN قدام الـ public files. في الـ tests استخدم `Storage::fake`.",
+        "Do not store on the local disk because each server has its own — use object storage (S3/R2) via `Storage::disk('s3')`. Store the path in the DB, serve private files via `temporaryUrl`, and put a CDN in front of public files. Use `Storage::fake` in tests."),
+      level: 'mid', kind: 'scenario', followUps: [t("إزاي ترفع ملفات كبيرة من غير ما تعدي على الـ PHP server؟", "How do you upload large files without passing through the PHP server?")] },
+    { q: t("ليه نعمل queue للإيميلات؟", "Why queue emails?"),
+      a: t("الـ SMTP أو الـ API بتاع الـ provider بطيء وممكن يفشل. الـ queue بيخلي الـ response سريع، وبيدي retries تلقائية لو الـ provider وقع، وبيعزل فشل الإيميل عن نجاح العملية الأساسية (الأوردر يتسجل حتى لو الإيميل اتأخر).",
+        "SMTP or the provider API is slow and can fail. Queuing keeps the response fast, gives automatic retries if the provider is down, and isolates email failure from the main operation (the order is saved even if the email is delayed)."),
+      level: 'junior', kind: 'concept' },
+  ],
+  related: ['laravel-queues-jobs', 'laravel-events-observers', 'laravel-cache-redis-broadcasting', 'laravel-project-notifications', 'laravel-security'],
+  realWorld: [
+    t("إيميل تأكيد الأوردر بفاتورة PDF مرفقة", "Order-confirmation email with an attached PDF invoice"),
+    t("جرس notifications في لوحة التحكم + push لحظي", "A notifications bell in a dashboard plus live push"),
+    t("صور المنتجات على S3 وراها CDN", "Product images on S3 behind a CDN"),
+  ],
+};
+
+const lessons: Lesson[] = [cacheRedisBroadcasting, notificationsMailStorage];
 export default lessons;

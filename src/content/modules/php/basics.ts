@@ -630,6 +630,295 @@ echo number_format($cents / 100, 2), ' EGP';`,
       t('Laravel و Symfony بيستخدموا `strict_types` و PHPStan level عالي في الـ core.', 'Laravel and Symfony use `strict_types` and high PHPStan levels in their core.'),
     ],
   },
+  // ─────────────────────────────────────────────── php-control-flow
+  {
+    id: 'php-control-flow',
+    title: t('الشروط والـ match والـ Loops', 'Conditions, match and Loops'),
+    summary: t(
+      'إزاي تاخد قرارات بـ `if` و `switch` و `match` (8.0)، وتكرر بـ `for` و `while` و `foreach` — ومصيدة الـ reference في `foreach`.',
+      'Making decisions with `if`, `switch` and `match` (8.0), and repeating with `for`, `while` and `foreach` — plus the `foreach` reference trap.',
+    ),
+    difficulty: 'beginner',
+    minutes: 15,
+    group: basics,
+    prerequisites: ['php-syntax-types'],
+    objectives: [
+      t('تكتب `if/elseif/else` و early returns نضيفة', 'Write clean `if/elseif/else` and early returns'),
+      t('تفضّل `match` على `switch` وتعرف الفرق', 'Prefer `match` over `switch` and know the differences'),
+      t('تختار الـ loop المناسب وتستخدم `break`/`continue`', 'Pick the right loop and use `break`/`continue`'),
+      t('تتجنب bug الـ `foreach` by reference', 'Avoid the `foreach` by-reference bug'),
+    ],
+    sections: [
+      sec('if', t('if و elseif و else', 'if, elseif and else'), [
+        code('php', `
+          <?php
+          declare(strict_types=1);
+
+          function shippingFee(float $subtotal, string $city): float
+          {
+              if ($subtotal >= 1000) {
+                  return 0.0;                 // early return: free shipping
+              }
+              if ($city === 'Cairo' || $city === 'Giza') {
+                  return 50.0;
+              } elseif ($city === 'Alexandria') {
+                  return 65.0;
+              } else {
+                  return 90.0;
+              }
+          }
+
+          echo shippingFee(1200, 'Aswan'), ' ', shippingFee(300, 'Giza'), ' ', shippingFee(300, 'Aswan'), PHP_EOL;
+        `, {
+          notes: [
+            [6, 'الـ early return بيقلل الـ nesting ويخلي الحالة الخاصة واضحة.', 'An early return reduces nesting and makes the special case obvious.'],
+            [11, '`elseif` كلمة واحدة (و `else if` برضه شغالة).', '`elseif` is one word (`else if` also works).'],
+          ],
+          output: '0 50 90',
+        }),
+        warn(
+          "PHP 8 بتمنع الـ nested ternary من غير أقواس (`$a ? $b : $c ? $d : $e` = compile error). الـ ternary مكانه الحالات البسيطة بس.",
+          'PHP 8 forbids unparenthesised nested ternaries (`$a ? $b : $c ? $d : $e` is a compile error). Keep the ternary for simple cases.',
+        ),
+      ]),
+      sec('match', t('switch مقابل match', 'switch vs match'), [
+        p(
+          "الـ `match` (PHP 8.0) هو `switch` المتطور: **expression** بيرجع قيمة، بيقارن بـ `===`، مفيهوش fall-through (مش محتاج `break`)، ولو مفيش case مطابق بيرمي `UnhandledMatchError` بدل ما يعدي بهدوء.",
+          '`match` (PHP 8.0) is the evolved `switch`: an **expression** that returns a value, compares with `===`, has no fall-through (no `break` needed), and throws `UnhandledMatchError` when nothing matches instead of silently continuing.',
+        ),
+        code('php', `
+          <?php
+          $status = '1';
+
+          // switch: loose comparison + fall-through
+          switch ($status) {
+              case 1:
+                  $label = 'Paid';      // matches: '1' == 1
+                  break;
+              case 2:
+              case 3:
+                  $label = 'Shipped';
+                  break;
+              default:
+                  $label = 'Unknown';
+          }
+          echo $label, PHP_EOL;
+
+          // match: strict, returns a value
+          $label = match ($status) {
+              1 => 'Paid',
+              2, 3 => 'Shipped',
+              default => 'Unknown',
+          };
+          echo $label, PHP_EOL;
+
+          // match(true) for ranges
+          $grade = 77;
+          echo match (true) {
+              $grade >= 85 => 'Excellent',
+              $grade >= 65 => 'Good',
+              $grade >= 50 => 'Pass',
+              default => 'Fail',
+          }, PHP_EOL;
+        `, {
+          notes: [
+            [6, '`switch` بيستخدم `==`، فالـ string `\'1\'` اتطابقت مع `1`.', '`switch` uses `==`, so the string `\'1\'` matched `1`.'],
+            [9, 'case فاضي بيعمل fall-through للي بعده — مقصود هنا، بس نسيان `break` bug مشهور.', 'An empty case falls through — intentional here, but a forgotten `break` is a classic bug.'],
+            [21, '`match` بـ `===`: `\'1\' !== 1` فراح للـ default.', '`match` uses `===`: `\'1\' !== 1`, so default is chosen.'],
+            [28, '`match (true)` pattern شائع بدل سلسلة if/elseif.', '`match (true)` is a common replacement for if/elseif chains.'],
+          ],
+          output: `
+            Paid
+            Unknown
+            Good
+          `,
+        }),
+        table(
+          ['', 'switch', 'match'],
+          [t('النوع', 'Kind'), 'statement', t('expression (بيرجع قيمة)', 'Expression (returns a value)')],
+          [t('المقارنة', 'Comparison'), '`==`', '`===`'],
+          ['fall-through', t('أيوه، محتاج `break`', 'Yes, needs `break`'), t('لأ', 'No')],
+          [t('مفيش تطابق', 'No match'), t('مفيش حاجة بتحصل', 'Nothing happens'), '`UnhandledMatchError`'],
+          [t('أكتر من statement في الـ case', 'Multiple statements per case'), t('أيوه', 'Yes'), t('لأ (expression واحد)', 'No (single expression)')],
+        ),
+      ]),
+      sec('loops', t('الـ Loops', 'Loops'), [
+        code('php', `
+          <?php
+          // for: known number of iterations
+          for ($i = 1; $i <= 3; $i++) {
+              echo "Page {$i} ";
+          }
+          echo PHP_EOL;
+
+          // while: condition checked first
+          $stock = 3;
+          while ($stock > 0) {
+              echo "Sold one, left: " . --$stock . ' ';
+          }
+          echo PHP_EOL;
+
+          // do-while: runs at least once
+          do {
+              $code = random_int(1000, 9999);
+          } while ($code % 2 !== 0);   // retry until even
+          echo "OTP: {$code}", PHP_EOL;
+
+          // foreach: the workhorse for arrays
+          $cart = ['Laptop' => 25000, 'Mouse' => 350, 'Bag' => 900];
+          foreach ($cart as $item => $price) {
+              if ($price < 500) continue;     // skip cheap items
+              echo "{$item}: {$price}" . PHP_EOL;
+          }
+        `, {
+          notes: [
+            [10, 'خلي بالك يكون فيه حاجة بتغير الشرط، وإلا infinite loop.', 'Make sure something changes the condition, or you get an infinite loop.'],
+            [16, '`do-while` مفيد لـ retry logic.', '`do-while` suits retry logic.'],
+            [23, '`foreach` بيديك الـ key والـ value.', '`foreach` gives you key and value.'],
+            [24, '`continue` بيعدي للـ iteration الجاي، و `break` بيخرج خالص. `break 2` بيخرج من loopين.', '`continue` skips to the next iteration; `break` exits. `break 2` exits two nested loops.'],
+          ],
+          output: `
+            Page 1 Page 2 Page 3
+            Sold one, left: 2 Sold one, left: 1 Sold one, left: 0
+            OTP: 4826
+            Laptop: 25000
+            Bag: 900
+          `,
+        }),
+      ]),
+      sec('reference-trap', t('مصيدة foreach by reference', 'The foreach by-reference trap'), [
+        p(
+          "تقدر تعدّل عناصر array جوه `foreach` بـ `&$value`. بس الـ variable بيفضل reference على **آخر عنصر** بعد الـ loop، وأي loop تاني بنفس الاسم هيبوّظ الداتا.",
+          'You can modify array elements inside `foreach` with `&$value`. But the variable stays a reference to the **last element** after the loop, and any later loop reusing the name corrupts the data.',
+        ),
+        code('php', `
+          <?php
+          $prices = [100, 200, 300];
+          foreach ($prices as &$p) {
+              $p *= 1.14;
+          }
+          // forgot unset($p)!
+          foreach ($prices as $p) {}
+          print_r($prices);
+        `, {
+          notes: [
+            [3, '`&$p` بيخلي `$p` alias للعنصر نفسه.', '`&$p` makes `$p` an alias of the element itself.'],
+            [7, 'كل iteration بتكتب في `$prices[2]` لأن `$p` لسه reference عليه.', 'Each iteration writes into `$prices[2]` because `$p` still references it.'],
+          ],
+          output: `
+            Array
+            (
+                [0] => 114
+                [1] => 228
+                [2] => 228
+            )
+          `,
+        }),
+        best(
+          "تجنب الـ references خالص: استخدم `array_map` (`$prices = array_map(fn($p) => $p * 1.14, $prices);`) أو `foreach ($prices as $i => $p) { $prices[$i] = ...; }`. ولو لازم تستخدم `&`، اعمل `unset($p)` بعد الـ loop على طول.",
+          'Avoid references entirely: use `array_map` (`$prices = array_map(fn($p) => $p * 1.14, $prices);`) or `foreach ($prices as $i => $p) { $prices[$i] = ...; }`. If you must use `&`, `unset($p)` right after the loop.',
+        ),
+        mistake(
+          "إنك تعدّل الـ array جوه `foreach` عادي (من غير `&`) وتتوقع التغيير يفضل. `foreach` بيشتغل على نسخة من القيم (copy-on-write).",
+          'Modifying the value in a plain `foreach` (without `&`) and expecting the change to persist. `foreach` iterates over value copies (copy-on-write).',
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('`match` بيقارن بإيه؟', 'What comparison does `match` use?'),
+        options: ['`==`', '`===`', '`<=>`', t('حسب النوع', 'Depends on the type')],
+        answer: 1,
+        explanation: t('strict identity، عكس `switch`.', 'Strict identity, unlike `switch`.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('إيه اللي يحصل لو `match` مالقاش case ومفيش default؟', 'What happens when `match` finds no case and there is no default?'),
+        options: [t('يرجع null', 'Returns null'), t('يرمي `UnhandledMatchError`', 'Throws `UnhandledMatchError`'), t('ولا حاجة', 'Nothing'), t('warning بس', 'Only a warning')],
+        answer: 1,
+        explanation: t('ده بيخلي الحالات المنسية تظهر فورا.', 'Forgotten cases surface immediately.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('أنهي loop بيتنفذ مرة على الأقل حتى لو الشرط false؟', 'Which loop runs at least once even if the condition is false?'),
+        options: ['for', 'while', 'do-while', 'foreach'],
+        answer: 2,
+        explanation: t('الشرط بيتشيك بعد الـ body.', 'The condition is checked after the body.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('ليه لازم `unset($v)` بعد `foreach ($arr as &$v)`؟', 'Why `unset($v)` after `foreach ($arr as &$v)`?'),
+        options: [t('توفير memory', 'Save memory'), t('`$v` بيفضل reference على آخر عنصر', '`$v` remains a reference to the last element'), t('PHP بتطلب كده', 'PHP requires it'), t('للـ performance', 'Performance')],
+        answer: 1,
+        explanation: t('أي كتابة بعدين في `$v` هتغير آخر عنصر.', 'Any later write to `$v` changes the last element.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('حالة الطلب و FizzBuzz', 'Order status and FizzBuzz'),
+        difficulty: 'beginner',
+        requirements: [
+          t('function `statusLabel(string $s): string` بـ `match` لـ pending/paid/shipped/delivered/cancelled ويرمي exception لأي حاجة تانية', 'A function `statusLabel(string $s): string` using `match` for pending/paid/shipped/delivered/cancelled that throws on anything else'),
+          t('اطبع FizzBuzz من 1 لـ 15 بـ `match(true)`', 'Print FizzBuzz from 1 to 15 using `match(true)`'),
+        ],
+        solution: {
+          lang: 'php',
+          code: `<?php
+declare(strict_types=1);
+
+function statusLabel(string $s): string
+{
+    return match ($s) {
+        'pending' => 'Awaiting payment',
+        'paid' => 'Preparing your order',
+        'shipped' => 'On the way',
+        'delivered' => 'Delivered',
+        'cancelled' => 'Cancelled',
+    };
+}
+
+for ($i = 1; $i <= 15; $i++) {
+    echo match (true) {
+        $i % 15 === 0 => 'FizzBuzz',
+        $i % 3 === 0 => 'Fizz',
+        $i % 5 === 0 => 'Buzz',
+        default => (string) $i,
+    }, ' ';
+}`,
+        },
+        explanation: t(
+          'من غير `default` الـ `match` بيرمي `UnhandledMatchError` لوحده للـ status الغلط. في الـ FizzBuzz الترتيب مهم: شرط الـ 15 الأول.',
+          'Without `default`, `match` throws `UnhandledMatchError` for unknown statuses on its own. In FizzBuzz order matters: the 15 check comes first.',
+        ),
+      },
+    ],
+    interview: [
+      {
+        q: t('قارن `switch` بـ `match`. إمتى لسه تستخدم `switch`؟', 'Compare `switch` and `match`. When would you still use `switch`?'),
+        a: t(
+          '`match` expression بـ `===` ومن غير fall-through وبيرمي لو مفيش تطابق. `switch` statement بـ `==` ومحتاج `break`. `switch` لسه مفيد لما كل case محتاج كذا statement أو side effects؛ وحتى ساعتها ممكن تخلي `match` ينادي functions.',
+          '`match` is an expression using `===`, without fall-through, throwing on no match. `switch` is a statement using `==` and needs `break`. `switch` is still handy when each case needs several statements or side effects; even then `match` can call functions.',
+        ),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('الكود ده بيطبع إيه وليه؟ `foreach ($a as &$v) {} foreach ($a as $v) {}` لـ `[1,2,3]`', 'What does this print and why? `foreach ($a as &$v) {} foreach ($a as $v) {}` for `[1,2,3]`'),
+        a: t(
+          'الـ array بتبقى `[1, 2, 2]`. بعد الـ loop الأول `$v` reference على `$a[2]`. الـ loop التاني بيكتب كل قيمة في `$a[2]`، وآخر iteration بتكتب قيمة `$a[2]` نفسه اللي بقى 2.',
+          'The array becomes `[1, 2, 2]`. After the first loop `$v` references `$a[2]`. The second loop writes each value into `$a[2]`, and the last iteration writes `$a[2]` into itself, which is now 2.',
+        ),
+        level: 'mid',
+        kind: 'debugging',
+      },
+    ],
+    related: ['php-syntax-types', 'php-functions', 'php-arrays'],
+    realWorld: [
+      t('الـ `match` بيستخدم كتير لتحويل status codes و enums لـ labels في الـ APIs.', '`match` is widely used to map status codes and enums to labels in APIs.'),
+      t('الـ `do-while` مع `random_int` شائع لتوليد codes فريدة مع retry.', '`do-while` with `random_int` is common for generating unique codes with retries.'),
+    ],
+  },
 ];
 
 export default lessons;

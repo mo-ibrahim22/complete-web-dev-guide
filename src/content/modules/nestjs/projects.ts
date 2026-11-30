@@ -1176,6 +1176,319 @@ export class ExpireOrderProcessor extends WorkerHost {
       t('متاجر كتير بتحجز الـ stock وقت الـ checkout وترجّعه بعد مدة لو الدفع مخلصش — نفس الـ delayed job هنا.', 'Many stores reserve stock at checkout and release it after a timeout if payment does not complete — the same delayed job used here.'),
     ],
   },
+  // ───────────────────────────────────────────────────────────── 4. Role & Permission system
+  {
+    id: 'nestjs-project-rbac',
+    title: t('مشروع: نظام Roles و Permissions كامل (admin panel)', 'Project: A Complete Role & Permission System (admin panel)'),
+    summary: t(
+      'نظام صلاحيات زي اللي في أي SaaS: permission catalog متعرّف في الـ code، roles بيعملها الـ admin من الـ UI، caching بـ Redis و invalidation، منع الـ privilege escalation، و audit log.',
+      'A SaaS-grade permission system: a permission catalog defined in code, roles created by admins from the UI, Redis caching with invalidation, privilege-escalation prevention and an audit log.',
+    ),
+    difficulty: 'advanced',
+    minutes: 24,
+    group: G,
+    prerequisites: ['nestjs-auth-rbac', 'nestjs-guards', 'nestjs-project-auth-api'],
+    objectives: [
+      t('تعرّف الـ permissions كـ code (single source of truth) وتعملها sync للـ DB', 'Define permissions as code (a single source of truth) and sync them to the DB'),
+      t('تبني admin APIs لإدارة الـ roles وإسنادها للـ users', 'Build admin APIs to manage roles and assign them to users'),
+      t('تعمل cache للـ effective permissions وتعمل invalidation صح', 'Cache effective permissions and invalidate them correctly'),
+      t('تمنع إن admin يدي صلاحيات هو نفسه معندوش', 'Prevent admins from granting permissions they do not hold'),
+    ],
+    sections: [
+      sec('requirements', t('الـ Requirements', 'Requirements'), [
+        p(
+          "في [[nestjs-auth-rbac]] اتعلمنا الـ guards والـ decorators. هنا هنبني المنتج نفسه: شاشة admin زي اللي في لوحة تحكم أي ERP، فيها \"Roles\" وكل role عليه checkboxes للـ permissions، والـ HR يقدر يعمل role اسمه \"محاسب فرع إسكندرية\" من غير ما يكلّم developer.",
+          "In [[nestjs-auth-rbac]] we learned the guards and decorators. Here we build the product itself: an admin screen like any ERP dashboard, with \"Roles\" each carrying permission checkboxes, so HR can create a role called \"Alexandria branch accountant\" without calling a developer.",
+        ),
+        ul(
+          ["الـ permissions ثابتة ومتعرّفة في الـ code (`invoice:read`, `invoice:approve`, ...) لأن كل واحدة مربوطة بـ endpoint.", "Permissions are fixed and defined in code (`invoice:read`, `invoice:approve`, ...) because each maps to an endpoint."],
+          ["الـ roles dynamic: الـ admin يعمل/يعدّل/يمسح roles ويختار permissions ليها.", "Roles are dynamic: admins create/edit/delete roles and choose their permissions."],
+          ["الـ user ممكن ياخد أكتر من role؛ الـ effective permissions = union.", "A user may hold several roles; effective permissions = the union."],
+          ["التعديل في الصلاحيات يسري خلال ثواني من غير logout.", "Permission changes apply within seconds without logging out."],
+          ["كل تغيير يتسجل: مين غيّر إيه وإمتى.", "Every change is audited: who changed what and when."],
+        ),
+      ]),
+      sec('schema', t('الـ Schema و الـ Permission catalog', 'Schema and the permission catalog'), [
+        diagram(`
+          erDiagram
+            USER ||--o{ USER_ROLE : has
+            ROLE ||--o{ USER_ROLE : "assigned in"
+            ROLE ||--o{ ROLE_PERMISSION : grants
+            PERMISSION ||--o{ ROLE_PERMISSION : "granted by"
+            ROLE {
+              uuid id
+              string name
+              bool system
+            }
+            PERMISSION {
+              string key
+              string group
+              string description
+            }
+        `),
+        code('typescript', `
+          // permissions.ts — the single source of truth
+          export const PERMISSIONS = {
+            'invoice:read':    { group: 'Invoices', description: 'View invoices' },
+            'invoice:create':  { group: 'Invoices', description: 'Create invoices' },
+            'invoice:approve': { group: 'Invoices', description: 'Approve invoices' },
+            'user:manage':     { group: 'Admin',    description: 'Invite and disable users' },
+            'role:manage':     { group: 'Admin',    description: 'Create and edit roles' },
+          } as const;
+          export type Permission = keyof typeof PERMISSIONS;
+
+          @Injectable()
+          export class PermissionSync implements OnApplicationBootstrap {
+            constructor(@InjectRepository(PermissionEntity) private readonly repo: Repository<PermissionEntity>) {}
+
+            async onApplicationBootstrap() {
+              const rows = Object.entries(PERMISSIONS).map(([key, v]) => ({ key, ...v }));
+              await this.repo.upsert(rows, ['key']);
+              await this.repo.delete({ key: Not(In(Object.keys(PERMISSIONS))) });
+            }
+          }
+        `, {
+          notes: [
+            [9, '`keyof typeof` بيدّيك union type: `@RequirePermissions(\'invoce:read\')` غلط إملائي = compile error.', '`keyof typeof` gives a union type: a typo like `@RequirePermissions(\'invoce:read\')` is a compile error.'],
+            [15, 'وقت الـ boot بنعمل upsert للـ catalog في الـ DB عشان الـ admin UI تعرضه.', 'On boot we upsert the catalog into the DB so the admin UI can list it.'],
+            [17, 'الـ permissions اللي اتشالت من الـ code بتتمسح (والـ FK cascade بيشيلها من الـ roles).', 'Permissions removed from code are deleted (and the FK cascade removes them from roles).'],
+          ],
+        }),
+        info(
+          "لو عندك أكتر من instance، الـ sync ده هيشتغل في كلهم مع بعض. الـ upsert آمن لأنه idempotent، بس الأنضف إنه يبقى migration أو step في الـ deploy pipeline.",
+          "With multiple instances, this sync runs in all of them at once. The upsert is safe because it is idempotent, but it is cleaner as a migration or a deploy-pipeline step.",
+        ),
+      ]),
+      sec('guard-cache', t('الـ Guard والـ Caching', 'The guard and caching'), [
+        p(
+          "مش هنحط الـ permissions جوه الـ JWT: الـ token عايش 15 دقيقة، ولو شلت صلاحية من حد هيفضل معاه 15 دقيقة. بدل كده الـ JWT فيه `sub` بس، والـ guard بيجيب الـ effective permissions من Redis (cache) أو الـ DB.",
+          "We will not put permissions inside the JWT: the token lives 15 minutes, so a revoked permission would linger for 15 minutes. Instead the JWT carries only `sub`, and the guard loads effective permissions from Redis (cache) or the DB.",
+        ),
+        code('typescript', `
+          @Injectable()
+          export class PermissionService {
+            constructor(private readonly ds: DataSource, @Inject(REDIS) private readonly redis: Redis) {}
+
+            private key(userId: string) { return \`perms:\${userId}\`; }
+
+            async of(userId: string): Promise<Set<string>> {
+              const cached = await this.redis.smembers(this.key(userId));
+              if (cached.length) return new Set(cached.filter((p) => p !== '__none__'));
+
+              const rows: { key: string }[] = await this.ds.query(\`
+                SELECT DISTINCT rp.permission_key AS key
+                FROM user_roles ur JOIN role_permissions rp ON rp.role_id = ur.role_id
+                WHERE ur.user_id = $1\`, [userId]);
+              const perms = rows.length ? rows.map((r) => r.key) : ['__none__'];
+              await this.redis.multi().sadd(this.key(userId), ...perms).expire(this.key(userId), 300).exec();
+              return new Set(rows.map((r) => r.key));
+            }
+
+            async invalidateUsers(userIds: string[]) {
+              if (userIds.length) await this.redis.del(...userIds.map((id) => this.key(id)));
+            }
+          }
+
+          @Injectable()
+          export class PermissionsGuard implements CanActivate {
+            constructor(private readonly reflector: Reflector, private readonly perms: PermissionService) {}
+
+            async canActivate(ctx: ExecutionContext) {
+              const required = this.reflector.getAllAndOverride<Permission[]>(PERMS_KEY, [ctx.getHandler(), ctx.getClass()]);
+              if (!required?.length) return true;
+              const user = ctx.switchToHttp().getRequest().user;
+              const granted = await this.perms.of(user.id);
+              return required.every((p) => granted.has(p));
+            }
+          }
+        `, {
+          notes: [
+            [9, 'الـ sentinel `__none__` بيخلينا نعمل cache لـ "معندوش أي صلاحية" كمان، بدل ما نضرب الـ DB كل request.', 'The `__none__` sentinel lets us cache "has no permissions" too, instead of hitting the DB every request.'],
+            [17, 'TTL خمس دقايق كـ safety net، بس الـ invalidation الصريح هو اللي بيخلي التغيير يسري فوراً.', 'A 5-minute TTL is a safety net; explicit invalidation is what makes changes apply immediately.'],
+            [30, '`getAllAndOverride`: الـ permission على الـ method بتغلب اللي على الـ controller.', '`getAllAndOverride`: a method-level permission overrides the controller-level one.'],
+          ],
+        }),
+        diagram(`
+          sequenceDiagram
+            participant A as Admin
+            participant API as RolesController
+            participant DB as Postgres
+            participant R as Redis
+            A->>API: PUT /roles/:id permissions
+            API->>DB: transaction: replace role_permissions + audit row
+            API->>DB: SELECT user_id FROM user_roles WHERE role_id
+            API->>R: DEL perms:u1 perms:u2 ...
+            Note over R: next request reloads from DB
+        `),
+      ]),
+      sec('admin-api', t('الـ Admin API ومنع الـ privilege escalation', 'The admin API and preventing privilege escalation'), [
+        p(
+          "أخطر bug في أي نظام صلاحيات: واحد عنده `role:manage` بس، يعمل role جديد فيه كل الصلاحيات ويديه لنفسه. فقاعدة ذهبية: **متقدرش تدّي صلاحية إنت نفسك معندكش**.",
+          "The most dangerous bug in any permission system: someone with only `role:manage` creates a role containing every permission and assigns it to themselves. Golden rule: **you cannot grant a permission you do not hold yourself**.",
+        ),
+        code('typescript', `
+          export class UpsertRoleDto {
+            @IsString() @Length(2, 60) name: string;
+            @IsArray() @ArrayUnique() @IsIn(Object.keys(PERMISSIONS), { each: true })
+            permissions: Permission[];
+          }
+
+          @Controller('admin/roles')
+          @RequirePermissions('role:manage')
+          export class RolesController {
+            constructor(private readonly roles: RolesService) {}
+
+            @Put(':id')
+            update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpsertRoleDto, @CurrentUser() actor: AuthUser) {
+              return this.roles.update(id, dto, actor.id);
+            }
+          }
+
+          async update(id: string, dto: UpsertRoleDto, actorId: string) {
+            const mine = await this.perms.of(actorId);
+            const escalation = dto.permissions.filter((p) => !mine.has(p));
+            if (escalation.length) throw new ForbiddenException({ code: 'ESCALATION', permissions: escalation });
+
+            const affected = await this.ds.transaction(async (em) => {
+              const role = await em.findOneByOrFail(Role, { id });
+              if (role.system) throw new ForbiddenException('System roles are read-only');
+              const before = await em.find(RolePermission, { where: { roleId: id } });
+
+              await em.delete(RolePermission, { roleId: id });
+              await em.insert(RolePermission, dto.permissions.map((p) => ({ roleId: id, permissionKey: p })));
+              await em.update(Role, id, { name: dto.name });
+              await em.insert(AuditLog, {
+                actorId, action: 'role.updated', targetId: id,
+                data: { before: before.map((b) => b.permissionKey), after: dto.permissions },
+              });
+              return em.find(UserRole, { where: { roleId: id }, select: { userId: true } });
+            });
+
+            await this.perms.invalidateUsers(affected.map((u) => u.userId));
+          }
+        `, {
+          notes: [
+            [3, '`@IsIn(..., { each: true })` بيرفض أي permission مش في الـ catalog.', '`@IsIn(..., { each: true })` rejects any permission outside the catalog.'],
+            [20, 'الـ escalation check: كل permission في الطلب لازم تكون عند الـ actor.', 'The escalation check: every requested permission must be held by the actor.'],
+            [25, 'الـ system roles (زي `Owner`) مش قابلة للتعديل عشان محدش يقفل الكل برّه النظام.', 'System roles (like `Owner`) are immutable so nobody can lock everyone out.'],
+            [37, 'الـ invalidation بعد الـ commit مش جواه: لو الـ transaction فشلت ميبقاش فيه داعي.', 'Invalidate after commit, not inside: if the transaction fails there is nothing to invalidate.'],
+          ],
+          output: `
+            PUT /admin/roles/r_42 { "name": "Accountant", "permissions": ["invoice:read", "user:manage"] }
+            -> 403 { "code": "ESCALATION", "permissions": ["user:manage"] }
+          `,
+        }),
+        mistake(
+          "إنك تسمح للـ user يشيل آخر Owner أو يشيل `role:manage` من نفسه لو هو آخر واحد عنده. لازم invariant: دايماً فيه على الأقل user واحد active بالـ role ده.",
+          "Allowing a user to remove the last Owner or strip `role:manage` from themselves when they are the last holder. Enforce an invariant: at least one active user always holds that role.",
+        ),
+      ]),
+      sec('frontend-contract', t('الـ Contract مع الـ Frontend', 'The contract with the frontend'), [
+        code('typescript', `
+          @Get('me/permissions')
+          async myPermissions(@CurrentUser() u: AuthUser) {
+            return { permissions: [...(await this.perms.of(u.id))].sort() };
+          }
+        `, {
+          output: `{ "permissions": ["invoice:approve", "invoice:read"] }`,
+        }),
+        p(
+          "الـ frontend بيستخدم الـ list دي عشان يخفي الأزرار بس — ده UX مش security. الـ guard على السيرفر هو اللي بيحمي فعلاً.",
+          "The frontend uses this list only to hide buttons — that is UX, not security. The server-side guard is what actually protects.",
+        ),
+        table(
+          [t('القرار', 'Decision'), t('اخترنا', 'We chose'), t('ليه', 'Why')],
+          [t('مكان الـ permissions', 'Where permissions live'), t('Redis cache، مش JWT', 'Redis cache, not JWT'), t('revocation فوري', 'Instant revocation')],
+          [t('تعريف الـ permissions', 'Defining permissions'), t('code + sync', 'Code + sync'), t('type safety وكل permission مربوطة بـ endpoint', 'Type safety; each permission maps to an endpoint')],
+          [t('تعريف الـ roles', 'Defining roles'), t('DB، من الـ UI', 'DB, via the UI'), t('بيتغير من غير deploy', 'Changes without a deploy')],
+          [t('Ownership rules', 'Ownership rules'), t('في الـ service أو CASL', 'In the service or CASL'), t('محتاجة الـ resource نفسه', 'They need the resource itself')],
+        ),
+      ]),
+      sec('testing', t('الـ Testing', 'Testing'), [
+        ul(
+          ["Unit: `PermissionsGuard` بـ mocked `PermissionService` — required فاضي، موجود، ناقص واحدة.", "Unit: `PermissionsGuard` with a mocked `PermissionService` — no requirement, all present, one missing."],
+          ["Unit: الـ escalation check بـ `it.each` على مجموعات permissions.", "Unit: the escalation check via `it.each` over permission sets."],
+          ["E2E: شيل permission من role ← الـ request الجاي من user عنده الـ role ده ياخد 403 فوراً (بيثبت الـ invalidation).", "E2E: remove a permission from a role → the next request by a user holding it gets 403 immediately (proves invalidation)."],
+          ["Contract test: كل route عليها `@RequirePermissions` أو `@Public` — اعمل test بيلف على الـ routes بـ `DiscoveryService` ويفشل لو route مش متعلّمة.", "Contract test: every route has `@RequirePermissions` or `@Public` — a test walks routes via `DiscoveryService` and fails on any unmarked route."],
+        ),
+        best(
+          "خلي الـ guard global بـ deny-by-default: route من غير `@RequirePermissions` ولا `@Public` ترجع 403. كده نسيان decorator بيقفل مش بيفتح.",
+          "Make the guard global and deny-by-default: a route with neither `@RequirePermissions` nor `@Public` returns 403. Forgetting a decorator then fails closed, not open.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('ليه مش بنحط الـ permissions جوه الـ access token؟', 'Why not embed permissions in the access token?'),
+        options: [t('الـ JWT مبيقبلش arrays', 'JWT cannot hold arrays'), t('عشان سحب الصلاحية يسري فوراً بدل ما يستنى انتهاء الـ token', 'So revocation applies instantly instead of waiting for the token to expire'), t('للأمان من XSS', 'XSS protection'), t('الـ Passport بيمنع ده', 'Passport forbids it')],
+        answer: 1,
+        explanation: t('الـ token self-contained؛ أي حاجة جواه بتفضل صالحة لحد ما يخلص.', 'A token is self-contained; anything inside it stays valid until it expires.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('Admin عنده `role:manage` بس وبيحاول يعمل role فيه `user:manage`. المفروض يحصل إيه؟', 'An admin holding only `role:manage` tries to create a role with `user:manage`. What should happen?'),
+        options: [t('ينجح', 'It succeeds'), t('403 — privilege escalation', '403 — privilege escalation'), t('400 validation', '400 validation'), t('يتعمل بس من غير الـ permission دي بصمت', 'It is created silently without that permission')],
+        answer: 1,
+        explanation: t('ماينفعش تدّي حاجة معندكش، والرفض لازم يبقى واضح مش صامت.', 'You cannot grant what you do not have, and the refusal must be explicit, not silent.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('إمتى بنعمل invalidate للـ cache بتاع الصلاحيات؟', 'When do we invalidate the permission cache?'),
+        options: [t('قبل الـ transaction', 'Before the transaction'), t('بعد الـ commit، لكل users الـ role', 'After commit, for every user of the role'), t('مش لازم، الـ TTL كفاية', 'Never, TTL suffices'), t('وقت الـ logout بس', 'Only at logout')],
+        answer: 1,
+        explanation: t('بعد الـ commit عشان الـ reload يشوف الداتا الجديدة، ولكل الـ users المتأثرين.', 'After commit so the reload sees the new data, and for every affected user.'),
+        difficulty: 'advanced',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Assign roles لـ user', 'Assign roles to a user'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('`PUT /admin/users/:id/roles` بياخد `roleIds[]`', '`PUT /admin/users/:id/roles` takes `roleIds[]`'),
+          t('امنع الـ escalation: union permissions الـ roles الجديدة لازم تبقى subset من صلاحيات الـ actor', 'Prevent escalation: the union of the new roles\' permissions must be a subset of the actor\'s'),
+          t('سجّل audit و invalidate الـ cache للـ user ده', 'Write an audit row and invalidate that user\'s cache'),
+        ],
+        solution: {
+          lang: 'typescript',
+          code: `async assign(userId: string, roleIds: string[], actorId: string) {
+  const mine = await this.perms.of(actorId);
+  const rows = await this.ds.getRepository(RolePermission).findBy({ roleId: In(roleIds) });
+  const missing = [...new Set(rows.map((r) => r.permissionKey))].filter((p) => !mine.has(p));
+  if (missing.length) throw new ForbiddenException({ code: 'ESCALATION', permissions: missing });
+
+  await this.ds.transaction(async (em) => {
+    await em.delete(UserRole, { userId });
+    await em.insert(UserRole, roleIds.map((roleId) => ({ userId, roleId })));
+    await em.insert(AuditLog, { actorId, action: 'user.roles', targetId: userId, data: { roleIds } });
+  });
+  await this.perms.invalidateUsers([userId]);
+}`,
+        },
+        explanation: t('نفس قاعدة الـ escalation بتتطبق على الإسناد مش بس على تعديل الـ role.', 'The same escalation rule applies to assignment, not only to role editing.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('صمم نظام صلاحيات لـ SaaS فيه roles قابلة للتخصيص.', 'Design a permission system for a SaaS with customizable roles.'),
+        a: t('Permissions ثابتة في الـ code (typed) ومتعمل لها sync في الـ DB؛ roles = مجموعات permissions في الـ DB؛ user_roles many-to-many (ولو multi-tenant يبقى فيها tenantId). Global guard deny-by-default بيقرا `@RequirePermissions`، والـ effective permissions متخزنة في Redis بـ TTL و explicit invalidation. Escalation check، audit log، system roles محمية، وownership rules في الـ service أو CASL.', 'Permissions are fixed in code (typed) and synced to the DB; roles are permission sets in the DB; user_roles many-to-many (with tenantId if multi-tenant). A deny-by-default global guard reads `@RequirePermissions`, effective permissions cached in Redis with TTL and explicit invalidation. Escalation check, audit log, protected system roles, and ownership rules in the service or CASL.'),
+        level: 'advanced',
+        kind: 'scenario',
+        followUps: [t('إزاي تدعم multi-tenancy (نفس الـ user بـ roles مختلفة في كل org)؟', 'How would you support multi-tenancy (one user with different roles per org)?')],
+      },
+      {
+        q: t('Roles ولا permissions في الـ `@` decorator على الـ route؟', 'Roles or permissions in the route decorator?'),
+        a: t('Permissions. الـ route بتعبّر عن "محتاج إيه" مش "مين". لما تعمل role جديد مش محتاج تعدّل أي controller.', 'Permissions. A route expresses "what is needed", not "who". Creating a new role then requires no controller changes.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+    ],
+    related: ['nestjs-auth-rbac', 'nestjs-guards', 'nestjs-project-tasks', 'security'],
+    realWorld: [
+      t('GitHub و AWS IAM و Slack كلهم بيفصلوا بين permissions ثابتة و roles/policies يعملها الـ admin.', 'GitHub, AWS IAM and Slack all separate fixed permissions from admin-defined roles/policies.'),
+      t('ERPs مصرية كتير بتبيع نفس السيستم لشركات مختلفة وكل شركة بتعمل roles بتاعتها — بالظبط التصميم ده.', 'Many ERPs sell the same system to different companies, each defining its own roles — exactly this design.'),
+    ],
+  },
 ];
 
 export default lessons;

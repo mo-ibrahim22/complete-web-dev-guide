@@ -6,9 +6,10 @@ import indexes from './mongodb/indexes';
 import transactionsAtomicity from './mongodb/transactions-atomicity';
 import replicationSharding from './mongodb/replication-sharding';
 import production from './mongodb/production';
+import mongooseBasics from './mongodb/mongoose-basics';
 
 const mod: ModuleContent = {
   id: 'mongodb',
-  lessons: [...part1, ...dataModeling, ...aggregation, ...indexes, ...transactionsAtomicity, ...replicationSharding, ...production],
+  lessons: [...part1, ...dataModeling, ...aggregation, ...indexes, ...transactionsAtomicity, ...replicationSharding, ...production, ...mongooseBasics],
 };
 export default mod;

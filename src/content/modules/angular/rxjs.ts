@@ -6,6 +6,7 @@ import rxjsFlattening from './lessons/rxjs-flattening';
 // PENDING (not written yet): ./lessons/rxjs-subscriptions
 // PENDING (not written yet): ./lessons/rxjs-interop
 import rxjsCombination from './lessons/rxjs-combination';
+import rxjsErrors from './lessons/rxjs-errors';
 
 export const rxjsLessons: Lesson[] = [
   rxjsObservables,
@@ -13,4 +14,5 @@ export const rxjsLessons: Lesson[] = [
   rxjsOperators,
   rxjsFlattening,
   rxjsCombination,
+  rxjsErrors,
 ];

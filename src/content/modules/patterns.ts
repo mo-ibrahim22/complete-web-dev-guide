@@ -6,9 +6,10 @@ import builder from './patterns/builder';
 import adapterFacade from './patterns/adapter-facade';
 import decoratorProxy from './patterns/decorator-proxy';
 import observer from './patterns/observer';
+import strategy from './patterns/strategy';
 
 const mod: ModuleContent = {
   id: 'patterns',
-  lessons: [intro, singleton, factory, builder, adapterFacade, decoratorProxy, observer],
+  lessons: [intro, singleton, factory, builder, adapterFacade, decoratorProxy, observer, strategy],
 };
 export default mod;

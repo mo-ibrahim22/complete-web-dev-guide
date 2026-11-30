@@ -12,9 +12,7 @@ import architecture from './laravel/architecture';
 import security from './laravel/security';
 import performance from './laravel/performance';
 import deployment from './laravel/deployment';
-import projectsA from './laravel/projects-a';
-import projectsB from './laravel/projects-b';
-import projectsC from './laravel/projects-c';
+import projectAuthApi from './laravel/project-auth-api';
 
 const mod: ModuleContent = {
   id: 'laravel',
@@ -32,9 +30,7 @@ const mod: ModuleContent = {
     ...security,
     ...performance,
     ...deployment,
-    ...projectsA,
-    ...projectsB,
-    ...projectsC,
+    ...projectAuthApi,
   ],
 };
 export default mod;

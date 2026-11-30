@@ -843,6 +843,456 @@ export class UsersService {
       t('الـ pipeline المعتاد: `prisma generate` جوه Docker build، و `prisma migrate deploy` كـ job قبل الـ deploy.', 'The usual pipeline: `prisma generate` inside the Docker build, and `prisma migrate deploy` as a job before deploying.'),
     ],
   },
+
+  // ───────────────────────────────────────────────────────────── 3. Mongoose
+  {
+    id: 'nestjs-mongoose',
+    title: t('MongoDB مع Mongoose في NestJS + إزاي تختار الـ DB والـ ORM', 'MongoDB with Mongoose in NestJS + Choosing the Right DB and ORM'),
+    summary: t(
+      '`@nestjs/mongoose` بيحوّل الـ Mongoose schemas لـ classes بـ decorators وبيحقن الـ models في الـ services. هنعمل schemas، CRUD بـ `lean`، relationships (embed ضد reference + `populate`)، validation و indexes و hooks و transactions، وفي الآخر نحسم: Postgres ولا Mongo؟ TypeORM ولا Prisma ولا Mongoose؟',
+      '`@nestjs/mongoose` turns Mongoose schemas into decorated classes and injects models into services. We build schemas, CRUD with `lean`, relationships (embed vs reference + `populate`), validation, indexes, hooks and transactions, and finally decide: Postgres or Mongo? TypeORM, Prisma or Mongoose?',
+    ),
+    difficulty: 'intermediate',
+    minutes: 24,
+    group: G,
+    prerequisites: ['nestjs-typeorm', 'mongodb'],
+    objectives: [
+      t('تعمل config لـ `MongooseModule.forRootAsync` و `forFeature`', 'Configure `MongooseModule.forRootAsync` and `forFeature`'),
+      t('تكتب schemas بـ `@Schema` و `@Prop` و `SchemaFactory` بـ types صح', 'Write schemas with `@Schema`, `@Prop` and `SchemaFactory` with correct types'),
+      t('تعمل CRUD فعال بـ `lean()` و projections و pagination', 'Perform efficient CRUD with `lean()`, projections and pagination'),
+      t('تقرر تعمل embed ولا reference وتستخدم `populate` من غير ما تقع في N+1', 'Decide between embedding and referencing and use `populate` without N+1'),
+      t('تختار الـ database والـ ORM المناسبين لمشروع Nest', 'Pick the right database and ORM for a Nest project'),
+    ],
+    sections: [
+      sec('setup', t('الإعداد: MongooseModule', 'Setup: MongooseModule'), [
+        p(
+          "Mongoose هو ODM (Object Document Mapper) لـ MongoDB: بيدي الـ collections اللي مالهاش schema في الـ DB نفسها schema في الـ application — types، validation، defaults، hooks. `@nestjs/mongoose` بيعمل نفس اللي `@nestjs/typeorm` بيعمله: `forRootAsync` بيفتح connection واحد كـ provider، و `forFeature` بيسجل `Model<T>` لكل schema تحقنه بـ `@InjectModel(Name)`.",
+          "Mongoose is an ODM (Object Document Mapper) for MongoDB: it gives schemaless collections an application-level schema — types, validation, defaults, hooks. `@nestjs/mongoose` mirrors `@nestjs/typeorm`: `forRootAsync` opens a single connection as a provider, and `forFeature` registers a `Model<T>` per schema, injectable with `@InjectModel(Name)`.",
+        ),
+        code('typescript', `
+          // app.module.ts
+          @Module({
+            imports: [
+              ConfigModule.forRoot({ isGlobal: true }),
+              MongooseModule.forRootAsync({
+                inject: [ConfigService],
+                useFactory: (config: ConfigService) => ({
+                  uri: config.getOrThrow<string>('MONGODB_URI'),
+                  maxPoolSize: 20,
+                  serverSelectionTimeoutMS: 5_000,
+                  autoIndex: config.get('NODE_ENV') !== 'production',
+                }),
+              }),
+              ProductsModule,
+            ],
+          })
+          export class AppModule {}
+
+          // products.module.ts
+          @Module({
+            imports: [
+              MongooseModule.forFeature([
+                { name: Product.name, schema: ProductSchema },
+                { name: Review.name, schema: ReviewSchema },
+              ]),
+            ],
+            providers: [ProductsService],
+            controllers: [ProductsController],
+          })
+          export class ProductsModule {}
+        `, {
+          notes: [
+            [9, 'الـ URI بيبقى زي `mongodb://user:pass@host:27017/shop?replicaSet=rs0` — الـ replica set لازم لو هتستخدم transactions.', 'The URI looks like `mongodb://user:pass@host:27017/shop?replicaSet=rs0` — a replica set is required for transactions.'],
+            [12, '`autoIndex` بيبني الـ indexes عند الـ startup. في production الأحسن تبنيها بـ migration/script عشان index على collection كبيرة بياخد وقت وموارد.', '`autoIndex` builds indexes at startup. In production build them via a migration/script, since an index on a large collection costs time and resources.'],
+            [24, '`Product.name` = الـ string `"Product"` — هو الـ token اللي `@InjectModel` بيدور عليه.', '`Product.name` = the string `"Product"` — the token `@InjectModel` looks up.'],
+          ],
+        }),
+      ]),
+      sec('schemas', t('الـ Schemas بـ decorators', 'Schemas with decorators'), [
+        code('typescript', `
+          import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
+          import { HydratedDocument, Types } from 'mongoose';
+
+          @Schema({ _id: false })
+          export class Variant {
+            @Prop({ required: true }) sku: string;
+            @Prop({ required: true, min: 0 }) stock: number;
+            @Prop({ type: Map, of: String }) attributes: Map<string, string>;
+          }
+          export const VariantSchema = SchemaFactory.createForClass(Variant);
+
+          @Schema({ timestamps: true, collection: 'products' })
+          export class Product {
+            @Prop({ required: true, trim: true, maxlength: 200 }) name: string;
+
+            @Prop({ required: true, lowercase: true, unique: true }) slug: string;
+
+            @Prop({ required: true, min: 0 }) priceCents: number;
+
+            @Prop({ type: [String], index: true }) tags: string[];
+
+            @Prop({ type: [VariantSchema], default: [] }) variants: Variant[];
+
+            @Prop({ type: Types.ObjectId, ref: 'User', required: true, index: true })
+            seller: Types.ObjectId;
+
+            @Prop({ enum: ['draft', 'active', 'archived'], default: 'draft' })
+            status: 'draft' | 'active' | 'archived';
+          }
+
+          export type ProductDocument = HydratedDocument<Product>;
+          export const ProductSchema = SchemaFactory.createForClass(Product);
+
+          ProductSchema.index({ status: 1, priceCents: 1 });
+          ProductSchema.index({ name: 'text', tags: 'text' });
+        `, {
+          title: t('product.schema.ts', 'product.schema.ts'),
+          notes: [
+            [4, 'subdocument schema بـ `_id: false`: الـ variants جزء من الـ product مش documents مستقلة.', 'A subdocument schema with `_id: false`: variants are part of the product, not standalone documents.'],
+            [12, '`timestamps: true` بيضيف `createdAt` و `updatedAt` أوتوماتيك.', '`timestamps: true` adds `createdAt` and `updatedAt` automatically.'],
+            [16, '`unique: true` مش validator! ده بيعمل unique index، والخطأ بيجي من MongoDB بكود `11000`.', '`unique: true` is not a validator! It creates a unique index, and the error comes from MongoDB with code `11000`.'],
+            [24, 'reference لـ collection تانية بالـ `ObjectId` — ده اللي `populate` بيستخدمه.', 'A reference to another collection by `ObjectId` — what `populate` uses.'],
+            [31, '`HydratedDocument<Product>` = النوع اللي فيه methods زي `save()`، عكس الـ plain object اللي بيرجع من `lean()`.', '`HydratedDocument<Product>` = the type with methods like `save()`, unlike the plain object from `lean()`.'],
+          ],
+        }),
+        info(
+          "الـ decorators دي بتتقري بـ reflect-metadata (زي ما شرحنا في [[nestjs-decorators-metadata]]) و `SchemaFactory.createForClass` بيحوّلها لـ `mongoose.Schema` عادي. يعني أي حاجة تعرف تعملها في Mongoose تقدر تعملها على الـ schema الناتجة (indexes، virtuals، plugins، hooks).",
+          "These decorators are read via reflect-metadata (as explained in [[nestjs-decorators-metadata]]) and `SchemaFactory.createForClass` turns them into a regular `mongoose.Schema`. Anything you can do in Mongoose works on the resulting schema (indexes, virtuals, plugins, hooks).",
+        ),
+      ]),
+      sec('crud', t('CRUD: الـ service', 'CRUD: the service'), [
+        code('typescript', `
+          @Injectable()
+          export class ProductsService {
+            constructor(@InjectModel(Product.name) private readonly products: Model<Product>) {}
+
+            create(dto: CreateProductDto, sellerId: string) {
+              return this.products.create({ ...dto, seller: new Types.ObjectId(sellerId) });
+            }
+
+            async list(q: { tag?: string; page?: number; limit?: number }) {
+              const limit = Math.min(q.limit ?? 20, 100);
+              const filter: FilterQuery<Product> = { status: 'active' };
+              if (q.tag) filter.tags = q.tag;
+              const [items, total] = await Promise.all([
+                this.products
+                  .find(filter)
+                  .select('name slug priceCents tags')
+                  .sort({ createdAt: -1 })
+                  .skip(((q.page ?? 1) - 1) * limit)
+                  .limit(limit)
+                  .lean(),
+                this.products.countDocuments(filter),
+              ]);
+              return { items, total };
+            }
+
+            async findBySlug(slug: string) {
+              const p = await this.products.findOne({ slug }).lean();
+              if (!p) throw new NotFoundException('Product not found');
+              return p;
+            }
+
+            async update(id: string, dto: UpdateProductDto) {
+              const p = await this.products
+                .findByIdAndUpdate(id, { $set: dto }, { new: true, runValidators: true })
+                .lean();
+              if (!p) throw new NotFoundException();
+              return p;
+            }
+
+            async decrementStock(id: string, sku: string, qty: number) {
+              const res = await this.products.updateOne(
+                { _id: id, variants: { $elemMatch: { sku, stock: { $gte: qty } } } },
+                { $inc: { 'variants.$.stock': -qty } },
+              );
+              if (res.modifiedCount !== 1) throw new ConflictException('Out of stock');
+            }
+          }
+        `, {
+          notes: [
+            [12, '`filter.tags = q.tag` على array field معناها "الـ array فيها القيمة دي".', '`filter.tags = q.tag` on an array field means "the array contains this value".'],
+            [21, '`lean()` بيرجع plain JS objects من غير hydration — أسرع بكتير وأقل memory للـ reads.', '`lean()` returns plain JS objects without hydration — much faster and lighter for reads.'],
+            [35, '`runValidators: true` ضروري: الـ update queries مش بتشغّل الـ schema validators by default.', '`runValidators: true` is essential: update queries do not run schema validators by default.'],
+            ['42-45', 'atomic update بالـ positional operator `$`: الشرط والتعديل في operation واحدة — مفيش race.', 'An atomic update with the positional `$` operator: condition and change in one operation — no race.'],
+          ],
+        }),
+        warn(
+          "خلي بالك من الـ NoSQL injection: لو عملت `find({ email: body.email })` والـ body فيه `{ \"email\": { \"$ne\": null } }` هترجع أول user! الـ `ValidationPipe` مع DTO فيه `@IsEmail()` و `whitelist` بيمنع ده، ومعاه `sanitizeFilter` في Mongoose.",
+          "Beware of NoSQL injection: `find({ email: body.email })` with a body of `{ \"email\": { \"$ne\": null } }` returns the first user! A `ValidationPipe` with a DTO using `@IsEmail()` and `whitelist` prevents this, along with Mongoose's `sanitizeFilter`.",
+        ),
+        tip(
+          "الـ `_id` بيرجع `ObjectId` مش string. اعمل `ParseObjectIdPipe` (متاح في `@nestjs/mongoose` 11) على الـ params عشان الـ id الغلط يرجع 400 بدل `CastError` = 500.",
+          "`_id` comes back as an `ObjectId`, not a string. Use `ParseObjectIdPipe` (available in `@nestjs/mongoose` 11) on params so a malformed id returns 400 instead of a `CastError` = 500.",
+        ),
+      ]),
+      sec('relations', t('Relationships: embed ولا reference؟', 'Relationships: embed or reference?'), [
+        p(
+          "دي أهم design decision في Mongo. القاعدة: **البيانات اللي بتتقري مع بعض تتخزن مع بعض**. لو الـ child صغير، محدود العدد، وملوش معنى لوحده (عناوين الـ user، الـ variants) → embed. لو بيكبر من غير حد، أو بيتقري لوحده، أو بيتشارك بين documents (الـ reviews، الـ orders) → reference بـ `ObjectId`.",
+          "This is the most important design decision in Mongo. The rule: **data read together is stored together**. If the child is small, bounded and meaningless alone (user addresses, variants) → embed. If it grows unbounded, is read alone, or is shared between documents (reviews, orders) → reference by `ObjectId`.",
+        ),
+        diagram(t(`
+          flowchart TD
+            Q1{"الـ child بيتقري دايماً مع الـ parent؟"} -->|"أيوه"| Q2{"عدده محدود وصغير؟"}
+            Q1 -->|"لأ"| R["Reference + populate أو query منفصلة"]
+            Q2 -->|"أيوه"| E["Embed"]
+            Q2 -->|"لأ، ممكن آلاف"| R
+            E --> N["حد الـ document: 16MB"]
+        `, `
+          flowchart TD
+            Q1{"Is the child always read with the parent?"} -->|"Yes"| Q2{"Bounded and small?"}
+            Q1 -->|"No"| R["Reference + populate or a separate query"]
+            Q2 -->|"Yes"| E["Embed"]
+            Q2 -->|"No, could be thousands"| R
+            E --> N["Document limit: 16MB"]
+        `)),
+        code('typescript', `
+          @Schema({ timestamps: true })
+          export class Review {
+            @Prop({ type: Types.ObjectId, ref: Product.name, required: true, index: true }) product: Types.ObjectId;
+            @Prop({ type: Types.ObjectId, ref: 'User', required: true }) author: Types.ObjectId;
+            @Prop({ required: true, min: 1, max: 5 }) rating: number;
+            @Prop({ maxlength: 2000 }) body: string;
+          }
+
+          // service
+          latestReviews(productId: string) {
+            return this.reviews
+              .find({ product: productId })
+              .sort({ createdAt: -1 })
+              .limit(20)
+              .populate({ path: 'author', select: 'name avatarUrl' })
+              .lean();
+          }
+
+          // aggregation: average rating per product, computed in the DB
+          ratingStats(productId: string) {
+            return this.reviews.aggregate([
+              { $match: { product: new Types.ObjectId(productId) } },
+              { $group: { _id: '$product', avg: { $avg: '$rating' }, count: { $sum: 1 } } },
+            ]);
+          }
+        `, {
+          notes: [
+            [15, '`populate` بيعمل query تانية واحدة بـ `$in` على كل الـ authors (مش query لكل review)، و `select` بيقلل الـ fields.', '`populate` runs one extra `$in` query for all authors (not one per review), and `select` trims the fields.'],
+            [22, 'في الـ aggregation لازم تحوّل الـ string لـ `ObjectId` يدوي — Mongoose مش بيعمل cast هنا.', 'In aggregations you must cast the string to an `ObjectId` yourself — Mongoose does not cast here.'],
+          ],
+          output: `
+            reviews.find({ product: ObjectId("...") }).sort({ createdAt: -1 }).limit(20)
+            users.find({ _id: { $in: [ObjectId("a"), ObjectId("b"), ...] } }, { name: 1, avatarUrl: 1 })
+          `,
+        }),
+        mistake(
+          "تعمل array من الـ review ids جوه الـ product (`reviews: ObjectId[]`) — ده unbounded array بيكبر لحد ما يوصل لحد الـ 16MB ويبطّأ كل update. خلي الـ reference في ناحية الـ child (`review.product`) مع index.",
+          "Storing an array of review ids inside the product (`reviews: ObjectId[]`) — an unbounded array that grows towards the 16MB limit and slows every update. Keep the reference on the child side (`review.product`) with an index.",
+        ),
+      ]),
+      sec('validation-hooks', t('Validation و hooks و transactions', 'Validation, hooks and transactions'), [
+        p(
+          "عندك طبقتين validation: الـ DTO بـ class-validator على حدود الـ API (شكل الـ request)، والـ schema validators في Mongoose (سلامة البيانات نفسها، حتى لو جت من worker أو script). الاتنين مطلوبين، مش بديل لبعض.",
+          "You have two validation layers: DTOs with class-validator at the API boundary (request shape), and Mongoose schema validators (data integrity itself, even when writes come from a worker or a script). Both are needed; neither replaces the other.",
+        ),
+        code('typescript', `
+          @Schema()
+          export class User {
+            @Prop({
+              required: true,
+              lowercase: true,
+              unique: true,
+              validate: { validator: (v: string) => /^[^@\\s]+@[^@\\s]+$/.test(v), message: 'Invalid email' },
+            })
+            email: string;
+
+            @Prop({ required: true, select: false }) passwordHash: string;
+          }
+          export const UserSchema = SchemaFactory.createForClass(User);
+
+          // registering hooks needs access to other providers -> forFeatureAsync
+          MongooseModule.forFeatureAsync([
+            {
+              name: User.name,
+              inject: [AuditService],
+              useFactory: (audit: AuditService) => {
+                const schema = UserSchema;
+                schema.post('save', (doc) => audit.log('user.created', doc._id.toString()));
+                return schema;
+              },
+            },
+          ]);
+        `, {
+          notes: [
+            [11, '`select: false` زي TypeORM: الـ hash مش بيرجع إلا بـ `.select(\'+passwordHash\')`.', '`select: false` like TypeORM: the hash is only returned with `.select(\'+passwordHash\')`.'],
+            [16, '`forFeatureAsync` بيخليك تحقن providers جوه الـ hooks أو تضيف plugins.', '`forFeatureAsync` lets you inject providers into hooks or add plugins.'],
+          ],
+        }),
+        code('typescript', `
+          @Injectable()
+          export class TransferService {
+            constructor(
+              @InjectConnection() private readonly conn: Connection,
+              @InjectModel(Wallet.name) private readonly wallets: Model<Wallet>,
+            ) {}
+
+            async transfer(from: string, to: string, amount: number) {
+              await this.conn.transaction(async (session) => {
+                const res = await this.wallets.updateOne(
+                  { _id: from, balance: { $gte: amount } },
+                  { $inc: { balance: -amount } },
+                  { session },
+                );
+                if (res.modifiedCount !== 1) throw new ConflictException('Insufficient balance');
+                await this.wallets.updateOne({ _id: to }, { $inc: { balance: amount } }, { session });
+              });
+            }
+          }
+        `, {
+          notes: [
+            [10, '`connection.transaction` بيعمل commit/abort وبيعيد المحاولة على الـ transient errors أوتوماتيك.', '`connection.transaction` commits/aborts and retries on transient errors automatically.'],
+            [14, 'كل operation لازم تاخد `{ session }` وإلا هتتنفذ برّه الـ transaction.', 'Every operation must receive `{ session }` or it runs outside the transaction.'],
+          ],
+        }),
+        info(
+          "Transactions في MongoDB محتاجة replica set (حتى لو node واحدة في الـ dev: `mongod --replSet rs0`). ولو محتاج transactions في كل حاجة، ده غالباً مؤشر إن البيانات relational وإن Postgres أنسب.",
+          "MongoDB transactions require a replica set (even a single node in dev: `mongod --replSet rs0`). If you need transactions everywhere, that is often a sign the data is relational and Postgres fits better.",
+        ),
+      ]),
+      sec('choosing', t('إزاي تختار الـ DB والـ ORM الصح', 'Choosing the right DB and ORM'), [
+        p(
+          "السؤال الأول مش \"أنهي ORM؟\" — السؤال \"شكل البيانات وطريقة قرايتها إيه؟\". لو فيه علاقات كتير، تقارير، وفلوس → relational (PostgreSQL default ممتاز). لو documents مرنة الشكل، catalog بـ attributes متغيرة، أو event/log data كتير → MongoDB ممكن يبقى أنسب. وبعدين تختار الأداة.",
+          "The first question is not \"which ORM?\" — it is \"what shape is the data and how is it read?\". Many relations, reports and money → relational (PostgreSQL is an excellent default). Flexible-shape documents, catalogs with varying attributes, or lots of event/log data → MongoDB may fit better. Then pick the tool.",
+        ),
+        table(
+          [t('المعيار', 'Criterion'), 'TypeORM', 'Prisma', 'Mongoose'],
+          [t('الـ DB', 'Database'), t('SQL (Postgres، MySQL، ...)', 'SQL (Postgres, MySQL, ...)'), t('SQL + MongoDB', 'SQL + MongoDB'), 'MongoDB'],
+          [t('تعريف الـ schema', 'Schema definition'), t('Entity classes', 'Entity classes'), '`schema.prisma`', t('`@Schema` classes', '`@Schema` classes')],
+          ['Type safety', t('متوسطة', 'Moderate'), t('الأعلى', 'Highest'), t('متوسطة (`lean` بيفقد بعضها)', 'Moderate (`lean` loses some)')],
+          [t('Queries معقدة', 'Complex queries'), 'QueryBuilder', t('`$queryRaw` / TypedSQL', '`$queryRaw` / TypedSQL'), 'Aggregation pipeline'],
+          ['Migrations', t('مولّدة من الـ diff', 'Generated from a diff'), t('SQL مولّدة', 'Generated SQL'), t('مفيش — schema في الـ app، data migrations بـ scripts', 'None — schema in the app, data migrations via scripts')],
+          [t('تكامل Nest', 'Nest integration'), t('`@nestjs/typeorm` رسمي', 'Official `@nestjs/typeorm`'), t('`PrismaService` يدوي', 'Hand-written `PrismaService`'), t('`@nestjs/mongoose` رسمي', 'Official `@nestjs/mongoose`')],
+          [t('مناسب لـ', 'Good for'), t('Legacy schemas، queries معقدة', 'Legacy schemas, complex queries'), t('Greenfield، فرق عايزة DX عالي', 'Greenfield, teams wanting top DX'), t('Catalogs، content، بيانات مرنة', 'Catalogs, content, flexible data')],
+        ),
+        ol(
+          ['ابدأ بـ PostgreSQL إلا لو عندك سبب واضح لغيره — بيدعم `jsonb` للأجزاء المرنة كمان.', 'Start with PostgreSQL unless you have a clear reason otherwise — it supports `jsonb` for flexible parts too.'],
+          ['Prisma لو greenfield وعايز type safety و migrations واضحة.', 'Prisma for greenfield projects wanting type safety and clear migrations.'],
+          ['TypeORM لو الفريق متعود عليه أو محتاج QueryBuilder قوي و decorators زي باقي Nest.', 'TypeORM if the team knows it or needs a strong QueryBuilder and decorators like the rest of Nest.'],
+          ['Mongoose لو الـ DB فعلاً MongoDB — ده الـ default الطبيعي هناك.', 'Mongoose if the DB really is MongoDB — it is the natural default there.'],
+          ['خبّي الـ ORM ورا repository/service عشان تغييره بعدين يبقى محصور ([[nestjs-architecture-clean-ddd]]).', 'Hide the ORM behind a repository/service so changing it later stays contained ([[nestjs-architecture-clean-ddd]]).'],
+        ),
+        best(
+          "متخلطش databases في نفس المشروع من غير سبب. Polyglot persistence (Postgres للـ orders و Mongo للـ catalog) ليه تكلفة تشغيل حقيقية: backups، monitoring، consistency بين الاتنين. ابدأ بواحدة.",
+          "Do not mix databases in one project without a reason. Polyglot persistence (Postgres for orders, Mongo for the catalog) has a real operating cost: backups, monitoring, cross-store consistency. Start with one.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('`@Prop({ unique: true })` بيعمل إيه فعلاً؟', 'What does `@Prop({ unique: true })` actually do?'),
+        options: [t('validator بيرجع ValidationError', 'A validator returning a ValidationError'), t('بيعمل unique index، والـ duplicate بيرمي error كود 11000 من MongoDB', 'Creates a unique index; a duplicate throws error code 11000 from MongoDB'), t('بيحول القيمة لـ lowercase', 'Lowercases the value'), t('ولا حاجة', 'Nothing')],
+        answer: 1,
+        explanation: t('محتاج تمسك `11000` وتحوله لـ 409 Conflict.', 'You need to catch `11000` and map it to 409 Conflict.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('ليه `lean()` مفيد في الـ reads؟', 'Why is `lean()` useful for reads?'),
+        options: [t('بيعمل cache', 'It caches'), t('بيرجع plain objects من غير hydration فبيبقى أسرع وأقل memory', 'Returns plain objects without hydration, so faster and lighter'), t('بيشغل الـ validators', 'It runs validators'), t('بيعمل populate أوتوماتيك', 'It populates automatically')],
+        answer: 1,
+        explanation: t('الـ trade-off: مفيش `save()` ولا virtuals ولا getters على النتيجة.', 'Trade-off: no `save()`, virtuals or getters on the result.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('blog post ليه آلاف الـ comments. التصميم الأنسب؟', 'A blog post has thousands of comments. Best design?'),
+        options: [t('embed كل الـ comments في الـ post', 'Embed all comments in the post'), t('collection منفصلة فيها `postId` مع index', 'A separate collection with an indexed `postId`'), t('array من الـ comment ids في الـ post', 'An array of comment ids in the post'), t('ملف JSON', 'A JSON file')],
+        answer: 1,
+        explanation: t('unbounded growth = reference على ناحية الـ child. ممكن تعمل embed لآخر 3 comments بس كـ cache.', 'Unbounded growth = reference on the child side. You may embed only the last 3 comments as a cache.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('`findByIdAndUpdate(id, dto)` عدّى قيمة `rating: 10` رغم إن الـ schema فيها `max: 5`. ليه؟', '`findByIdAndUpdate(id, dto)` accepted `rating: 10` although the schema has `max: 5`. Why?'),
+        options: [t('bug في Mongoose', 'A Mongoose bug'), t('الـ update validators مش شغالة by default — محتاج `runValidators: true`', 'Update validators are off by default — you need `runValidators: true`'), t('`max` بيشتغل على strings بس', '`max` only works on strings'), t('لازم `lean()`', 'You need `lean()`')],
+        answer: 1,
+        explanation: t('ممكن تفعلها globally بـ `mongoose.set(\'runValidators\', true)`.', 'You can enable it globally with `mongoose.set(\'runValidators\', true)`.'),
+        difficulty: 'advanced',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Reviews مع تحديث متوسط التقييم', 'Reviews with a maintained average rating'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('`POST /products/:id/reviews` بيضيف review (user واحد = review واحد للـ product)', '`POST /products/:id/reviews` adds a review (one review per user per product)'),
+          t('الـ product فيه `ratingAvg` و `ratingCount` بيتحدثوا atomically', 'The product holds `ratingAvg` and `ratingCount`, updated atomically'),
+          t('`GET /products/:id/reviews` بيرجع آخر 20 مع اسم الكاتب', '`GET /products/:id/reviews` returns the latest 20 with the author name'),
+        ],
+        hints: [
+          t('compound unique index على `{ product: 1, author: 1 }`.', 'A compound unique index on `{ product: 1, author: 1 }`.'),
+          t('استخدم update بـ aggregation pipeline عشان تحسب المتوسط الجديد في الـ DB.', 'Use an update with an aggregation pipeline to compute the new average in the DB.'),
+        ],
+        solution: {
+          lang: 'typescript',
+          code: `ReviewSchema.index({ product: 1, author: 1 }, { unique: true });
+
+async addReview(productId: string, authorId: string, dto: CreateReviewDto) {
+  await this.conn.transaction(async (session) => {
+    try {
+      await this.reviews.create([{ product: productId, author: authorId, ...dto }], { session });
+    } catch (e: any) {
+      if (e?.code === 11000) throw new ConflictException('You already reviewed this product');
+      throw e;
+    }
+    await this.products.updateOne(
+      { _id: productId },
+      [
+        {
+          $set: {
+            ratingAvg: {
+              $divide: [
+                { $add: [{ $multiply: ['$ratingAvg', '$ratingCount'] }, dto.rating] },
+                { $add: ['$ratingCount', 1] },
+              ],
+            },
+            ratingCount: { $add: ['$ratingCount', 1] },
+          },
+        },
+      ],
+      { session },
+    );
+  });
+}
+
+latest(productId: string) {
+  return this.reviews.find({ product: productId }).sort({ createdAt: -1 }).limit(20)
+    .populate({ path: 'author', select: 'name' }).lean();
+}`,
+        },
+        explanation: t('الـ unique index بيمنع التكرار حتى مع requests متزامنة، والـ pipeline update بيحسب المتوسط على قيم الـ DB الحالية فمفيش lost update.', 'The unique index prevents duplicates even under concurrent requests, and the pipeline update computes the average from current DB values, so there is no lost update.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('إمتى تعمل embed وإمتى reference في MongoDB؟', 'When do you embed vs reference in MongoDB?'),
+        a: t('embed لما الـ child بيتقري مع الـ parent، عدده محدود، وملوش هوية مستقلة. reference لما بيكبر من غير حد، بيتقري لوحده، أو بيتشارك. وفيه hybrid: reference + نسخة مختصرة (extended reference) زي اسم الكاتب جوه الـ comment.', 'Embed when the child is read with the parent, bounded, and has no independent identity. Reference when it grows unbounded, is read alone, or is shared. There is also a hybrid: a reference plus a summarized copy (extended reference), e.g. the author name inside a comment.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+      {
+        q: t('`@InjectModel(Product.name)` بيشتغل إزاي جوه الـ DI؟', 'How does `@InjectModel(Product.name)` work inside DI?'),
+        a: t('`forFeature` بيسجل provider لكل schema بـ token من `getModelToken(\'Product\')` قيمته `connection.model(\'Product\', schema)`. `@InjectModel` مجرد `@Inject(getModelToken(name))`. في الـ tests بتعمل `{ provide: getModelToken(Product.name), useValue: mockModel }`.', '`forFeature` registers a provider per schema under the token `getModelToken(\'Product\')` whose value is `connection.model(\'Product\', schema)`. `@InjectModel` is just `@Inject(getModelToken(name))`. In tests you provide `{ provide: getModelToken(Product.name), useValue: mockModel }`.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+      {
+        q: t('فريقك بيبدأ SaaS فيه billing و invoices و reports. Mongo ولا Postgres؟', 'Your team is starting a SaaS with billing, invoices and reports. Mongo or Postgres?'),
+        a: t('Postgres: البيانات relational، محتاجة constraints و transactions في كل حتة، والتقارير SQL فيها أسهل. الأجزاء المرنة (settings، metadata) تتحط في `jsonb`. Mongo ينفع لو فيه catalog أو content شكله متغير جداً.', 'Postgres: the data is relational, needs constraints and transactions everywhere, and reports are easier in SQL. Flexible parts (settings, metadata) go in `jsonb`. Mongo fits a catalog or content with highly variable shape.'),
+        level: 'advanced',
+        kind: 'system-design',
+      },
+    ],
+    related: ['nestjs-typeorm', 'nestjs-prisma', 'nestjs-vs-pipeline-orm', 'mongodb', 'db-design'],
+    realWorld: [
+      t('Product catalogs و CMS content بيستفيدوا من مرونة الـ documents في MongoDB.', 'Product catalogs and CMS content benefit from MongoDB document flexibility.'),
+      t('Activity feeds و audit logs كتير بتتخزن في Mongo بـ TTL indexes.', 'Many activity feeds and audit logs live in Mongo with TTL indexes.'),
+    ],
+  },
 ];
 
 export default lessons;

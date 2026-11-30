@@ -1929,4 +1929,445 @@ export function TaskList({ tasks }: { tasks: Task[] }) {
       t('Wizard أو tabs فيها form: `key={stepId}` بيعمل reset نضيف لما تتنقل.', 'Wizards or tabs containing forms: `key={stepId}` gives a clean reset on navigation.'),
     ],
   },
+
+  // ───────────────────────────────────────────── 5. react-forms
+  {
+    id: 'react-forms',
+    title: t('الـ Forms: Controlled و Uncontrolled', 'Forms: Controlled and Uncontrolled'),
+    summary: t(
+      'إزاي تبني forms في React: controlled inputs، uncontrolled بـ FormData، validation، الـ form actions في React 19، وإمتى تستخدم React Hook Form + Zod.',
+      'Building forms in React: controlled inputs, uncontrolled inputs with FormData, validation, React 19 form actions, and when to reach for React Hook Form + Zod.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 20,
+    group,
+    prerequisites: ['react-state-events', 'react-conditional-lists', 'html-forms'],
+    objectives: [
+      t('تفرّق بين الـ controlled والـ uncontrolled inputs وتعرف كل واحد مناسب إمتى', 'Distinguish controlled from uncontrolled inputs and know when each fits'),
+      t('تدير form فيه أنواع inputs مختلفة (text، checkbox، select، radio) بـ handler واحد', 'Manage a form with mixed input types (text, checkbox, select, radio) using one handler'),
+      t('تعمل validation و error messages بشكل accessible', 'Implement validation with accessible error messages'),
+      t('تستخدم `<form action={fn}>` في React 19 وتعرف إمتى تحتاج library', 'Use React 19 `<form action={fn}>` and know when a library is warranted'),
+    ],
+    sections: [
+      sec('controlled', t('الـ Controlled inputs: الـ state هو مصدر الحقيقة', 'Controlled inputs: state is the source of truth'), [
+        p(
+          "بص، في الـ HTML العادي ([[html-forms]]) الـ input بيحتفظ بقيمته جوه الـ DOM. في React عندك اختيار: يا إما **controlled** — الـ value جاية من state وكل حرف بيعدّي على `onChange` — يا إما **uncontrolled** — الـ DOM هو اللي شايل القيمة وإنت بتقراها لما تحتاج.",
+          "In plain HTML ([[html-forms]]) an input keeps its value inside the DOM. In React you choose: **controlled** — the value comes from state and every keystroke flows through `onChange` — or **uncontrolled** — the DOM keeps the value and you read it when needed.",
+        ),
+        code('tsx', `
+          import { useState } from 'react';
+
+          export function PhoneField() {
+            const [phone, setPhone] = useState('');
+
+            return (
+              <label>
+                Phone
+                <input
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value.replace(/\\D/g, '').slice(0, 11))}
+                  inputMode="numeric"
+                />
+                <small>{phone.length}/11</small>
+              </label>
+            );
+          }
+        `, {
+          title: t('controlled input بيعمل format وهو بيكتب', 'A controlled input that formats as you type'),
+          notes: [
+            [10, '`value` جاية من الـ state؛ الـ input بيعرض اللي الـ state بيقوله وبس.', '`value` comes from state; the input shows only what state says.'],
+            [11, 'كل حرف بيعدّي على الـ handler فتقدر تشيل أي حاجة مش رقم وتحدد الطول فوراً.', 'Each keystroke passes through the handler, so you can strip non-digits and cap length instantly.'],
+            [14, 'أي جزء تاني في الـ UI يقدر يقرا القيمة لحظياً.', 'Any other part of the UI can read the value live.'],
+          ],
+          output: 'typing "01a2" → input shows "012", counter shows 3/11',
+        }),
+        mistake(
+          "`<input value={name} />` من غير `onChange`: الـ input بيبقى read-only ومش بيقبل كتابة، و React بتطلع warning. يا تضيف `onChange`، يا تستخدم `defaultValue` لو عايزه uncontrolled.",
+          "`<input value={name} />` without `onChange`: the input becomes read-only and React warns. Add `onChange`, or use `defaultValue` if you want it uncontrolled.",
+        ),
+        mistake(
+          "تبدأ بـ `useState<string>()` (يعني `undefined`) وبعدين تحط string. الـ input بيتحول من uncontrolled لـ controlled وReact بتشتكي. ابدأ دايماً بـ `''`.",
+          "Starting with `useState<string>()` (i.e. `undefined`) and later setting a string switches the input from uncontrolled to controlled and React warns. Always start with `''`.",
+        ),
+      ]),
+      sec('multi-field', t('form كامل بـ handler واحد', 'A full form with a single handler'), [
+        p(
+          "لما الـ form يكبر، مش منطقي تعمل `useState` لكل field. خزّن object واحد واستخدم الـ `name` attribute عشان تعرف مين اتغير. خلي بالك إن الـ checkbox بيستخدم `checked` مش `value`.",
+          "As forms grow, one `useState` per field does not scale. Store one object and use the `name` attribute to know which field changed. Note that checkboxes use `checked`, not `value`.",
+        ),
+        code('tsx', `
+          interface OrderForm {
+            name: string;
+            address: string;
+            payment: 'cash' | 'card';
+            size: 'S' | 'M' | 'L';
+            extraCheese: boolean;
+          }
+
+          const initial: OrderForm = { name: '', address: '', payment: 'cash', size: 'M', extraCheese: false };
+
+          export function PizzaOrder({ onSubmit }: { onSubmit: (o: OrderForm) => void }) {
+            const [form, setForm] = useState(initial);
+
+            function handleChange(e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) {
+              const { name, value, type } = e.target;
+              const next = type === 'checkbox' ? (e.target as HTMLInputElement).checked : value;
+              setForm((f) => ({ ...f, [name]: next }));
+            }
+
+            return (
+              <form onSubmit={(e) => { e.preventDefault(); onSubmit(form); }}>
+                <input name="name" value={form.name} onChange={handleChange} />
+                <input name="address" value={form.address} onChange={handleChange} />
+                <select name="size" value={form.size} onChange={handleChange}>
+                  <option value="S">Small</option>
+                  <option value="M">Medium</option>
+                  <option value="L">Large</option>
+                </select>
+                <label><input type="radio" name="payment" value="cash"
+                  checked={form.payment === 'cash'} onChange={handleChange} /> Cash</label>
+                <label><input type="radio" name="payment" value="card"
+                  checked={form.payment === 'card'} onChange={handleChange} /> Card</label>
+                <label><input type="checkbox" name="extraCheese"
+                  checked={form.extraCheese} onChange={handleChange} /> Extra cheese</label>
+                <button type="submit">Order</button>
+              </form>
+            );
+          }
+        `, {
+          title: t('form طلب بيتزا', 'A pizza order form'),
+          notes: [
+            [16, 'الـ checkbox قيمته في `checked` (boolean)، الباقي في `value` (string).', 'A checkbox\'s value is `checked` (boolean); everything else uses `value` (string).'],
+            [17, 'الـ computed property `[name]` بيحدّث الـ field الصح، والـ updater function بتضمن إننا شغالين على آخر state.', 'The computed key `[name]` updates the right field; the updater form guarantees we work on the latest state.'],
+            [21, '`preventDefault` بيمنع الـ reload الافتراضي للصفحة.', '`preventDefault` stops the browser\'s default full-page submit.'],
+            [24, 'في React الـ `<select>` بياخد `value` على الـ select نفسه مش `selected` على الـ option.', 'In React, `<select>` takes `value` on the select itself, not `selected` on an option.'],
+          ],
+        }),
+        info(
+          "الـ `<textarea>` في React بياخد `value` كـ prop برضه، مش children زي الـ HTML.",
+          "In React `<textarea>` also takes a `value` prop rather than children as in HTML.",
+        ),
+      ]),
+      sec('uncontrolled', t('الـ Uncontrolled inputs و FormData', 'Uncontrolled inputs and FormData'), [
+        p(
+          "مش كل form محتاج state. لو مش محتاج تتفاعل مع كل حرف (search بسيط، contact form)، سيب الـ DOM يشيل القيم واقراها كلها مرة واحدة وقت الـ submit بـ `FormData`. أقل re-renders وأقل كود.",
+          "Not every form needs state. If you do not react to each keystroke (simple search, contact form), let the DOM hold values and read them all at submit time with `FormData`. Fewer re-renders and less code.",
+        ),
+        code('tsx', `
+          export function ContactForm() {
+            function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+              e.preventDefault();
+              const data = Object.fromEntries(new FormData(e.currentTarget));
+              console.log(data);
+              e.currentTarget.reset();
+            }
+
+            return (
+              <form onSubmit={handleSubmit}>
+                <input name="email" type="email" required defaultValue="" />
+                <textarea name="message" required minLength={10} />
+                <button>Send</button>
+              </form>
+            );
+          }
+        `, {
+          notes: [
+            [4, '`FormData` بتجمع كل الـ inputs اللي ليها `name`، و`Object.fromEntries` بتحولها لـ object.', '`FormData` collects every named input; `Object.fromEntries` turns it into an object.'],
+            [11, '`defaultValue` بيدّي قيمة أولية من غير ما يخلي الـ input controlled.', '`defaultValue` sets an initial value without making the input controlled.'],
+            ['11-12', 'الـ `required` و `minLength` و `type="email"` validation مجاني من المتصفح.', '`required`, `minLength` and `type="email"` give free browser validation.'],
+          ],
+          output: '{ email: "mona@example.com", message: "Hello there!" }',
+        }),
+        p(
+          "ولو محتاج توصل لـ DOM input واحد (focus، أو تقرا قيمته)، استخدم `useRef` — تفاصيله في [[react-effects-refs]]. والـ `<input type=\"file\">` دايماً uncontrolled لأن قيمته read-only.",
+          "To reach a single DOM input (focus it, read its value), use `useRef` — detailed in [[react-effects-refs]]. `<input type=\"file\">` is always uncontrolled because its value is read-only.",
+        ),
+        table(
+          [t('', ''), 'Controlled', 'Uncontrolled'],
+          [t('القيمة فين', 'Where the value lives'), t('React state', 'React state'), t('الـ DOM', 'The DOM')],
+          [t('re-render كل حرف', 'Re-render per keystroke'), t('أيوه', 'Yes'), t('لأ', 'No')],
+          [t('format/validation لحظي', 'Live formatting/validation'), t('سهل', 'Easy'), t('صعب', 'Awkward')],
+          [t('حقول بتعتمد على بعض', 'Dependent fields'), t('سهل', 'Easy'), t('صعب', 'Awkward')],
+          [t('كود', 'Code'), t('أكتر', 'More'), t('أقل', 'Less')],
+          [t('مناسب لـ', 'Best for'), t('forms تفاعلية، wizards', 'Interactive forms, wizards'), t('forms بسيطة، file inputs، React 19 actions', 'Simple forms, file inputs, React 19 actions')],
+        ),
+      ]),
+      sec('validation', t('الـ Validation والـ accessibility', 'Validation and accessibility'), [
+        p(
+          "الـ errors هي **derived state**: احسبها من القيم بدل ما تخزّنها. الحاجة الوحيدة اللي محتاجة state هي \"المستخدم لمس الـ field ده ولا لأ\" عشان متطلعش error قبل ما يبدأ يكتب.",
+          "Errors are **derived state**: compute them from values instead of storing them. The only extra state is \"has the user touched this field\" so you do not show errors before they start typing.",
+        ),
+        code('tsx', `
+          function validate(v: { email: string; password: string }) {
+            const errors: Partial<Record<keyof typeof v, string>> = {};
+            if (!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(v.email)) errors.email = 'Enter a valid email';
+            if (v.password.length < 8) errors.password = 'At least 8 characters';
+            return errors;
+          }
+
+          export function SignupForm() {
+            const [values, setValues] = useState({ email: '', password: '' });
+            const [touched, setTouched] = useState<Record<string, boolean>>({});
+            const errors = validate(values);
+            const canSubmit = Object.keys(errors).length === 0;
+
+            const field = (name: 'email' | 'password') => ({
+              name,
+              value: values[name],
+              onChange: (e: React.ChangeEvent<HTMLInputElement>) =>
+                setValues((v) => ({ ...v, [name]: e.target.value })),
+              onBlur: () => setTouched((t) => ({ ...t, [name]: true })),
+              'aria-invalid': touched[name] && !!errors[name],
+              'aria-describedby': name + '-error',
+            });
+
+            return (
+              <form noValidate onSubmit={(e) => { e.preventDefault(); if (canSubmit) console.log(values); }}>
+                <input type="email" {...field('email')} />
+                {touched.email && errors.email && <p id="email-error" role="alert">{errors.email}</p>}
+                <input type="password" {...field('password')} />
+                {touched.password && errors.password && <p id="password-error" role="alert">{errors.password}</p>}
+                <button disabled={!canSubmit}>Create account</button>
+              </form>
+            );
+          }
+        `, {
+          notes: [
+            [11, 'الـ errors بتتحسب في كل render — مش state.', 'Errors are computed each render — not state.'],
+            ['14-22', 'helper بيرجّع الـ props المشتركة لكل field عشان منكررش الكود.', 'A helper returns shared props for each field to avoid repetition.'],
+            ['20-21', '`aria-invalid` و `aria-describedby` بيخلوا الـ screen readers تقرا الـ error مع الـ input.', '`aria-invalid` and `aria-describedby` let screen readers announce the error with the input.'],
+          ],
+        }),
+        warn(
+          "الـ validation في الـ client عشان الـ UX بس. لازم السيرفر يعمل validation تاني — أي حد يقدر يبعت request من غير الـ form.",
+          "Client validation is for UX only. The server must validate again — anyone can send a request without your form.",
+        ),
+      ]),
+      sec('react19-actions', t('React 19: الـ form actions', 'React 19: form actions'), [
+        version(
+          "React 19+: الـ `<form>` بقى يقبل `action={function}`. React بتنده الـ function بالـ `FormData`، وبتعمل reset للـ uncontrolled fields تلقائياً بعد النجاح، وتقدر تعرف حالة الإرسال بـ `useActionState` و `useFormStatus`.",
+          "React 19+: `<form>` accepts `action={function}`. React calls it with the `FormData`, automatically resets uncontrolled fields after success, and exposes pending state via `useActionState` and `useFormStatus`.",
+        ),
+        code('tsx', `
+          import { useActionState } from 'react';
+
+          type State = { error?: string; ok?: boolean };
+
+          async function subscribe(_prev: State, formData: FormData): Promise<State> {
+            const email = String(formData.get('email') ?? '');
+            if (!email.includes('@')) return { error: 'Invalid email' };
+            const res = await fetch('/api/newsletter', { method: 'POST', body: formData });
+            return res.ok ? { ok: true } : { error: 'Server error, try again' };
+          }
+
+          export function Newsletter() {
+            const [state, formAction, isPending] = useActionState(subscribe, {});
+
+            return (
+              <form action={formAction}>
+                <input name="email" type="email" />
+                <button disabled={isPending}>{isPending ? 'Sending…' : 'Subscribe'}</button>
+                {state.error && <p role="alert">{state.error}</p>}
+                {state.ok && <p>Thanks!</p>}
+              </form>
+            );
+          }
+        `, {
+          notes: [
+            [5, 'الـ action بياخد الـ state اللي فات + الـ FormData ويرجّع state جديد.', 'The action receives the previous state plus FormData and returns the next state.'],
+            [13, '`useActionState` بيرجّع الـ state الحالي، action تديه للـ form، و `isPending`.', '`useActionState` returns current state, an action to hand to the form, and `isPending`.'],
+            [16, 'مفيش `onSubmit` ولا `preventDefault` — React بتتولى ده.', 'No `onSubmit` and no `preventDefault` — React handles it.'],
+          ],
+        }),
+        p(
+          "الـ actions ومعاها `useOptimistic` والـ Server Actions بنشرحهم بالتفصيل في [[react-actions-server-components]].",
+          "Actions, together with `useOptimistic` and Server Actions, are covered in depth in [[react-actions-server-components]].",
+        ),
+      ]),
+      sec('libraries', t('إمتى تستخدم React Hook Form + Zod؟', 'When to use React Hook Form + Zod'), [
+        p(
+          "لما الـ form يبقى فيه 15 field، و arrays ديناميكية (أضف عنوان تاني)، و validation معقد، الكود اليدوي بيبقى كتير. **React Hook Form** بيعتمد على uncontrolled inputs (أداء عالي) و **Zod** بيعرّف الـ schema مرة واحدة وتاخد منه الـ TypeScript type والـ validation — وتقدر تستخدم نفس الـ schema في الـ backend.",
+          "When a form has 15 fields, dynamic arrays (add another address) and complex validation, hand-written code grows fast. **React Hook Form** builds on uncontrolled inputs (high performance) and **Zod** defines the schema once, giving you both the TypeScript type and validation — the same schema can run on the backend.",
+        ),
+        code('tsx', `
+          import { useForm } from 'react-hook-form';
+          import { zodResolver } from '@hookform/resolvers/zod';
+          import { z } from 'zod';
+
+          const schema = z.object({
+            email: z.string().email(),
+            age: z.coerce.number().int().min(18, 'Must be 18+'),
+          });
+          type FormValues = z.infer<typeof schema>;
+
+          export function RegisterForm() {
+            const { register, handleSubmit, formState: { errors, isSubmitting } } =
+              useForm<FormValues>({ resolver: zodResolver(schema) });
+
+            return (
+              <form onSubmit={handleSubmit(async (data) => { await save(data); })}>
+                <input {...register('email')} />
+                {errors.email && <p>{errors.email.message}</p>}
+                <input {...register('age')} />
+                {errors.age && <p>{errors.age.message}</p>}
+                <button disabled={isSubmitting}>Register</button>
+              </form>
+            );
+          }
+        `, {
+          notes: [
+            [9, 'الـ type بيتولّد من الـ schema — مصدر واحد للحقيقة.', 'The type is inferred from the schema — one source of truth.'],
+            [17, '`register` بيرجّع `name` و `ref` و `onChange` و `onBlur` — الـ input uncontrolled.', '`register` returns `name`, `ref`, `onChange` and `onBlur` — the input stays uncontrolled.'],
+          ],
+        }),
+        table(
+          [t('الموقف', 'Situation'), t('الاختيار', 'Choice')],
+          [t('search box أو login بسيط', 'Search box or simple login'), t('controlled أو FormData', 'Controlled or FormData')],
+          [t('form بيبعت لـ server وعايز pending state', 'Form posting to a server with pending state'), t('React 19 `action` + `useActionState`', 'React 19 `action` + `useActionState`')],
+          [t('form كبير، fields ديناميكية، validation معقد', 'Large form, dynamic fields, complex validation'), 'React Hook Form + Zod'],
+        ),
+      ]),
+      sec('angular-comparison', t('مقارنة بـ Angular forms', 'Comparison with Angular forms'), [
+        table(
+          [t('', ''), 'Angular', 'React'],
+          [t('Built-in', 'Built-in'), t('Template-driven و Reactive Forms', 'Template-driven and Reactive Forms'), t('مفيش form library — state أو FormData أو actions', 'No form library — state, FormData or actions')],
+          [t('Two-way binding', 'Two-way binding'), '`[(ngModel)]`', t('`value` + `onChange` (one-way صريح)', '`value` + `onChange` (explicit one-way)')],
+          [t('Validators', 'Validators'), '`Validators.required` ...', t('HTML attributes أو Zod/Yup', 'HTML attributes or Zod/Yup')],
+          [t('حالة الـ field', 'Field state'), '`touched`, `dirty`, `valid` built-in', t('يدوي أو من React Hook Form', 'Manual or from React Hook Form')],
+        ),
+        p(
+          "الـ controlled input في React هو بالظبط اللي `ngModel` بيعمله من ورا الستارة — بس React بتخليك تكتب الاتجاهين بإيدك.",
+          "A React controlled input is exactly what `ngModel` does behind the scenes — React simply makes you write both directions explicitly.",
+        ),
+        best(
+          "متعملش `useState` لكل حاجة: لو مش محتاج القيمة قبل الـ submit، خليها uncontrolled.",
+          "Do not put everything in state: if you do not need the value before submit, keep it uncontrolled.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('`<input value={x} />` من غير `onChange`. إيه اللي هيحصل؟', '`<input value={x} />` without `onChange` — what happens?'),
+        options: [t('بيشتغل عادي', 'It works normally'), t('الـ input بيبقى read-only و React بتطلع warning', 'The input becomes read-only and React warns'), t('compile error', 'A compile error'), t('بيبقى uncontrolled', 'It becomes uncontrolled')],
+        answer: 1,
+        explanation: t('الـ value ثابتة من الـ state ومفيش حاجة بتغيّرها.', 'The value is pinned to state and nothing updates it.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('إزاي تقرا قيمة checkbox في handler مشترك؟', 'How do you read a checkbox inside a shared change handler?'),
+        options: ['`e.target.value`', '`e.target.checked`', '`e.target.selected`', '`e.target.on`'],
+        answer: 1,
+        explanation: t('الـ checkbox قيمته المنطقية في `checked`؛ الـ `value` بيبقى `"on"` أو القيمة الثابتة.', 'A checkbox\'s boolean state is `checked`; `value` is `"on"` or the fixed value attribute.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('ليه الـ validation errors الأفضل تبقى derived مش state؟', 'Why should validation errors be derived rather than stored in state?'),
+        options: [t('عشان أسرع دايماً', 'It is always faster'), t('عشان متبقاش مش متزامنة مع القيم', 'So they can never be out of sync with the values'), t('عشان React بتمنع ده', 'React forbids it'), t('مفيش فرق', 'No difference')],
+        answer: 1,
+        explanation: t('لو اتخزنت، لازم تفتكر تحدّثها مع كل تغيير؛ الحساب بيضمن التزامن.', 'Stored errors must be updated on every change; computing them guarantees consistency.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('في React 19، `<form action={fn}>` بيبعت لـ `fn` إيه؟', 'In React 19, what does `<form action={fn}>` pass to `fn`?'),
+        options: [t('الـ event', 'The event'), t('`FormData`', '`FormData`'), t('object بالقيم', 'A plain object of values'), t('ولا حاجة', 'Nothing')],
+        answer: 1,
+        explanation: t('الـ action بياخد `FormData` (ومع `useActionState` بياخد الـ state اللي فات الأول).', 'The action receives `FormData` (with `useActionState`, the previous state comes first).'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('form تسجيل بـ validation', 'Registration form with validation'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('fields: name، email، password، confirm، و checkbox للموافقة على الشروط', 'Fields: name, email, password, confirm, and a terms checkbox'),
+          t('الـ errors تظهر بعد blur بس، والـ confirm لازم يساوي الـ password', 'Errors appear only after blur; confirm must equal password'),
+          t('زرار الـ submit disabled لحد ما الـ form يبقى valid', 'Submit stays disabled until the form is valid'),
+        ],
+        hints: [t('اعمل `validate(values)` pure function.', 'Write a pure `validate(values)` function.'), t('الـ checkbox يستخدم `checked`.', 'The checkbox uses `checked`.')],
+        solution: {
+          lang: 'tsx',
+          code: `type Values = { name: string; email: string; password: string; confirm: string; terms: boolean };
+const init: Values = { name: '', email: '', password: '', confirm: '', terms: false };
+
+function validate(v: Values) {
+  const e: Partial<Record<keyof Values, string>> = {};
+  if (v.name.trim().length < 2) e.name = 'Name is too short';
+  if (!v.email.includes('@')) e.email = 'Invalid email';
+  if (v.password.length < 8) e.password = 'Min 8 characters';
+  if (v.confirm !== v.password) e.confirm = 'Passwords do not match';
+  if (!v.terms) e.terms = 'You must accept the terms';
+  return e;
+}
+
+export function Register() {
+  const [values, setValues] = useState(init);
+  const [touched, setTouched] = useState<Partial<Record<keyof Values, boolean>>>({});
+  const errors = validate(values);
+  const valid = Object.keys(errors).length === 0;
+
+  function onChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const { name, type, value, checked } = e.target;
+    setValues((v) => ({ ...v, [name]: type === 'checkbox' ? checked : value }));
+  }
+  const onBlur = (e: React.FocusEvent<HTMLInputElement>) =>
+    setTouched((t) => ({ ...t, [e.target.name]: true }));
+  const err = (k: keyof Values) => touched[k] && errors[k] && <p role="alert">{errors[k]}</p>;
+
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); if (valid) console.log(values); }}>
+      <input name="name" value={values.name} onChange={onChange} onBlur={onBlur} />{err('name')}
+      <input name="email" value={values.email} onChange={onChange} onBlur={onBlur} />{err('email')}
+      <input name="password" type="password" value={values.password} onChange={onChange} onBlur={onBlur} />{err('password')}
+      <input name="confirm" type="password" value={values.confirm} onChange={onChange} onBlur={onBlur} />{err('confirm')}
+      <label><input name="terms" type="checkbox" checked={values.terms} onChange={onChange} onBlur={onBlur} /> I agree</label>{err('terms')}
+      <button disabled={!valid}>Register</button>
+    </form>
+  );
+}`,
+        },
+        explanation: t(
+          "الـ state فيه القيم والـ touched بس. الـ errors والـ valid derived. الـ handler الواحد بيفرّق بين الـ checkbox وباقي الـ inputs بالـ `type`.",
+          "State holds only values and touched flags. Errors and validity are derived. One handler distinguishes checkboxes from other inputs via `type`.",
+        ),
+      },
+    ],
+    interview: [
+      {
+        q: t('إيه الفرق بين controlled و uncontrolled components؟ وإمتى تختار كل واحد؟', 'What is the difference between controlled and uncontrolled components, and when do you choose each?'),
+        a: t(
+          "الـ controlled: القيمة في React state والـ input بيعرضها، وكل تغيير بيعدّي على `onChange` — مناسب للـ validation اللحظي والـ fields المعتمدة على بعض والـ formatting. الـ uncontrolled: القيمة في الـ DOM وبتقراها بـ `ref` أو `FormData` — أقل re-renders وكود أقل، مناسب للـ forms البسيطة والـ file inputs و React 19 actions و React Hook Form.",
+          "Controlled: the value lives in React state, the input displays it and every change flows through `onChange` — suited to live validation, dependent fields and formatting. Uncontrolled: the value lives in the DOM and is read via a `ref` or `FormData` — fewer re-renders and less code, suited to simple forms, file inputs, React 19 actions and React Hook Form.",
+        ),
+        level: 'junior',
+        kind: 'concept',
+        followUps: [t('ليه React Hook Form بيستخدم uncontrolled؟', 'Why does React Hook Form use uncontrolled inputs?')],
+        mistakes: [t('إنك تقول إن uncontrolled \"غلط\" أو legacy', 'Calling uncontrolled inputs \"wrong\" or legacy')],
+      },
+      {
+        q: t('form فيه 40 field بقى بطيء وكل حرف بيعمل lag. تعمل إيه؟', 'A 40-field form lags on every keystroke. What do you do?'),
+        a: t(
+          "كل حرف بيعمل re-render للـ form كله. الحلول: قسّم الـ form لـ components صغيرة كل واحدة شايلة الـ state بتاعها، أو استخدم uncontrolled inputs (React Hook Form) عشان الكتابة متعملش re-render أصلاً، واتأكد إن الـ validation التقيل مش بيتحسب في كل render (أو اعمله on blur). قيس بالـ React Profiler الأول.",
+          "Every keystroke re-renders the whole form. Fixes: split it into smaller components that own their state, or switch to uncontrolled inputs (React Hook Form) so typing does not re-render at all, and ensure heavy validation is not recomputed every render (or run it on blur). Measure with the React Profiler first.",
+        ),
+        level: 'mid',
+        kind: 'scenario',
+      },
+      {
+        q: t('React 19 غيّر إيه في الـ forms؟', 'What did React 19 change for forms?'),
+        a: t(
+          "`<form action={fn}>` بياخد function بتستلم `FormData`، ممكن تكون async. فيه `useActionState` للـ state والـ pending، و `useFormStatus` لأي component جوه الـ form يعرف الـ pending، و `useOptimistic`. الـ uncontrolled fields بتتعمل reset تلقائي بعد نجاح الـ action. ومع framework زي Next.js ممكن الـ action يبقى Server Action.",
+          "`<form action={fn}>` accepts a (possibly async) function receiving `FormData`. `useActionState` provides state and pending status, `useFormStatus` lets any child of the form read pending state, and `useOptimistic` handles optimistic UI. Uncontrolled fields reset automatically after a successful action. With a framework like Next.js the action can be a Server Action.",
+        ),
+        level: 'mid',
+        kind: 'concept',
+      },
+    ],
+    related: ['react-state-events', 'react-effects-refs', 'react-actions-server-components', 'html-forms', 'angular'],
+    realWorld: [
+      t('Checkout في متجر: عنوان وطريقة دفع و coupon، مع validation لحظي وزرار disabled لحد ما الداتا تبقى سليمة.', 'E-commerce checkout: address, payment method and coupon with live validation and a disabled button until data is valid.'),
+      t('Admin dashboards بتستخدم React Hook Form + Zod وبتشارك نفس الـ schema مع الـ backend.', 'Admin dashboards use React Hook Form + Zod and share the same schema with the backend.'),
+      t('Newsletter و contact forms بسيطة بـ React 19 actions من غير ولا `useState`.', 'Simple newsletter and contact forms built with React 19 actions and no `useState` at all.'),
+    ],
+  },
 ];

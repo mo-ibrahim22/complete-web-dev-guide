@@ -127,7 +127,7 @@ const lessons: Lesson[] = [
           notes: [
             [4, 'جوه string بـ single quotes، `\\\\` = backslash واحدة. الـ prefix هو `App\\`.', "Inside a single-quoted string `\\\\` is one backslash. The prefix is `App\\`."],
             [8, 'ممكن يبقى فيه أكتر من autoloader؛ كل واحد يتجاهل اللي مش بتاعه.', 'Several autoloaders can be registered; each ignores names it does not own.'],
-            [12, '`App\\Models\\User` → `src/Models/User.php`.', '`App\\Models\\User` → `src/Models/User.php`.'],
+            [12, 'يعني `App\\Models\\User` → `src/Models/User.php`.', '`App\\Models\\User` → `src/Models/User.php`.'],
             [19, 'هنا بس الملف بيتحمّل — lazy loading.', 'Only here is the file loaded — lazy loading.'],
           ],
           output: 'mona@example.com',

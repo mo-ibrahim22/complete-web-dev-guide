@@ -657,4 +657,308 @@ export { useCart } from './model/useCart';
       t('مسح feature تجريبية فشلت بقى `git rm -r src/features/old-promo` بدل أسبوع تدوير.', 'Removing a failed experiment becomes `git rm -r src/features/old-promo` instead of a week of hunting.'),
     ],
   },
+  // ───────────────────────────────────────────── 3. fe-arch-state-management
+  {
+    id: 'fe-arch-state-management',
+    title: t('معمارية الـ State management', 'State Management Architecture'),
+    summary: t(
+      'أنواع الـ state (local، shared، server cache، URL، form) وفين يعيش كل نوع، وليه الـ server state مش مكانه Redux، وإمتى تحتاج global store فعلاً وإزاي تختار بين Context و Redux Toolkit و Zustand و Signals.',
+      'The kinds of state (local, shared, server cache, URL, form), where each one should live, why server state does not belong in Redux, when you really need a global store, and how to choose between Context, Redux Toolkit, Zustand and Signals.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 22,
+    group,
+    prerequisites: ['fe-arch-component-architecture'],
+    objectives: [
+      t('تصنف أي state لنوع من 6 أنواع', 'Classify any piece of state into one of six kinds'),
+      t('تفرق بين الـ server state والـ client state وتعرف ليه محتاجين أدوات مختلفة', 'Distinguish server state from client state and why they need different tools'),
+      t('تستخدم الـ URL كـ state للفلاتر والـ pagination', 'Use the URL as state for filters and pagination'),
+      t('تختار أداة global state بناء على متطلبات حقيقية', 'Choose a global state tool based on real requirements'),
+    ],
+    sections: [
+      sec('kinds', t('مش كل الـ state زي بعض', 'Not all state is the same'), [
+        p(
+          "أكبر غلطة في الـ state management إنك تعامل كل حاجة كأنها نوع واحد وتحطها في store واحد. بص على الأنواع دي — كل واحد ليه مكان طبيعي وأدوات:",
+          "The biggest state-management mistake is treating everything as one kind and putting it in one store. Look at these kinds — each has a natural home and tools:",
+        ),
+        table(
+          [t('النوع', 'Kind'), t('مثال', 'Example'), t('المكان الطبيعي', 'Natural home')],
+          [t('UI محلي', 'Local UI'), t('الـ dropdown مفتوح؟ tab متختار', 'Is the dropdown open? Selected tab'), '`useState` / `signal()`'],
+          [t('Server cache', 'Server cache'), t('المنتجات، بيانات المستخدم، الأوردرات', 'Products, user profile, orders'), 'TanStack Query, SWR, RTK Query, Angular `resource()`'],
+          [t('URL', 'URL'), t('الفلاتر، رقم الصفحة، الترتيب، الـ id', 'Filters, page number, sort, id'), t('الـ search params والـ route params', 'Search params and route params')],
+          [t('Form', 'Form'), t('قيم الـ inputs والـ errors والـ touched', 'Input values, errors, touched'), t('React Hook Form، Angular Reactive Forms', 'React Hook Form, Angular reactive forms')],
+          [t('Shared client', 'Shared client'), t('الـ theme، الـ cart قبل الـ checkout، wizard متعدد الخطوات', 'Theme, cart before checkout, multi-step wizard'), 'Context, Zustand, Redux Toolkit, NgRx SignalStore'],
+          [t('Persistent', 'Persistent'), t('تفضيلات اللغة، draft', 'Language preference, a draft'), '`localStorage` + store'],
+        ),
+        info(
+          "لما تعدّ، هتلاقي إن 70-80% من الـ \"global state\" في تطبيقات CRUD هو في الحقيقة **server cache**. لما تشيله في أداة مخصصة، الـ global store الباقي بيبقى صغير جداً.",
+          "When you count, 70–80% of the \"global state\" in CRUD apps is really **server cache**. Move it into a dedicated tool and the remaining global store becomes tiny.",
+        ),
+      ]),
+      sec('server-vs-client', t('الـ Server state مش client state', 'Server state is not client state'), [
+        p(
+          "الـ client state انت مالكه: إنت اللي بتغيره وهو دايماً صح. الـ server state **نسخة** من داتا مالكها السيرفر: ممكن تبقى قديمة (stale)، ومستخدم تاني ممكن يغيرها، ومحتاجة loading و error و retry و caching و deduplication و refetch لما الـ tab يرجع focus و invalidation بعد الـ mutation. كتابة ده كله بـ Redux + `useEffect` = مئات السطور من bugs.",
+          "Client state is owned by you: you change it and it is always correct. Server state is a **copy** of data the server owns: it can go stale, another user can change it, and it needs loading, errors, retries, caching, deduplication, refetch-on-focus and invalidation after mutations. Hand-writing all that with Redux + `useEffect` means hundreds of lines of bugs.",
+        ),
+        code('tsx', `
+          // ❌ server data copied into a global store by hand
+          useEffect(() => {
+            dispatch(setLoading(true));
+            api.getOrders().then((o) => dispatch(setOrders(o))).finally(() => dispatch(setLoading(false)));
+          }, []);
+          // no cache key, no dedupe, no stale handling, no refetch after "cancel order"...
+
+          // ✅ a server-cache library owns it
+          const orders = useQuery({ queryKey: ['orders', { status }], queryFn: () => api.getOrders(status), staleTime: 30_000 });
+
+          const cancel = useMutation({
+            mutationFn: api.cancelOrder,
+            onSuccess: () => queryClient.invalidateQueries({ queryKey: ['orders'] }),
+          });
+        `, {
+          notes: [
+            [9, 'الـ `queryKey` هو هوية الـ cache؛ لو component تاني طلب نفس الـ key مفيش request جديد.', 'The `queryKey` is the cache identity; another component asking for the same key causes no new request.'],
+            [13, 'بعد الـ mutation كل الـ queries اللي بتبدأ بـ `orders` تتعلم stale وتتجاب تاني.', 'After the mutation, every query starting with `orders` is marked stale and refetched.'],
+          ],
+        }),
+        diagram(t(`
+          flowchart LR
+            S["Server: مصدر الحقيقة"] -->|fetch| C["Query cache"]
+            C --> A["Component A"]
+            C --> B["Component B"]
+            B -->|mutation| S
+            S -->|invalidate + refetch| C
+        `, `
+          flowchart LR
+            S["Server: source of truth"] -->|fetch| C["Query cache"]
+            C --> A["Component A"]
+            C --> B["Component B"]
+            B -->|mutation| S
+            S -->|invalidate + refetch| C
+        `)),
+        p(
+          "تفاصيل TanStack Query موجودة في [[react|موديول React]]، وفي Angular نفس الفكرة بـ `httpResource()` / `resource()` أو TanStack Query for Angular.",
+          "TanStack Query details are in the [[react|React module]]; in Angular the same idea uses `httpResource()` / `resource()` or TanStack Query for Angular.",
+        ),
+      ]),
+      sec('url-state', t('الـ URL كـ state', 'The URL as state'), [
+        p(
+          "أي state المستخدم يتوقع إنه **يشاركه أو يرجعله بالـ back button** مكانه الـ URL: الفلاتر، البحث، رقم الصفحة، الترتيب، الـ tab المفتوح في صفحة الإعدادات. لو حطيته في `useState`، الـ refresh هيمسحه ولينك الواتساب هيفتح الصفحة فاضية.",
+          "Any state users expect to **share or return to with the back button** belongs in the URL: filters, search, page number, sort, the open settings tab. Put it in `useState` and a refresh wipes it and the WhatsApp link opens an empty page.",
+        ),
+        code('tsx', `
+          // React Router v7
+          function ProductFilters() {
+            const [params, setParams] = useSearchParams();
+            const category = params.get('category') ?? 'all';
+            const page = Number(params.get('page') ?? '1');
+
+            const setCategory = (c: string) =>
+              setParams((prev) => {
+                prev.set('category', c);
+                prev.set('page', '1');           // reset page when filter changes
+                return prev;
+              });
+
+            const products = useQuery({ queryKey: ['products', category, page], queryFn: () => getProducts(category, page) });
+            // ...
+          }
+        `, {
+          notes: [
+            ['4-5', 'الـ URL هو مصدر الحقيقة؛ مفيش `useState` مكرر.', 'The URL is the source of truth; no duplicated `useState`.'],
+            [10, 'تغيير الفلتر يرجع للصفحة الأولى — business rule في مكان واحد.', 'Changing the filter resets to page one — a rule in one place.'],
+            [14, 'الـ query key مبني من الـ URL، فالـ back button يرجع للـ cache فوراً.', 'The query key derives from the URL, so the back button hits the cache instantly.'],
+          ],
+        }),
+        tip(
+          "مكتبات زي `nuqs` (لـ Next.js و React) بتدّيك `useQueryState` بـ types و parsers، بدل ما تعمل parse للـ strings يدوي.",
+          "Libraries like `nuqs` (for Next.js and React) give you a typed `useQueryState` with parsers instead of parsing strings by hand.",
+        ),
+      ]),
+      sec('choosing-store', t('محتاج global store؟ وأنهي واحد؟', 'Do you need a global store? Which one?'), [
+        diagram(t(`
+          flowchart TD
+            Q1{"الداتا جاية من السيرفر؟"} -->|أيوه| SQ["Query library"]
+            Q1 -->|لأ| Q2{"لازم تتشارك أو تتحفظ في اللينك؟"}
+            Q2 -->|أيوه| URL["URL params"]
+            Q2 -->|لأ| Q3{"component واحد أو أب وأولاده؟"}
+            Q3 -->|أيوه| L["useState / lift state up"]
+            Q3 -->|لأ| Q4{"بتتغير نادراً؟ theme, locale, user"}
+            Q4 -->|أيوه| CTX["Context"]
+            Q4 -->|لأ| ST["Store: Zustand / RTK / SignalStore"]
+        `, `
+          flowchart TD
+            Q1{"Comes from the server?"} -->|yes| SQ["Query library"]
+            Q1 -->|no| Q2{"Must be shareable or bookmarkable?"}
+            Q2 -->|yes| URL["URL params"]
+            Q2 -->|no| Q3{"One component or a parent and children?"}
+            Q3 -->|yes| L["useState / lift state up"]
+            Q3 -->|no| Q4{"Changes rarely? theme, locale, user"}
+            Q4 -->|yes| CTX["Context"]
+            Q4 -->|no| ST["Store: Zustand / RTK / SignalStore"]
+        `), t('شجرة قرار لمكان الـ state.', 'A decision tree for where state lives.')),
+        table(
+          [t('الأداة', 'Tool'), t('نقط القوة', 'Strengths'), t('العيوب', 'Weaknesses'), t('مناسبة لـ', 'Good for')],
+          ['React Context', t('مدمجة، مفيش dependency', 'Built-in, no dependency'), t('أي تغيير بيعمل render لكل الـ consumers', 'Every change re-renders all consumers'), t('قيم نادرة التغيير', 'Rarely changing values')],
+          ['Zustand', t('صغيرة، selectors، من غير providers', 'Tiny, selectors, no providers'), t('حرية زيادة في التطبيقات الكبيرة', 'Too much freedom in large apps'), t('أغلب التطبيقات', 'Most apps')],
+          ['Redux Toolkit', t('conventions، DevTools ممتازة، RTK Query', 'Conventions, excellent DevTools, RTK Query'), t('boilerplate أكتر', 'More boilerplate'), t('فرق كبيرة، منطق معقد، audit', 'Large teams, complex logic, auditing')],
+          ['Jotai', t('atoms دقيقة', 'Fine-grained atoms'), t('ممكن تتشتت', 'Can get scattered'), t('state متفرع كتير', 'Highly granular state')],
+          ['Angular signals service / NgRx SignalStore', t('fine-grained reactivity مدمجة', 'Built-in fine-grained reactivity'), t('خاص بـ Angular', 'Angular-specific'), t('تطبيقات Angular', 'Angular apps')],
+        ),
+        code('typescript', `
+          // Zustand: a small cart store with a selector
+          import { create } from 'zustand';
+          import { persist } from 'zustand/middleware';
+
+          type CartState = {
+            items: Record<string, number>;           // productId -> qty (normalized)
+            add: (id: string) => void;
+            remove: (id: string) => void;
+          };
+
+          export const useCartStore = create<CartState>()(
+            persist(
+              (set) => ({
+                items: {},
+                add: (id) => set((s) => ({ items: { ...s.items, [id]: (s.items[id] ?? 0) + 1 } })),
+                remove: (id) => set((s) => { const { [id]: _, ...rest } = s.items; return { items: rest }; }),
+              }),
+              { name: 'cart' },
+            ),
+          );
+
+          // components subscribe to a slice → re-render only when it changes
+          const count = useCartStore((s) => Object.values(s.items).reduce((a, b) => a + b, 0));
+        `, {
+          notes: [
+            [6, 'الـ cart بيخزن ids وكميات بس — بيانات المنتج نفسها في الـ query cache.', 'The cart stores only ids and quantities — product data lives in the query cache.'],
+            [13, '`persist` بيحفظ في `localStorage` ويرجعه بعد الـ refresh.', '`persist` saves to `localStorage` and restores after refresh.'],
+            [24, 'الـ selector بيرجع رقم؛ الـ component بيعمل render بس لو الرقم اتغير.', 'The selector returns a number; the component re-renders only when it changes.'],
+          ],
+        }),
+      ]),
+      sec('principles', t('مبادئ تحكم أي state', 'Principles for any state'), [
+        ul(
+          ["**Single source of truth**: ماتنسخش الـ server data في `useState` — هتبقى نسختين مختلفين.", "**Single source of truth**: never copy server data into `useState` — you will have two diverging copies."],
+          ["**Derive، ماتخزنش**: `total` و `filteredList` و `isValid` تتحسب من الـ state، مش state لوحدها.", "**Derive, do not store**: `total`, `filteredList` and `isValid` are computed from state, not separate state."],
+          ["**Normalize**: خزن الـ entities بالـ id (`Record<id, Entity>`) بدل arrays متداخلة، عشان التحديث يبقى في مكان واحد.", "**Normalize**: store entities by id (`Record<id, Entity>`) instead of nested arrays, so updates happen in one place."],
+          ["**State في أقرب مكان ممكن**: ابدأ local وارفعه بس لما حد تاني يحتاجه (colocation).", "**Keep state as close as possible**: start local and lift only when someone else needs it (colocation)."],
+          ["**Impossible states impossible**: `status: 'idle' | 'loading' | 'error' | 'success'` بدل `isLoading` و `isError` مع بعض.", "**Make impossible states impossible**: `status: 'idle' | 'loading' | 'error' | 'success'` instead of separate `isLoading` and `isError` booleans."],
+        ),
+        mistake(
+          "تخزين `filteredProducts` في الـ store جنب `products` و `filter`. أول ما حد يحدث `products` وينسى يحدث `filteredProducts` الشاشة تكدب. احسبها بـ selector أو `useMemo`.",
+          "Storing `filteredProducts` in the store next to `products` and `filter`. The first time someone updates `products` and forgets `filteredProducts`, the screen lies. Compute it with a selector or `useMemo`.",
+        ),
+        mistake(
+          "Context واحد ضخم فيه user و theme و cart و notifications. أي notification جديدة بتعمل render للتطبيق كله. قسم الـ contexts أو استخدم store بـ selectors.",
+          "One giant context holding user, theme, cart and notifications. Every new notification re-renders the whole app. Split contexts or use a store with selectors.",
+        ),
+        best(
+          "قبل ما تضيف Redux لمشروع جديد، جرب: Query library + URL state + `useState` + Context صغير. غالباً مش هتحتاج أكتر.",
+          "Before adding Redux to a new project, try a query library + URL state + `useState` + a small context. You often will not need more.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('فين المكان الأنسب لفلتر "السعر من/إلى" في صفحة منتجات؟', 'Best home for a "price from/to" filter on a products page?'),
+        options: [t('Redux', 'Redux'), t('الـ URL search params', 'URL search params'), t('`useRef`', '`useRef`'), t('`localStorage`', '`localStorage`')],
+        answer: 1,
+        explanation: t('المستخدم عايز يشاركه ويرجعله بالـ back؛ الـ URL بيدّي ده ببلاش.', 'Users want to share it and return via back; the URL provides that for free.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('إيه اللي بيميز الـ server state؟', 'What characterizes server state?'),
+        options: [
+          t('دايماً synchronous', 'Always synchronous'),
+          t('نسخة ممكن تبقى stale ومحتاجة caching و invalidation', 'A copy that can go stale and needs caching and invalidation'),
+          t('مايتغيرش', 'It never changes'),
+          t('لازم يتحط في Context', 'It must go in Context'),
+        ],
+        answer: 1,
+        explanation: t('السيرفر هو المالك، والـ client عنده snapshot بس.', 'The server owns it; the client only holds a snapshot.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('ليه Context مش مناسب لـ state بيتغير كل keystroke؟', 'Why is Context a poor fit for state that changes every keystroke?'),
+        options: [
+          t('مش بيدعم strings', 'It does not support strings'),
+          t('كل consumer بيعمل re-render مع أي تغيير في الـ value', 'Every consumer re-renders on any value change'),
+          t('بطيء في الـ server', 'It is slow on the server'),
+          t('deprecated', 'It is deprecated'),
+        ],
+        answer: 1,
+        explanation: t('مفيش selectors في Context؛ الـ stores زي Zustand بتسمح بالاشتراك في جزء.', 'Context has no selectors; stores like Zustand let you subscribe to a slice.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('`isLoading: true, isError: true` في نفس الوقت مثال على؟', '`isLoading: true, isError: true` at the same time is an example of?'),
+        options: [t('Normalization', 'Normalization'), t('Impossible state', 'An impossible state'), t('Derived state', 'Derived state'), t('URL state', 'URL state')],
+        answer: 1,
+        explanation: t('استخدم discriminated union لـ status عشان الحالة دي ماتتمثلش أصلاً.', 'Use a discriminated union for status so this state cannot be represented.'),
+        difficulty: 'beginner',
+      },
+    ],
+    exercises: [
+      {
+        title: t('صنّف الـ state في تطبيق توصيل أكل', 'Classify state in a food-delivery app'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('الحاجات: قايمة المطاعم، المطعم المفتوح، الأصناف في السلة، المنطقة المختارة، الـ dark mode، الـ modal بتاع الصنف مفتوح، form العنوان', 'Items: restaurant list, open restaurant, items in the basket, selected area, dark mode, item modal open, address form'),
+          t('لكل واحدة: النوع والمكان والأداة', 'For each: kind, home and tool'),
+        ],
+        solution: {
+          lang: 'text',
+          code: `restaurants list      -> server cache   -> useQuery(['restaurants', area])
+open restaurant (id)  -> URL            -> /restaurants/:id
+restaurant details    -> server cache   -> useQuery(['restaurant', id])
+basket items          -> shared client  -> Zustand + persist (ids + qty only)
+selected area         -> URL/persistent -> ?area=maadi (+ remember in localStorage)
+dark mode             -> shared client  -> Context (rarely changes) + localStorage
+item modal open       -> local UI       -> useState in the menu component
+address form          -> form           -> React Hook Form + Zod`,
+        },
+        explanation: t(
+          "مفيش حاجة من دول محتاجة Redux. الـ basket بيخزن ids بس، وتفاصيل الأصناف بتيجي من الـ query cache عشان الأسعار تفضل محدثة.",
+          "None of these needs Redux. The basket stores ids only; item details come from the query cache so prices stay current.",
+        ),
+      },
+    ],
+    interview: [
+      {
+        q: t('إمتى تستخدم Redux Toolkit في 2025؟', 'When would you use Redux Toolkit today?'),
+        a: t(
+          "لما يكون فيه client state معقد ومشترك كتير (editor، dashboard فيه تفاعلات كتير، offline queue)، أو فريق كبير محتاج conventions صارمة و DevTools بـ time-travel، أو تطبيق قائم بالفعل عليه. للـ server data بستخدم RTK Query أو TanStack Query مش slices يدوي. لتطبيق CRUD عادي، Query + URL + Zustand صغير كفاية.",
+          "When there is complex, widely shared client state (an editor, a highly interactive dashboard, an offline queue), when a large team needs strict conventions and time-travel DevTools, or when the app already uses it. For server data I use RTK Query or TanStack Query, not hand-written slices. For a typical CRUD app, Query + URL + a small Zustand store is enough.",
+        ),
+        level: 'mid',
+        kind: 'concept',
+        followUps: [t('إيه الفرق بين Redux و Zustand في الـ re-renders؟', 'How do Redux and Zustand differ in re-renders?')],
+      },
+      {
+        q: t('مستخدم بيقول إن المنتج اتحذف بس لسه ظاهر في الليستة. السبب المحتمل؟', 'A user deletes a product but it still shows in the list. Likely cause?'),
+        a: t(
+          "الـ server state متنسخ في مكانين أو الـ cache ماتعملهوش invalidate بعد الـ mutation. الحل: `invalidateQueries(['products'])` في `onSuccess` أو تحديث الـ cache بـ `setQueryData`، ومراجعة إن مفيش `useState` ماسك نسخة من الليستة.",
+          "Server state is duplicated, or the cache was not invalidated after the mutation. Fix: `invalidateQueries(['products'])` in `onSuccess` or update the cache with `setQueryData`, and check that no `useState` is holding a copy of the list.",
+        ),
+        level: 'junior',
+        kind: 'debugging',
+      },
+      {
+        q: t('صمم الـ state لصفحة بحث فيها فلاتر و pagination ونتايج.', 'Design state for a search page with filters, pagination and results.'),
+        a: t(
+          "الفلاتر والصفحة والترتيب في الـ URL (مصدر الحقيقة). النتايج server cache بـ query key مبني من الـ URL params، مع `placeholderData: keepPreviousData` عشان الليستة ماتختفيش وقت التنقل. حالة الـ sidebar مفتوح ولا لأ local. الـ input بتاع البحث local مع debounce قبل ما يكتب في الـ URL.",
+          "Filters, page and sort in the URL (source of truth). Results in the server cache keyed by those URL params, with `placeholderData: keepPreviousData` so the list does not vanish while paging. Whether the sidebar is open is local. The search input is local with a debounce before writing to the URL.",
+        ),
+        level: 'mid',
+        kind: 'system-design',
+      },
+    ],
+    related: ['fe-arch-component-architecture', 'fe-arch-api-layer', 'fe-arch-rendering-optimization', 'react', 'angular', 'nextjs'],
+    realWorld: [
+      t('تطبيقات زي Linear بتستخدم sync engine محلي، بس أغلب تطبيقات الـ CRUD كفاية عليها query cache.', 'Apps like Linear use a local sync engine, but most CRUD apps are well served by a query cache.'),
+      t('مواقع e-commerce بتحط الفلاتر في الـ URL عشان الـ SEO والمشاركة.', 'E-commerce sites keep filters in the URL for SEO and sharing.'),
+      t('migration من Redux لـ TanStack Query بيمسح غالباً نص كود الـ store.', 'Migrating from Redux to TanStack Query often deletes half the store code.'),
+    ],
+  },
 ];

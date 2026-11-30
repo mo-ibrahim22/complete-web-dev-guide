@@ -1375,7 +1375,7 @@ export async function POST(req: Request) {
           }
         `, {
           notes: [
-            [9, 'regex لرقم موبايل مصري: 010/011/012/015 + 8 أرقام. لاحظ الـ `\\\\d` متكتوبة double backslash جوه الـ template.', 'Regex for an Egyptian mobile: 010/011/012/015 + 8 digits.'],
+            [9, 'regex لرقم موبايل مصري: 010/011/012/015 + 8 أرقام.', 'Regex for an Egyptian mobile: 010/011/012/015 + 8 digits.'],
             [18, 'مع `useActionState` الـ action بتاخد الـ state القديم كأول argument.', 'With `useActionState` the action receives the previous state as its first argument.'],
             [22, 'بنرجع القيم عشان الـ form مايتمسحش لما يبقى فيه error.', 'We return the values so the form is not cleared on error.'],
           ],

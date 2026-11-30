@@ -633,5 +633,334 @@ async function removeFromCart(carts, userId, productId) {
   ],
 };
 
-const lessons: Lesson[] = [intro, crud];
+/* ------------------------------------------------------------------ */
+/* Lesson 3: Queries, projection, sorting and pagination               */
+/* ------------------------------------------------------------------ */
+const queries: Lesson = {
+  id: 'mongodb-queries',
+  title: t('الـ Queries والـ Projection والـ Pagination', 'Query Operators, Projection, Sorting and Pagination'),
+  summary: t(
+    'الـ comparison و logical و element و array operators، $elemMatch و $expr، الـ projection، الـ sort، والفرق بين skip/limit والـ keyset pagination.',
+    'Comparison, logical, element and array operators, $elemMatch and $expr, projection, sorting, and skip/limit versus keyset pagination.',
+  ),
+  difficulty: 'intermediate',
+  minutes: 22,
+  prerequisites: ['mongodb-crud'],
+  objectives: [
+    t('تكتب filters مركبة بالـ operators', 'Write compound filters with operators'),
+    t('تتعامل صح مع الـ arrays و الـ fields الناقصة', 'Handle arrays and missing fields correctly'),
+    t('ترجع بس الـ fields اللي محتاجها', 'Return only the fields you need'),
+    t('تعمل pagination سريعة على ملايين الـ documents', 'Paginate quickly over millions of documents'),
+  ],
+  sections: [
+    sec('comparison-logical', t('Comparison و Logical operators', 'Comparison and logical operators'), [
+      p(
+        "هنكمل على نفس الـ `products` من [[mongodb-crud]] (بحالتها الأصلية). الـ filter في MongoDB هو object؛ كل key شرط، والشروط المتجاورة بينها AND ضمني.",
+        "We continue with the same `products` from [[mongodb-crud]] (in their original state). A MongoDB filter is an object; each key is a condition and sibling conditions are implicitly ANDed.",
+      ),
+      code('javascript', PRODUCTS, { title: t('الداتا', 'The data') }),
+      code('javascript', `
+        db.products.find({ price: { $gt: 100, $lte: 900 } }, { name: 1, price: 1, _id: 0 })
+      `, {
+        notes: [[1, 'شرطين على نفس الـ field جوه نفس الـ object = AND. زي `price > 100 AND price <= 900`.', 'Two conditions on one field inside one object = AND, like `price > 100 AND price <= 900`.']],
+        output: `
+          { name: 'Basmati Rice 5kg', price: 210 }
+          { name: 'Electric Kettle', price: 850 }
+          { name: 'Gift Card', price: 500 }
+        `,
+      }),
+      code('javascript', `
+        db.products.find(
+          { $or: [ { stock: 0 }, { price: { $gte: 1000 } } ] },
+          { name: 1, _id: 0 }
+        )
+      `, {
+        output: `
+          { name: 'Koshary Mix' }
+          { name: 'Blender' }
+        `,
+      }),
+      table(
+        ['Operator', 'SQL', t('مثال', 'Example')],
+        ['$eq / $ne', '= / <>', '{ status: { $ne: "cancelled" } }'],
+        ['$gt $gte $lt $lte', '> >= < <=', '{ price: { $lt: 100 } }'],
+        ['$in / $nin', 'IN / NOT IN', '{ category: { $in: ["Grocery", "Gifts"] } }'],
+        ['$and / $or / $nor', 'AND / OR / NOT (A OR B)', '{ $or: [ {...}, {...} ] }'],
+        ['$not', 'NOT', '{ price: { $not: { $gt: 100 } } }'],
+        ['$exists', 'IS [NOT] NULL (sort of)', '{ category: { $exists: false } }'],
+        ['$type', '-', '{ price: { $type: "string" } }'],
+        ['$regex', 'LIKE', '{ name: { $regex: "^b", $options: "i" } }'],
+      ),
+      h('فخ الـ field الناقص', 'The missing-field trap'),
+      code('javascript', `
+        db.products.find({ category: { $ne: "Grocery" } }, { name: 1, _id: 0 })
+        db.products.find({ category: null }, { name: 1, _id: 0 })
+      `, {
+        notes: [
+          [1, '`$ne` بيرجع كمان الـ documents اللي **ملهاش** الـ field خالص. فالـ Gift Card بتطلع.', '`$ne` also returns documents that **lack** the field entirely, so the Gift Card appears.'],
+          [2, '`null` بيطابق القيمة null **أو** الـ field الناقص. لو عايز الناقص بس: `$exists: false`.', '`null` matches a null value **or** a missing field. For missing only: `$exists: false`.'],
+        ],
+        output: `
+          { name: 'Electric Kettle' }
+          { name: 'Blender' }
+          { name: 'Gift Card' }
+          ---
+          { name: 'Gift Card' }
+        `,
+      }),
+      mistake(
+        "إنك تكتب `{ $or: [...] }` مرتين في نفس الـ object، أو `{ price: { $gt: 10 }, price: { $lt: 50 } }`. في JS الـ key التاني بيمسح الأول بصمت. حط الشرطين في نفس الـ object أو استخدم `$and` صريح.",
+        "Writing `{ $or: [...] }` twice in one object, or `{ price: { $gt: 10 }, price: { $lt: 50 } }`. In JS the second key silently overwrites the first. Put both conditions in one object or use an explicit `$and`.",
+      ),
+    ]),
+    sec('arrays', t('الـ Queries على الـ Arrays', 'Querying arrays'), [
+      code('javascript', `
+        db.products.find({ tags: "kitchen" })                     // contains element
+        db.products.find({ tags: { $all: ["canned", "breakfast"] } })  // contains all
+        db.products.find({ tags: { $size: 2 } }, { name: 1, _id: 0 })   // exactly 2 elements
+        db.products.find({ "tags.0": "egyptian" })                // first element
+      `, {
+        notes: [
+          [3, '`$size` بياخد رقم ثابت بس، مش range. لو محتاج \"أكتر من 2\" خزن `tagsCount` أو استخدم `$expr`.', '`$size` accepts only an exact number, not a range. For \"more than 2\" store `tagsCount` or use `$expr`.'],
+        ],
+        output: `
+          { name: 'Ful Medames Can' }
+          { name: 'Koshary Mix' }
+        `,
+      }),
+      h('$elemMatch: الشرطين على نفس العنصر', '$elemMatch: both conditions on the same element'),
+      p(
+        "دي من أهم النقط اللي بتفرق الـ junior عن الـ mid. عندك طلبات فيها `items`. عايز الطلبات اللي فيها **صنف واحد** كميته >= 2 **و** سعره > 100.",
+        "This separates juniors from mids. Orders contain `items`. You want orders with **a single item** whose quantity is >= 2 **and** price > 100.",
+      ),
+      code('javascript', `
+        db.orders.insertOne({ _id: 101, items: [ { sku: "FUL", qty: 4, price: 25 }, { sku: "RICE", qty: 1, price: 210 } ] })
+
+        db.orders.find({ "items.qty": { $gte: 2 }, "items.price": { $gt: 100 } })
+        db.orders.find({ items: { $elemMatch: { qty: { $gte: 2 }, price: { $gt: 100 } } } })
+      `, {
+        notes: [
+          [3, 'غلط: الطلب 101 بيطلع! لأن الفول qty=4 بيحقق الشرط الأول، والرز price=210 بيحقق التاني. كل شرط ممكن يتحقق بعنصر مختلف.', 'Wrong: order 101 matches! Ful has qty 4 for the first condition and rice has price 210 for the second. Each condition may be satisfied by a different element.'],
+          [4, 'صح: `$elemMatch` بيشترط إن عنصر **واحد** يحقق الاتنين. مفيش نتيجة.', 'Correct: `$elemMatch` requires **one** element to satisfy both. No result.'],
+        ],
+        output: `
+          [ { _id: 101, ... } ]
+          []
+        `,
+      }),
+      h('$expr: مقارنة field بـ field', '$expr: comparing fields to each other'),
+      code('javascript', `
+        // Inventory value above 10,000
+        db.products.find(
+          { $expr: { $gt: [ { $multiply: ["$price", "$stock"] }, 10000 ] } },
+          { name: 1, _id: 0 }
+        )
+      `, {
+        notes: [[3, '`$expr` بيسمح بـ aggregation expressions جوه find. `"$price"` بالـ `$` معناها قيمة الـ field.', '`$expr` allows aggregation expressions inside find. `"$price"` with `$` means the field\'s value.']],
+        output: `
+          { name: 'Electric Kettle' }
+          { name: 'Gift Card' }
+        `,
+      }),
+      warn(
+        "`$expr` و `$regex` اللي مش بيبدأ بـ `^` غالباً مش بيستفيدوا من الـ index وبيعملوا scan. على collection كبيرة ده بطيء جداً.",
+        "`$expr` and a `$regex` not anchored with `^` generally cannot use an index and scan the collection. On large collections that is very slow.",
+      ),
+    ]),
+    sec('projection', t('الـ Projection', 'Projection'), [
+      code('javascript', `
+        db.products.find({ _id: 4 }, { name: 1, "specs.watts": 1 })          // inclusion
+        db.products.find({ _id: 4 }, { specs: 0, tags: 0 })                  // exclusion
+        db.posts.find({}, { title: 1, comments: { $slice: -3 } })           // last 3 comments
+        db.products.find({}, { name: 1, priceWithVat: { $multiply: ["$price", 1.14] } })
+      `, {
+        notes: [
+          [1, 'Inclusion: `_id` بييجي دايماً إلا لو كتبت `_id: 0`.', 'Inclusion: `_id` is always returned unless you write `_id: 0`.'],
+          [2, 'مينفعش تخلط 1 و 0 في نفس الـ projection (ماعدا `_id`).', 'You cannot mix 1 and 0 in one projection (except for `_id`).'],
+          [3, '`$slice` بيرجع جزء من array كبيرة بدل ما تنقلها كلها.', '`$slice` returns part of a large array instead of transferring all of it.'],
+          [4, 'من MongoDB 4.4+ الـ projection بتقبل expressions.', 'Since MongoDB 4.4 projections accept expressions.'],
+        ],
+        output: `
+          { _id: 4, name: 'Electric Kettle', specs: { watts: 2200 } }
+        `,
+      }),
+      best(
+        "دايماً اعمل projection في الـ list endpoints. صفحة منتجات محتاجة الاسم والسعر والصورة، مش الوصف الطويل والـ specs والـ reviews. ده بيقلل الـ network والـ memory، ولو الـ index فيه كل الـ fields بيبقى **covered query**.",
+        "Always project in list endpoints. A product listing needs name, price and image, not the long description, specs and reviews. It cuts network and memory use, and if an index holds every field it becomes a **covered query**.",
+      ),
+    ]),
+    sec('sort', t('الـ Sort', 'Sorting'), [
+      code('javascript', `
+        db.products.find({}, { name: 1, category: 1, price: 1, _id: 0 })
+          .sort({ category: 1, price: -1 })
+      `, {
+        notes: [[2, '1 = تصاعدي، -1 = تنازلي. الـ field الناقص بيعتبر أصغر من أي قيمة، فالـ Gift Card الأول.', '1 = ascending, -1 = descending. A missing field sorts before any value, so the Gift Card comes first.']],
+        output: `
+          { name: 'Gift Card', price: 500 }
+          { name: 'Blender', category: 'Appliances', price: 1500 }
+          { name: 'Electric Kettle', category: 'Appliances', price: 850 }
+          { name: 'Basmati Rice 5kg', category: 'Grocery', price: 210 }
+          { name: 'Koshary Mix', category: 'Grocery', price: 45.5 }
+          { name: 'Ful Medames Can', category: 'Grocery', price: 25 }
+        `,
+      }),
+      info(
+        "الترتيب بيتنفذ بالترتيب ده دايماً مهما كتبت الـ methods: filter → sort → skip → limit. لو مفيش index يخدم الـ sort، MongoDB بيرتب في الذاكرة وفيه حد 100MB (بعده لازم `allowDiskUse`). الـ index المناسب في [[mongodb-indexes]].",
+        "The order is always filter → sort → skip → limit regardless of method order. Without an index to serve the sort, MongoDB sorts in memory with a 100MB limit (beyond that you need `allowDiskUse`). Choosing the right index is covered in [[mongodb-indexes]].",
+      ),
+      tip(
+        "للترتيب الأبجدي بالعربي أو من غير حساسية للحروف استخدم `collation`: `.sort({ name: 1 }).collation({ locale: 'ar' })`. والـ index لازم يكون بنفس الـ collation عشان يتستخدم.",
+        "For Arabic or case-insensitive alphabetical sorting use `collation`: `.sort({ name: 1 }).collation({ locale: 'ar' })`. The index must share the collation to be used.",
+      ),
+    ]),
+    sec('pagination', t('الـ Pagination', 'Pagination'), [
+      h('skip و limit', 'skip and limit'),
+      code('javascript', `
+        const page = 3, size = 20;
+        db.products.find({ category: "Grocery" })
+          .sort({ createdAt: -1, _id: -1 })
+          .skip((page - 1) * size)
+          .limit(size)
+      `, {
+        notes: [
+          [3, 'ضيف `_id` في الـ sort عشان الترتيب يبقى ثابت لو فيه تواريخ متساوية، وإلا نفس المنتج ممكن يظهر في صفحتين.', 'Add `_id` to the sort so ordering is stable for equal dates; otherwise a product may appear on two pages.'],
+          [4, '`skip(100000)` لسه بيعدي على 100,000 document ويرميهم. كل ما تروح لصفحة أبعد كل ما تبطأ.', '`skip(100000)` still walks 100,000 documents and discards them. Deeper pages get slower.'],
+        ],
+      }),
+      h('Keyset (cursor-based) pagination', 'Keyset (cursor-based) pagination'),
+      code('javascript', `
+        // First page
+        const first = db.products.find({}).sort({ createdAt: -1, _id: -1 }).limit(20).toArray();
+        const last = first[first.length - 1];
+
+        // Next page: continue after the last item seen
+        db.products.find({
+          $or: [
+            { createdAt: { $lt: last.createdAt } },
+            { createdAt: last.createdAt, _id: { $lt: last._id } }
+          ]
+        }).sort({ createdAt: -1, _id: -1 }).limit(20)
+      `, {
+        notes: [
+          ['7-10', 'بدل \"اتخطى N\"، بنقول \"هات اللي بعد آخر واحد شفته\". مع index على `{ createdAt: -1, _id: -1 }` كل صفحة بنفس السرعة.', 'Instead of \"skip N\", we ask \"give me what comes after the last one seen\". With an index on `{ createdAt: -1, _id: -1 }` every page is equally fast.'],
+        ],
+      }),
+      table(
+        ['', 'skip / limit', 'Keyset'],
+        [t('القفز لصفحة 50', 'Jump to page 50'), t('سهل', 'Easy'), t('مش مدعوم مباشرة', 'Not directly supported')],
+        [t('الأداء في الصفحات البعيدة', 'Deep-page performance'), t('بيبطأ خطياً', 'Degrades linearly'), t('ثابت', 'Constant')],
+        [t('لو اتضافت داتا وإنت بتقلب', 'Data inserted while paging'), t('تكرار أو تخطي عناصر', 'Duplicates or skipped items'), t('ثابت ومتسق', 'Stable and consistent')],
+        [t('مناسب لـ', 'Fits'), t('Admin tables صغيرة', 'Small admin tables'), t('Infinite scroll، feeds، APIs', 'Infinite scroll, feeds, APIs')],
+      ),
+      code('javascript', `
+        db.products.countDocuments({ category: "Grocery" })   // exact, runs the filter
+        db.products.estimatedDocumentCount()                  // instant, from metadata, no filter
+      `, {
+        notes: [[1, 'الـ total count على filter كبير ممكن يبقى أبطأ من الصفحة نفسها. فكر لو الـ UI محتاج رقم دقيق فعلاً.', 'A total count over a broad filter can be slower than the page itself. Consider whether the UI truly needs an exact number.']],
+      }),
+    ]),
+  ],
+  quiz: [
+    {
+      q: t('`{ category: { $ne: "Grocery" } }` بيرجع الـ documents اللي ملهاش category؟', 'Does `{ category: { $ne: "Grocery" } }` return documents without a category?'),
+      options: [t('أيوه', 'Yes'), t('لأ', 'No'), t('بس لو null', 'Only if null'), t('Error', 'Error')],
+      answer: 0,
+      explanation: t('الـ field الناقص \"مش مساوي\" لـ Grocery. ضيف `$exists: true` لو مش عايزهم.', 'A missing field is \"not equal\" to Grocery. Add `$exists: true` to exclude them.'),
+      difficulty: 'intermediate',
+    },
+    {
+      q: t('إمتى تحتاج `$elemMatch`؟', 'When do you need `$elemMatch`?'),
+      options: [t('لأي array', 'For any array'), t('لما أكتر من شرط لازم يتحقق على نفس عنصر الـ array', 'When several conditions must hold on the same array element'), t('للـ sort', 'For sorting'), t('للـ projection بس', 'Only for projection')],
+      answer: 1,
+      explanation: t('من غيره، كل شرط ممكن يتحقق بعنصر مختلف.', 'Without it, each condition can be met by a different element.'),
+      difficulty: 'intermediate',
+    },
+    {
+      q: t('ليه `skip(500000)` بطيء؟', 'Why is `skip(500000)` slow?'),
+      options: [t('بيعمل lock', 'It locks'), t('بيعدي على كل الـ documents اللي بيتخطاها', 'It walks every skipped document'), t('مش بيستخدم index أبداً', 'It never uses an index'), t('بيعمل sort في الـ client', 'It sorts client-side')],
+      answer: 1,
+      explanation: t('الحل keyset pagination.', 'The fix is keyset pagination.'),
+      difficulty: 'intermediate',
+    },
+    {
+      q: t('`{ price: { $gt: 10 }, price: { $lt: 50 } }` في JS بيعمل إيه؟', 'What does `{ price: { $gt: 10 }, price: { $lt: 50 } }` do in JS?'),
+      options: [t('بين 10 و 50', 'Between 10 and 50'), t('أقل من 50 بس', 'Only less than 50'), t('أكبر من 10 بس', 'Only greater than 10'), t('Error', 'Error')],
+      answer: 1,
+      explanation: t('الـ key المكرر بيمسح الأول. الصح `{ price: { $gt: 10, $lt: 50 } }`.', 'The duplicate key overwrites the first. Correct: `{ price: { $gt: 10, $lt: 50 } }`.'),
+      difficulty: 'advanced',
+    },
+  ],
+  exercises: [
+    {
+      title: t('Endpoint بحث منتجات', 'A product search endpoint'),
+      difficulty: 'intermediate',
+      requirements: [
+        t('اكتب function بتاخد `{ q, category, minPrice, maxPrice, inStock, after, limit }` وتبني filter ديناميكي.', 'Write a function taking `{ q, category, minPrice, maxPrice, inStock, after, limit }` that builds a dynamic filter.'),
+        t('ترجع name و price و category بس، مترتبة بالسعر تصاعدي، بـ keyset pagination على `(price, _id)`.', 'Return only name, price and category, sorted by price ascending, with keyset pagination on `(price, _id)`.'),
+      ],
+      hints: [t('ابني الـ filter object خطوة خطوة، وضيف شرط `$or` للـ cursor.', 'Build the filter object step by step and add an `$or` clause for the cursor.')],
+      solution: {
+        lang: 'typescript',
+        code: `function escapeRegex(s: string) { return s.replace(/[.*+?^$()|[\\]\\\\{}]/g, '\\\\$&'); }
+
+async function searchProducts(products, o: {
+  q?: string; category?: string; minPrice?: number; maxPrice?: number;
+  inStock?: boolean; after?: { price: number; id: string }; limit?: number;
+}) {
+  const filter: any = {};
+  if (o.q) filter.name = { $regex: '^' + escapeRegex(o.q), $options: 'i' };
+  if (o.category) filter.category = o.category;
+  if (o.minPrice != null || o.maxPrice != null) {
+    filter.price = {};
+    if (o.minPrice != null) filter.price.$gte = o.minPrice;
+    if (o.maxPrice != null) filter.price.$lte = o.maxPrice;
+  }
+  if (o.inStock) filter.stock = { $gt: 0 };
+  if (o.after) {
+    filter.$or = [
+      { price: { $gt: o.after.price } },
+      { price: o.after.price, _id: { $gt: new ObjectId(o.after.id) } },
+    ];
+  }
+  return products
+    .find(filter, { projection: { name: 1, price: 1, category: 1 } })
+    .sort({ price: 1, _id: 1 })
+    .limit(Math.min(o.limit ?? 20, 100))
+    .toArray();
+}`,
+      },
+      explanation: t(
+        'بنضيف الشروط بس لو موجودة. الـ regex بيبدأ بـ `^` ومعمول له escape عشان input المستخدم ميبقاش regex injection. الـ limit عليه سقف 100 عشان محدش يطلب مليون صف. ولو الـ `price` range والـ cursor الاتنين موجودين، الـ `$or` بيتعمله AND مع شرط السعر بشكل طبيعي.',
+        'Conditions are added only when present. The regex is anchored with `^` and escaped so user input cannot inject a pattern. The limit is capped at 100 so nobody requests a million rows. When both the price range and cursor are present, the `$or` is naturally ANDed with the price condition.',
+      ),
+    },
+  ],
+  interview: [
+    {
+      q: t('اشرح الفرق بين offset و cursor pagination ولما تستخدم كل واحدة.', 'Explain offset vs cursor pagination and when to use each.'),
+      a: t(
+        'الـ offset (skip/limit) بسيطة وبتسمح بالقفز لصفحة معينة، بس بتبطأ خطياً مع الصفحات البعيدة لأن الداتابيز بتعدي على كل اللي بيتخطاه، وبتكرر أو تفوّت عناصر لو الداتا اتغيرت. الـ cursor بتفتكر آخر قيمة (sort key + _id) وبتكمل بعدها، بسرعة ثابتة مع index مناسب، ومناسبة للـ feeds و infinite scroll والـ public APIs.',
+        'Offset (skip/limit) is simple and allows jumping to a page, but slows linearly for deep pages because the database walks every skipped document, and it duplicates or misses items when data changes. Cursor pagination remembers the last value (sort key + _id) and continues after it, with constant speed given a suitable index; it suits feeds, infinite scroll and public APIs.',
+      ),
+      level: 'mid',
+      kind: 'concept',
+    },
+    {
+      q: t('ليه `find({ "items.qty": {$gte: 2}, "items.price": {$gt: 100} })` رجّع نتيجة غلط؟', 'Why did `find({ "items.qty": {$gte: 2}, "items.price": {$gt: 100} })` return a wrong match?'),
+      a: t(
+        'لأن كل شرط على array field بيتقيّم لوحده على أي عنصر، فعنصر ممكن يحقق الأول وعنصر تاني يحقق التاني. الحل `$elemMatch` عشان الشرطين يتحققوا على نفس العنصر.',
+        'Because each condition on an array field is evaluated independently against any element, so one element may satisfy the first and another the second. The fix is `$elemMatch`, making both hold on the same element.',
+      ),
+      level: 'mid',
+      kind: 'debugging',
+    },
+  ],
+  related: ['mongodb-crud', 'mongodb-indexes', 'mongodb-aggregation', 'sql-select-basics'],
+  realWorld: [
+    t('فلاتر صفحات المنتجات (سعر، قسم، متوفر) بتتبني كـ filter object ديناميكي.', 'Product listing filters (price, category, in stock) are built as a dynamic filter object.'),
+    t('Feeds زي Twitter و Instagram بتستخدم cursor pagination بالـ _id أو الوقت.', 'Feeds like Twitter and Instagram use cursor pagination on _id or time.'),
+  ],
+};
+
+const lessons: Lesson[] = [intro, crud, queries];
 export default lessons;

@@ -13,9 +13,10 @@ import xss from './security/xss';
 import csrfCors from './security/csrf-cors';
 import rateLimiting from './security/rate-limiting';
 import fileUploads from './security/file-uploads';
+import owaspTop10 from './security/owasp-top10';
 
 const mod: ModuleContent = {
   id: 'security',
-  lessons: [authnAuthz, sessionsCookies, jwt, refreshRotation, passwordHashing, oauth2Pkce, oidc, rbacPermissions, encryption, sqlInjection, xss, csrfCors, rateLimiting, fileUploads],
+  lessons: [authnAuthz, sessionsCookies, jwt, refreshRotation, passwordHashing, oauth2Pkce, oidc, rbacPermissions, encryption, sqlInjection, xss, csrfCors, rateLimiting, fileUploads, owaspTop10],
 };
 export default mod;

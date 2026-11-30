@@ -1540,6 +1540,322 @@ print_r(revenueByCity([
       t('ملفات الـ config في Laravel و Symfony كلها arrays بترجع من `return [...]`.', 'Config files in Laravel and Symfony are arrays returned with `return [...]`.'),
     ],
   },
+  // ─────────────────────────────────────────────── php-strings-dates
+  {
+    id: 'php-strings-dates',
+    title: t('الـ Strings والـ Date/Time', 'Strings and Date/Time'),
+    summary: t(
+      'الـ strings في PHP: quotes و heredoc، الـ functions المهمة، ليه `strlen` بتغلط مع العربي و `mb_*` بتصلح، الـ regex، وبعدين التاريخ والوقت صح بـ `DateTimeImmutable` والـ timezones.',
+      'PHP strings: quotes and heredoc, the essential functions, why `strlen` miscounts Arabic and `mb_*` fixes it, regex, then dates and times done right with `DateTimeImmutable` and timezones.',
+    ),
+    difficulty: 'beginner',
+    minutes: 20,
+    group: basics,
+    prerequisites: ['php-arrays'],
+    objectives: [
+      t('تستخدم الـ quotes والـ heredoc/nowdoc صح', 'Use quotes and heredoc/nowdoc correctly'),
+      t('تتعامل مع النصوص العربي (UTF-8) بـ `mb_*`', 'Handle Arabic (UTF-8) text with `mb_*`'),
+      t('تستخدم `sprintf` و `str_contains` و `explode` و `preg_*`', 'Use `sprintf`, `str_contains`, `explode` and `preg_*`'),
+      t('تحسب وتنسق التواريخ بـ `DateTimeImmutable` و timezones', 'Compute and format dates with `DateTimeImmutable` and timezones'),
+    ],
+    sections: [
+      sec('literals', t('أشكال كتابة الـ string', 'String literals'), [
+        code('php', `
+          <?php
+          $name = 'Mona';
+          $order = ['id' => 42, 'total' => 1250.5];
+
+          echo 'Hi $name\\n', PHP_EOL;                  // literal
+          echo "Hi $name, order #{$order['id']}\\n";    // interpolated
+
+          $html = <<<HTML
+              <p>Dear {$name},</p>
+              <p>Your order #{$order['id']} total is {$order['total']} EGP.</p>
+              HTML;
+          echo $html, PHP_EOL;
+
+          $sql = <<<'SQL'
+              SELECT * FROM orders WHERE total > $min
+              SQL;
+          echo $sql, PHP_EOL;
+        `, {
+          notes: [
+            [5, 'جوه `\'` مفيش interpolation ولا escape sequences غير `\\\'` و `\\\\`.', 'Inside `\'` there is no interpolation and no escapes except `\\\'` and `\\\\`.'],
+            [6, 'استخدم `{$...}` دايما للـ array keys والـ properties — أوضح وأأمن.', 'Always use `{$...}` for array keys and properties — clearer and safer.'],
+            [8, 'الـ heredoc زي `"` بس لعدة سطور. الـ indentation قبل الـ closing marker بيتشال (7.3+).', 'Heredoc behaves like `"` across lines. Indentation before the closing marker is stripped (7.3+).'],
+            [14, 'الـ nowdoc (`\'SQL\'`) زي `\'`: مفيش interpolation — مناسب للـ SQL templates والكود.', 'Nowdoc (`\'SQL\'`) behaves like `\'`: no interpolation — good for SQL templates and code.'],
+          ],
+          output: `
+            Hi $name\\n
+            Hi Mona, order #42
+            <p>Dear Mona,</p>
+            <p>Your order #42 total is 1250.5 EGP.</p>
+            SELECT * FROM orders WHERE total > $min
+          `,
+        }),
+      ]),
+      sec('functions', t('أهم الـ string functions', 'Essential string functions'), [
+        code('php', `
+          <?php
+          $email = '  Mona.Ali@Example.COM ';
+          $clean = strtolower(trim($email));
+
+          var_dump(str_contains($clean, '@'));
+          var_dump(str_starts_with($clean, 'mona'), str_ends_with($clean, '.com'));
+
+          [$user, $domain] = explode('@', $clean, 2);
+          echo $user, ' | ', $domain, PHP_EOL;
+          echo implode(', ', ['php', 'mysql', 'redis']), PHP_EOL;
+
+          echo sprintf('%05d | %-8s| %.2f | %s', 42, 'EGP', 3.14159, 'ok'), PHP_EOL;
+          echo str_replace(['{name}', '{code}'], ['Mona', 'X7'], 'Hi {name}, code {code}'), PHP_EOL;
+          echo ucwords('order shipped today'), ' | ', str_pad('7', 3, '0', STR_PAD_LEFT), PHP_EOL;
+          echo number_format(1234567.891, 2), ' | ', substr('INV-2026-0042', -4), PHP_EOL;
+        `, {
+          notes: [
+            [5, '`str_contains` و `str_starts_with` و `str_ends_with` من PHP 8.0 — بدل `strpos(...) !== false`.', '`str_contains`, `str_starts_with` and `str_ends_with` arrived in 8.0 — replacing `strpos(...) !== false`.'],
+            [8, 'الـ limit `2` بيضمن جزئين بس حتى لو فيه `@` تاني.', 'Limit `2` guarantees two parts even if another `@` appears.'],
+            [12, '`%05d` رقم بـ 5 خانات بأصفار، `%-8s` محاذاة شمال، `%.2f` رقمين عشريين.', '`%05d` zero-padded 5 digits, `%-8s` left-aligned, `%.2f` two decimals.'],
+            [13, '`str_replace` بياخد arrays — templating بسيط.', '`str_replace` accepts arrays — simple templating.'],
+          ],
+          output: `
+            bool(true)
+            bool(true)
+            bool(true)
+            mona.ali | example.com
+            php, mysql, redis
+            00042 | EGP     | 3.14 | ok
+            Hi Mona, code X7
+            Order Shipped Today | 007
+            1,234,567.89 | 0042
+          `,
+        }),
+      ]),
+      sec('multibyte', t('النصوص العربي و UTF-8', 'Arabic text and UTF-8'), [
+        p(
+          "الـ string في PHP مجرد **bytes**. الحرف العربي في UTF-8 بياخد 2 bytes، فـ `strlen` و `substr` و `strtoupper` بيشتغلوا على bytes ويبوّظوا العربي. الحل: الـ `mb_*` functions (extension `mbstring`) اللي بتفهم الـ characters.",
+          'A PHP string is just **bytes**. An Arabic letter takes 2 bytes in UTF-8, so `strlen`, `substr` and `strtoupper` operate on bytes and mangle Arabic. The fix: the `mb_*` functions (the `mbstring` extension), which understand characters.',
+        ),
+        code('php', `
+          <?php
+          $word = 'مرحبا';
+          echo strlen($word), ' vs ', mb_strlen($word), PHP_EOL;
+          echo substr($word, 0, 3), PHP_EOL;          // broken byte sequence
+          echo mb_substr($word, 0, 3), PHP_EOL;
+          echo mb_strtoupper('élan'), ' | ', mb_str_pad('٧', 3, '٠', STR_PAD_LEFT), PHP_EOL;
+          echo ucfirst('élan'), ' | ', mb_ucfirst('élan'), PHP_EOL;
+        `, {
+          notes: [
+            [3, '5 حروف = 10 bytes.', '5 characters = 10 bytes.'],
+            [4, '3 bytes بتقطع حرف في النص فيطلع رمز غلط.', '3 bytes cut a character in half, producing garbage.'],
+            [6, '`mb_str_pad` جديدة في PHP 8.3.', '`mb_str_pad` is new in PHP 8.3.'],
+            [7, '`mb_ucfirst` جديدة في PHP 8.4.', '`mb_ucfirst` is new in PHP 8.4.'],
+          ],
+          output: `
+            10 vs 5
+            م�
+            مرح
+            ÉLAN | ٠٠٧
+            élan | Élan
+          `,
+        }),
+        warn(
+          "الـ validation بتاعة طول الاسم (\"أقصى 50 حرف\") لازم تبقى بـ `mb_strlen`، وإلا اسم عربي 26 حرف هيترفض. وتأكد إن الـ DB connection بـ `utf8mb4` (هنشوفها في [[php-pdo]]).",
+          'Name-length validation ("max 50 characters") must use `mb_strlen`, or a 26-letter Arabic name gets rejected. Also make sure the DB connection uses `utf8mb4` (see [[php-pdo]]).',
+        ),
+        h('Regular expressions', 'Regular expressions'),
+        code('php', `
+          <?php
+          $phone = '+20 100 123 4567';
+          $digits = preg_replace('/\\D+/', '', $phone);
+          var_dump(preg_match('/^20(10|11|12|15)\\d{8}$/', $digits));
+
+          preg_match('/^INV-(?<year>\\d{4})-(?<seq>\\d+)$/', 'INV-2026-0042', $m);
+          echo $m['year'], ' ', (int) $m['seq'], PHP_EOL;
+
+          $slug = trim(preg_replace('/[^\\p{L}\\p{N}]+/u', '-', mb_strtolower('Gaming Laptop 15" — عرض')), '-');
+          echo $slug, PHP_EOL;
+        `, {
+          notes: [
+            [3, '`\\D` أي حاجة مش رقم — بنشيل المسافات والـ `+`.', '`\\D` is any non-digit — strips spaces and `+`.'],
+            [4, 'موبايل مصري: 20 + 10/11/12/15 + 8 أرقام. `preg_match` بيرجع 1 أو 0.', 'Egyptian mobile: 20 + 10/11/12/15 + 8 digits. `preg_match` returns 1 or 0.'],
+            [6, 'named groups بتطلع في `$m` بالاسم.', 'Named groups appear in `$m` by name.'],
+            [9, 'الـ flag `u` ضروري للـ UTF-8، و `\\p{L}` أي حرف في أي لغة.', 'The `u` flag is required for UTF-8; `\\p{L}` is any letter in any script.'],
+          ],
+          output: `
+            int(1)
+            2026 42
+            gaming-laptop-15-عرض
+          `,
+        }),
+      ]),
+      sec('dates', t('التاريخ والوقت', 'Dates and times'), [
+        p(
+          "عندك طريقتين: الـ functions القديمة (`time()`، `date()`، `strtotime()`) اللي بتشتغل بـ Unix timestamps، والـ classes (`DateTimeImmutable`، `DateInterval`، `DateTimeZone`). استخدم `DateTimeImmutable`: كل عملية بترجع object جديد بدل ما تعدل الأصلي، فمفيش bugs من نوع \"غيرت التاريخ من غير ما أقصد\".",
+          'Two APIs exist: the legacy functions (`time()`, `date()`, `strtotime()`) based on Unix timestamps, and the classes (`DateTimeImmutable`, `DateInterval`, `DateTimeZone`). Use `DateTimeImmutable`: every operation returns a new object instead of mutating, eliminating "I changed the date by accident" bugs.',
+        ),
+        code('php', `
+          <?php
+          date_default_timezone_set('UTC');
+
+          $cairo = new DateTimeZone('Africa/Cairo');
+          $orderedAt = new DateTimeImmutable('2026-11-30 21:30:00', $cairo);
+          $deliverBy = $orderedAt->modify('+3 weekdays')->setTime(18, 0);
+
+          echo $orderedAt->format('Y-m-d H:i T'), PHP_EOL;
+          echo $deliverBy->format('l, d M Y H:i'), PHP_EOL;
+          echo $orderedAt->setTimezone(new DateTimeZone('UTC'))->format(DATE_ATOM), PHP_EOL;
+
+          $diff = $orderedAt->diff($deliverBy);
+          echo $diff->days, ' days, ', $diff->h, ' hours', PHP_EOL;
+
+          $trialEnds = $orderedAt->add(new DateInterval('P14D'));
+          var_dump($trialEnds > $orderedAt);
+
+          $parsed = DateTimeImmutable::createFromFormat('d/m/Y', '15/01/2027', $cairo);
+          echo $parsed ? $parsed->format('Y-m-d') : 'invalid', PHP_EOL;
+          echo time(), ' ', date('Y'), PHP_EOL;
+        `, {
+          notes: [
+            [2, 'خلي الـ default UTC (أو في `php.ini`)، وحوّل للـ timezone المحلي عند العرض بس.', 'Keep the default at UTC (or set it in `php.ini`) and convert to local time only for display.'],
+            [6, '`modify` بيفهم عبارات زي `+3 weekdays`، `first day of next month`.', '`modify` understands phrases like `+3 weekdays`, `first day of next month`.'],
+            [10, '`DATE_ATOM` (ISO 8601) هو الشكل الصح في JSON APIs.', '`DATE_ATOM` (ISO 8601) is the right format for JSON APIs.'],
+            [15, 'الـ ISO 8601 duration: `P14D` = 14 يوم، `PT2H` = ساعتين.', 'ISO 8601 durations: `P14D` = 14 days, `PT2H` = 2 hours.'],
+            [16, 'الـ DateTime objects بتتقارن بـ `<` و `>` مباشرة.', 'DateTime objects compare directly with `<` and `>`.'],
+            [18, '`createFromFormat` للـ input بشكل معروف؛ بيرجع `false` لو فشل.', '`createFromFormat` parses known input formats; returns `false` on failure.'],
+          ],
+          output: `
+            2026-11-30 21:30 EET
+            Thursday, 03 Dec 2026 18:00
+            2026-11-30T19:30:00+00:00
+            2 days, 20 hours
+            bool(true)
+            2027-01-15
+            1796066000 2026
+          `,
+        }),
+        table(
+          [t('الحرف في format', 'Format char'), t('المعنى', 'Meaning'), t('مثال', 'Example')],
+          ['`Y` / `y`', t('سنة 4 / 2 رقم', '4 / 2-digit year'), '2026 / 26'],
+          ['`m` / `n` / `M` / `F`', t('الشهر', 'Month'), '01 / 1 / Jan / January'],
+          ['`d` / `j` / `D` / `l`', t('اليوم', 'Day'), '05 / 5 / Thu / Thursday'],
+          ['`H` / `h` / `i` / `s` / `A`', t('الوقت', 'Time'), '18 / 06 / 30 / 00 / PM'],
+          ['`U` / `T` / `P`', t('timestamp، اسم الـ zone، الـ offset', 'Timestamp, zone abbreviation, offset'), '1796066000 / EET / +02:00'],
+        ),
+        mistake(
+          "إنك تخزن الأوقات بالتوقيت المحلي في الـ DB من غير timezone. مع التوقيت الصيفي (اللي مصر رجعتله) هيبقى عندك ساعة متكررة أو ناقصة. خزّن UTC (`TIMESTAMP` أو `DATETIME` بـ UTC) وحوّل عند العرض.",
+          'Storing local times in the DB without a timezone. With daylight saving time (which Egypt reinstated) you get a duplicated or missing hour. Store UTC (`TIMESTAMP`, or `DATETIME` in UTC) and convert for display.',
+        ),
+        best(
+          "استخدم `DateTimeImmutable` في الكود بتاعك، و `Carbon` (`CarbonImmutable`) لو في Laravel. وخلي \"الوقت الحالي\" dependency (clock) عشان الـ tests تقدر تثبته — PSR-20 بيعرّف `ClockInterface` لده.",
+          'Use `DateTimeImmutable` in your code, and `Carbon` (`CarbonImmutable`) in Laravel. Make "now" a dependency (a clock) so tests can freeze it — PSR-20 defines `ClockInterface` for this.',
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('`strlen(\'مصر\')` بترجع كام؟', 'What does `strlen(\'مصر\')` return?'),
+        options: ['3', '6', '9', '0'],
+        answer: 1,
+        explanation: t('كل حرف عربي 2 bytes في UTF-8. `mb_strlen` هترجع 3.', 'Each Arabic letter is 2 bytes in UTF-8. `mb_strlen` returns 3.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('أنهي واحد مفيهوش interpolation؟', 'Which one does NOT interpolate?'),
+        options: ['"..."', 'heredoc', 'nowdoc', t('الاتنين الأوائل', 'The first two')],
+        answer: 2,
+        explanation: t('الـ nowdoc زي الـ single quotes.', 'Nowdoc behaves like single quotes.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('ليه `DateTimeImmutable` أحسن من `DateTime`؟', 'Why prefer `DateTimeImmutable` over `DateTime`?'),
+        options: [
+          t('أسرع', 'Faster'),
+          t('`modify` و `add` بيرجعوا object جديد ومابيغيروش الأصلي', '`modify` and `add` return a new object without mutating the original'),
+          t('بيدعم timezones', 'It supports timezones'),
+          t('بيخزن milliseconds', 'It stores milliseconds'),
+        ],
+        answer: 1,
+        explanation: t('الـ mutation المخفية مصدر bugs مشهور مع `DateTime`.', 'Hidden mutation is a notorious bug source with `DateTime`.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('الـ flag `u` في `preg_*` بيعمل إيه؟', 'What does the `u` flag do in `preg_*`?'),
+        options: [t('ungreedy', 'Ungreedy'), t('بيعامل الـ pattern والـ subject كـ UTF-8', 'Treats pattern and subject as UTF-8'), t('uppercase', 'Uppercase'), t('unique', 'Unique')],
+        answer: 1,
+        explanation: t('من غيره `\\p{L}` والحروف العربي مش هتشتغل صح.', 'Without it `\\p{L}` and Arabic letters will not work correctly.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Slug و excerpt', 'Slug and excerpt'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('`slugify(string $title): string` تدعم العربي والإنجليزي وتشيل الرموز', '`slugify(string $title): string` supporting Arabic and English and stripping symbols'),
+          t('`excerpt(string $text, int $max): string` تقطع على أقرب كلمة وتضيف `…` من غير ما تكسر حرف عربي', '`excerpt(string $text, int $max): string` cutting at the nearest word boundary with `…`, never breaking an Arabic letter'),
+        ],
+        solution: {
+          lang: 'php',
+          code: `<?php
+declare(strict_types=1);
+
+function slugify(string $title): string
+{
+    $s = mb_strtolower(trim($title));
+    $s = preg_replace('/[^\\p{L}\\p{N}]+/u', '-', $s);
+    return trim($s, '-');
+}
+
+function excerpt(string $text, int $max): string
+{
+    $text = trim(preg_replace('/\\s+/u', ' ', $text));
+    if (mb_strlen($text) <= $max) {
+        return $text;
+    }
+    $cut = mb_substr($text, 0, $max);
+    $lastSpace = mb_strrpos($cut, ' ');
+    if ($lastSpace !== false) {
+        $cut = mb_substr($cut, 0, $lastSpace);
+    }
+    return rtrim($cut, " ,.،") . '…';
+}
+
+echo slugify('أفضل لابتوب 2026 — Review!'), PHP_EOL; // أفضل-لابتوب-2026-review
+echo excerpt('ده نص طويل عن أحسن لابتوبات السنة دي للمبرمجين', 20);`,
+        },
+        explanation: t(
+          'كل العمليات بـ `mb_*` والـ regex بـ `u`، فالحروف العربي مابتتقطعش. الـ excerpt بيدور على آخر مسافة جوه الحد عشان مايقطعش كلمة.',
+          'All operations use `mb_*` and regexes use `u`, so Arabic letters are never split. The excerpt finds the last space within the limit to avoid cutting a word.',
+        ),
+      },
+    ],
+    interview: [
+      {
+        q: t('إزاي تخزن وتعرض الأوقات في تطبيق ليه مستخدمين في مصر والسعودية ولندن؟', 'How do you store and display times for users in Egypt, Saudi Arabia and London?'),
+        a: t(
+          'خزّن كل حاجة UTC في الـ DB (وخلي الـ PHP default timezone و الـ DB session UTC). خزّن timezone كل user (`Africa/Cairo`، `Asia/Riyadh`، `Europe/London` — IANA names مش offsets عشان التوقيت الصيفي). عند العرض حوّل بـ `setTimezone`. في الـ API رجّع ISO 8601 بـ offset وسيب الـ frontend يعرض.',
+          'Store everything in UTC (with PHP\'s default timezone and the DB session in UTC). Store each user\'s timezone as an IANA name (`Africa/Cairo`, `Asia/Riyadh`, `Europe/London`, not offsets, because of DST). Convert with `setTimezone` for display. In APIs return ISO 8601 with offset and let the frontend render.',
+        ),
+        level: 'mid',
+        kind: 'scenario',
+      },
+      {
+        q: t('ليه `substr` ممكن يبوّظ نص عربي وإزاي تصلحه؟', 'Why can `substr` corrupt Arabic text, and how do you fix it?'),
+        a: t(
+          'لأن `substr` بيقطع بالـ bytes، والحرف العربي في UTF-8 2 bytes، فممكن يقطع حرف في النص ويطلع byte sequence مش صالح. استخدم `mb_substr` مع `mbstring.internal_encoding` / default UTF-8، وفي الـ regex استخدم flag `u`.',
+          'Because `substr` cuts by bytes and an Arabic letter is 2 bytes in UTF-8, it can split a character and yield an invalid byte sequence. Use `mb_substr` (UTF-8 is the default encoding), and the `u` flag in regexes.',
+        ),
+        level: 'junior',
+        kind: 'debugging',
+      },
+    ],
+    related: ['php-arrays', 'php-errors-exceptions', 'php-pdo'],
+    realWorld: [
+      t('الـ slugs العربي في URLs المتاجر (`/products/لابتوب-لينوفو`) بتتعمل بـ `\\p{L}` و `u`.', 'Arabic slugs in store URLs (`/products/لابتوب-لينوفو`) are built with `\\p{L}` and `u`.'),
+      t('أنظمة الحجز والـ delivery بتحسب مواعيد التسليم بـ `+N weekdays` مع timezone المدينة.', 'Booking and delivery systems compute deadlines with `+N weekdays` in the city\'s timezone.'),
+    ],
+  },
 ];
 
 export default lessons;

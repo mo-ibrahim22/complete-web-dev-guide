@@ -472,5 +472,203 @@ nit: missing space before \`{\` — Prettier should fix this; is it running in C
       t('الـ open source كله ماشي بنظام fork + PR.', 'All of open source runs on fork + PR.'),
     ],
   },
+  {
+    id: 'git-workflows-collaboration',
+    title: t('الـ Git Workflows والشغل في فريق', 'Git Workflows and Team Collaboration'),
+    summary: t(
+      'مقارنة GitHub Flow و trunk-based development و Git Flow، الـ feature flags، الـ branch protection والـ CI، الـ releases والـ tags، وقواعد الشغل اليومي في فريق.',
+      'Comparing GitHub Flow, trunk-based development and Git Flow, feature flags, branch protection and CI, releases and tags, and day-to-day team rules.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 18,
+    prerequisites: ['git-remotes-pull-requests', 'git-merge-conflicts'],
+    objectives: [
+      t('تشرح GitHub Flow و trunk-based و Git Flow وتختار المناسب', 'Explain GitHub Flow, trunk-based and Git Flow and pick the right one'),
+      t('تفهم دور الـ feature flags في الدمج بدري', 'Understand how feature flags enable early merging'),
+      t('تعمل releases بـ tags و semantic versioning', 'Cut releases with tags and semantic versioning'),
+      t('تظبط branch protection و CI يحموا main', 'Configure branch protection and CI to guard main'),
+    ],
+    sections: [
+      sec('github-flow', t('GitHub Flow', 'GitHub Flow'), [
+        p(
+          "أبسط workflow وأكتر واحد منتشر: `main` دايمًا **deployable**. أي شغل = branch قصير من main ⇒ commits ⇒ PR ⇒ review + CI ⇒ merge ⇒ deploy. مفيش branches تانية طويلة العمر. مناسب جدًا للـ web apps اللي بتعمل deploy كتير.",
+          'The simplest and most common workflow: `main` is always **deployable**. Any work = a short branch from main => commits => PR => review + CI => merge => deploy. No other long-lived branches. Ideal for web apps that deploy frequently.',
+        ),
+        diagram(`
+          gitGraph
+            commit id: "init"
+            branch feature/login
+            commit id: "form"
+            commit id: "validation"
+            checkout main
+            merge feature/login id: "PR #12"
+            branch fix/typo
+            commit id: "typo"
+            checkout main
+            merge fix/typo id: "PR #13"
+            commit id: "deploy"
+        `),
+      ]),
+      sec('trunk-based', t('Trunk-based development', 'Trunk-based development'), [
+        p(
+          "نسخة أكثر تطرفًا: الكل بيدمج في `main` (الـ trunk) **مرة في اليوم على الأقل**، بـ branches عمرها ساعات. طب لو الـ feature محتاجة أسبوعين؟ بتدمج الكود **مقفول** ورا **feature flag**. الكود موجود في production بس مش ظاهر للمستخدمين لحد ما تفتح الـ flag. ده بيقضي على الـ merge hell وبيسمح بـ continuous deployment.",
+          'A more extreme form: everyone merges into `main` (the trunk) **at least daily**, with branches living hours. What if a feature takes two weeks? You merge the code **switched off** behind a **feature flag**. It ships to production but stays invisible to users until the flag is turned on. This eliminates merge hell and enables continuous deployment.',
+        ),
+        code('javascript', `
+          // Feature flag: code is merged, but dark
+          if (flags.isEnabled('new-checkout', { userId: user.id })) {
+            renderNewCheckout();
+          } else {
+            renderLegacyCheckout();
+          }
+        `, {
+          notes: [['2', 'ممكن تفتحه لـ 5% من المستخدمين الأول (gradual rollout) وتقفله فورًا لو فيه مشكلة من غير deploy.', 'You can enable it for 5% of users first (gradual rollout) and turn it off instantly without a deploy.']],
+        }),
+        warn(
+          'الـ feature flags دين تقني: لازم تمسح الـ flag والكود القديم بعد ما الـ feature تستقر، غير كده الكود هيتملي `if`s ميتة.',
+          'Feature flags are technical debt: remove the flag and old code once the feature is stable, or the codebase fills with dead `if`s.',
+        ),
+      ]),
+      sec('git-flow', t('Git Flow ومقارنة', 'Git Flow and comparison'), [
+        p(
+          "الـ **Git Flow** (2010) فيه `main` للـ releases و `develop` للتطوير، و branches `feature/*` و `release/*` و `hotfix/*`. مناسب لمنتجات ليها **versions متعددة مدعومة** في نفس الوقت (desktop apps، mobile، libraries) وإصدارات مجدولة. للـ web apps الحديثة غالبًا تقيل زيادة — حتى كاتبه الأصلي قال كده.",
+          '**Git Flow** (2010) has `main` for releases and `develop` for development, plus `feature/*`, `release/*` and `hotfix/*` branches. It suits products with **several supported versions** at once (desktop apps, mobile, libraries) and scheduled releases. For modern web apps it is usually too heavy — even its original author says so.',
+        ),
+        table(
+          ['', 'GitHub Flow', 'Trunk-based', 'Git Flow'],
+          [t('branches طويلة', 'Long-lived branches'), 'main', 'main', 'main + develop'],
+          [t('عمر الـ feature branch', 'Feature branch life'), t('أيام', 'Days'), t('ساعات', 'Hours'), t('أسابيع', 'Weeks')],
+          [t('الـ release', 'Release'), t('كل merge', 'Every merge'), t('مستمر + flags', 'Continuous + flags'), t('release branches مجدولة', 'Scheduled release branches')],
+          [t('الـ conflicts', 'Conflicts'), t('قليلة', 'Few'), t('نادرة', 'Rare'), t('كتير', 'Frequent')],
+          [t('مناسب لـ', 'Best for'), t('أغلب الـ web teams', 'Most web teams'), t('فرق ناضجة بـ CI قوي', 'Mature teams with strong CI'), t('mobile/desktop/libraries', 'Mobile/desktop/libraries')],
+        ),
+      ]),
+      sec('releases', t('Releases و tags و protection', 'Releases, tags and protection'), [
+        p(
+          "الـ **tag** اسم ثابت لـ commit (مابيتحركش زي الـ branch). بنستخدمه للـ releases مع **Semantic Versioning**: `MAJOR.MINOR.PATCH` — MAJOR لـ breaking changes، MINOR لـ features متوافقة، PATCH لـ bug fixes. الـ annotated tags (`-a`) فيها صاحبها وتاريخ ورسالة — استخدمها للـ releases.",
+          'A **tag** is a fixed name for a commit (it does not move like a branch). We use tags for releases with **Semantic Versioning**: `MAJOR.MINOR.PATCH` — MAJOR for breaking changes, MINOR for compatible features, PATCH for bug fixes. Annotated tags (`-a`) carry an author, date and message — use them for releases.',
+        ),
+        code('bash', `
+          git tag -a v2.3.0 -m "Coupons + faster checkout"
+          git push origin v2.3.0                 # tags are NOT pushed by default
+          gh release create v2.3.0 --generate-notes
+
+          # Hotfix an old release (Git Flow / multi-version style)
+          git switch -c hotfix/2.3.1 v2.3.0
+          git cherry-pick 9f3e2a1                # the fix commit from main
+          git tag -a v2.3.1 -m "Fix coupon rounding"
+        `, {
+          notes: [
+            ['2', 'نسيان push الـ tag مشكلة شائعة؛ `git push --follow-tags` بيبعت الـ annotated tags مع الـ commits.', 'Forgetting to push the tag is common; `git push --follow-tags` sends annotated tags along with commits.'],
+            ['7', '`cherry-pick` بينسخ commit واحد لـ branch تاني (بـ hash جديد).', '`cherry-pick` copies one commit onto another branch (with a new hash).'],
+          ],
+        }),
+        h('Branch protection', 'Branch protection'),
+        ul(
+          ['Require a pull request + 1–2 approvals.', 'Require a pull request + 1–2 approvals.'],
+          ['Require status checks (lint، tests، build) تكون خضرا.', 'Require status checks (lint, tests, build) to pass.'],
+          ['Block force pushes و deletions على main.', 'Block force pushes and deletions on main.'],
+          ['Merge queue: GitHub بيختبر نتيجة الـ merge مع اللي قبله قبل ما يدمج فعلًا.', 'Merge queue: GitHub tests the merge result together with queued PRs before actually merging.'],
+        ),
+      ]),
+      sec('team-rules', t('قواعد الشغل اليومي', 'Daily team rules'), [
+        ul(
+          ['اسحب main كل صباح واعمل rebase للـ branch بتاعك.', 'Pull main every morning and rebase your branch.'],
+          ['branch لكل مهمة، باسم واضح: `feat/123-coupons`، `fix/456-null-cart`.', 'One branch per task, clearly named: `feat/123-coupons`, `fix/456-null-cart`.'],
+          ['اربط الـ PR بالـ issue (`Closes #123`) عشان يتقفل أوتوماتيك.', 'Link the PR to the issue (`Closes #123`) so it closes automatically.'],
+          ['ماتعملش push لـ secrets أبدًا. لو حصل: اعتبره مسرّب، غيّره فورًا — مسحه من الـ history مش كفاية.', 'Never push secrets. If it happens: treat it as leaked and rotate it immediately — scrubbing history is not enough.'],
+          ['رسايل commits موحدة — شوف [[git-conventional-commits]].', 'Consistent commit messages — see [[git-conventional-commits]].'],
+        ),
+        best(
+          'اختار أبسط workflow يشتغل لفريقك. ابدأ بـ GitHub Flow، وروح لـ trunk-based لما الـ CI والـ tests يبقوا موثوقين.',
+          'Choose the simplest workflow that works for your team. Start with GitHub Flow and move to trunk-based once CI and tests are trustworthy.',
+        ),
+        mistake(
+          'branch `develop` بيتدمج في main مرة في الشهر بـ 200 commit — كل release بيبقى مغامرة. الـ batches الصغيرة أأمن.',
+          'A `develop` branch merged into main monthly with 200 commits — every release is an adventure. Small batches are safer.',
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('في trunk-based، إزاي تدمج feature مش خلصانة؟', 'In trunk-based development, how do you merge an unfinished feature?'),
+        options: [t('ماتدمجهاش لحد ما تخلص', 'Do not merge until done'), t('ورا feature flag مقفول', 'Behind a disabled feature flag'), t('في develop', 'Into develop'), t('بـ force push', 'With a force push')],
+        answer: 1,
+        explanation: t('الكود بيتدمج بدري ويفضل مخفي، فمفيش branch طويل.', 'Code merges early and stays hidden, so there is no long-lived branch.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('الـ version بيتغير من 2.3.1 لإيه لو ضفت feature متوافقة؟', 'What does 2.3.1 become after adding a backward-compatible feature?'),
+        options: ['2.3.2', '2.4.0', '3.0.0', '2.4.1'],
+        answer: 1,
+        explanation: t('MINOR بيزيد والـ PATCH بيرجع صفر.', 'MINOR increments and PATCH resets to zero.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('Git Flow مناسب أكتر لـ؟', 'Git Flow fits best for?'),
+        options: [t('SaaS بيعمل deploy 20 مرة في اليوم', 'A SaaS deploying 20 times a day'), t('mobile app ليها كذا version مدعومة', 'A mobile app with several supported versions'), t('مشروع شخصي', 'A personal project'), t('static site', 'A static site')],
+        answer: 1,
+        explanation: t('الـ release و hotfix branches بتخدم الـ versions المتوازية.', 'Release and hotfix branches serve parallel versions.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('ظبط repo لفريق', 'Set up a repo for a team'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('اكتب CI workflow بيشغّل lint و tests على كل PR.', 'Write a CI workflow running lint and tests on every PR.'),
+          t('اعمل CODEOWNERS يخلي فريق الـ frontend يراجع `src/ui/`.', 'Add CODEOWNERS so the frontend team reviews `src/ui/`.'),
+          t('اذكر إعدادات branch protection اللي هتفعلها.', 'List the branch protection settings you would enable.'),
+        ],
+        hints: [t('الـ workflows في `.github/workflows/*.yml`.', 'Workflows live in `.github/workflows/*.yml`.')],
+        expected: t('PR مايتدمجش غير بعد CI أخضر و approval من الـ owner.', 'A PR cannot merge without green CI and an owner approval.'),
+        solution: { lang: 'yaml', code: `# .github/workflows/ci.yml
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+
+# .github/CODEOWNERS
+# /src/ui/  @org/frontend-team
+
+# Branch protection on main:
+# - Require PR, 1 approval, review from Code Owners
+# - Require status check "CI / test"
+# - Block force pushes and deletions; optionally enable merge queue` },
+        explanation: t('الـ CI + CODEOWNERS + protection مع بعض بيخلّوا القواعد مفروضة بالأدوات مش بالذاكرة.', 'CI + CODEOWNERS + protection together enforce the rules through tooling, not memory.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('فريقك بيعاني من merge conflicts كبيرة كل sprint. تقترح إيه؟', 'Your team suffers big merge conflicts every sprint. What do you propose?'),
+        a: t('أقصّر عمر الـ branches (دمج يومي)، PRs أصغر، rebase منتظم على main، feature flags للشغل الطويل، formatter موحد، وفصل الـ refactors الكبيرة في PRs لوحدها. لو بيستخدموا Git Flow، أقترح GitHub Flow.', 'Shorten branch life (daily merges), smaller PRs, regular rebases onto main, feature flags for long work, a shared formatter, and separate PRs for big refactors. If they use Git Flow, suggest GitHub Flow.'),
+        level: 'mid',
+        kind: 'scenario',
+      },
+      {
+        q: t('حد عمل push لـ API key على GitHub public. تعمل إيه؟', 'Someone pushed an API key to a public GitHub repo. What do you do?'),
+        a: t('أولًا أعمل **revoke/rotate** للـ key فورًا — bots بتعمل scan للـ GitHub في ثواني. بعدين أشيله من الكود وأحطه في env/secret manager، وأنضّف الـ history بـ `git filter-repo` لو لازم، وأفعّل secret scanning و push protection.', 'First **revoke/rotate** the key immediately — bots scan GitHub within seconds. Then move it out of code into env/secret manager, clean history with `git filter-repo` if needed, and enable secret scanning and push protection.'),
+        level: 'mid',
+        kind: 'scenario',
+      },
+    ],
+    related: ['git-remotes-pull-requests', 'git-merge-conflicts', 'git-conventional-commits', 'git-branches'],
+    realWorld: [
+      t('Google و Meta بيشتغلوا trunk-based على monorepos ضخمة مع feature flags.', 'Google and Meta work trunk-based on huge monorepos with feature flags.'),
+      t('الـ open source libraries غالبًا بتستخدم tags + changelogs متولدة من الـ commits.', 'Open-source libraries typically use tags + changelogs generated from commits.'),
+    ],
+  },
 ];
 export default lessons;

@@ -729,6 +729,225 @@ export class CommentsController {
       t('فرق كتير بتبدأ بـ TypeORM وبتنقل لـ Prisma عشان الـ type safety والـ migrations الأوضح.', 'Many teams start on TypeORM and move to Prisma for type safety and clearer migrations.'),
     ],
   },
+  // ───────────────────────────────────────────────────────────── 4. BullMQ vs Laravel Queues
+  {
+    id: 'nestjs-vs-queues',
+    title: t('BullMQ (Nest) vs Laravel Queues', 'BullMQ (Nest) vs Laravel Queues'),
+    summary: t(
+      'مقارنة الـ background jobs في الـ stackين: تعريف الـ job، الـ dispatch، retries و backoff، delayed jobs، priorities، failed jobs، rate limiting، chains/flows، والـ monitoring (Bull Board vs Horizon).',
+      'Comparing background jobs across both stacks: defining jobs, dispatching, retries and backoff, delayed jobs, priorities, failed jobs, rate limiting, chains/flows, and monitoring (Bull Board vs Horizon).',
+    ),
+    difficulty: 'intermediate',
+    minutes: 18,
+    group: G,
+    prerequisites: ['nestjs-queues-bullmq', 'nestjs-vs-laravel'],
+    objectives: [
+      t('تترجم Laravel job لـ BullMQ processor والعكس', 'Translate a Laravel job into a BullMQ processor and vice versa'),
+      t('تقارن الـ retry/failed-job semantics في الاتنين', 'Compare retry/failed-job semantics in both'),
+      t('تعرف إمتى الفرق في الـ drivers والـ tooling بيأثر على قرارك', 'Know when driver and tooling differences affect your decision'),
+    ],
+    sections: [
+      sec('model', t('الموديل الذهني', 'The mental model'), [
+        p(
+          "Laravel Queues: الـ job **class** بيتعمله serialize (بالـ properties بتاعته) ويتحط في driver (Redis، database، SQS)، والـ worker (`queue:work`) بيعمل unserialize وينادي `handle()`. BullMQ: الـ job مجرد **name + JSON data** في Redis، والـ processor class بيقرر يعمل إيه بيها. يعني في Laravel الـ job بيحمل الـ code معاه؛ في BullMQ الـ data منفصلة عن الـ code.",
+          "Laravel Queues: the job **class** is serialized (with its properties) into a driver (Redis, database, SQS), and a worker (`queue:work`) unserializes it and calls `handle()`. BullMQ: a job is just a **name + JSON data** in Redis, and a processor class decides what to do with it. In Laravel the job carries its code; in BullMQ data is separate from code.",
+        ),
+        code('php', `
+          class SendInvoiceEmail implements ShouldQueue
+          {
+              use Queueable;
+
+              public int $tries = 5;
+              public array $backoff = [10, 60, 300];
+
+              public function __construct(public Order $order) {}   // SerializesModels stores only the id
+
+              public function handle(Mailer $mailer): void
+              {
+                  $mailer->to($this->order->user)->send(new InvoiceMail($this->order));
+              }
+
+              public function failed(Throwable $e): void
+              {
+                  Log::error('invoice failed', ['order' => $this->order->id]);
+              }
+          }
+
+          SendInvoiceEmail::dispatch($order)->onQueue('emails')->delay(now()->addMinutes(5));
+        `, { title: t('Laravel', 'Laravel') }),
+        code('typescript', `
+          // producer
+          await this.emails.add('invoice', { orderId: order.id }, {
+            attempts: 5,
+            backoff: { type: 'exponential', delay: 10_000 },
+            delay: 5 * 60_000,
+            removeOnComplete: 1000,
+          });
+
+          // consumer
+          @Processor('emails')
+          export class EmailsProcessor extends WorkerHost {
+            constructor(private readonly orders: OrdersService, private readonly mailer: MailService) { super(); }
+
+            async process(job: Job<{ orderId: string }>) {
+              if (job.name !== 'invoice') return;
+              const order = await this.orders.findWithUser(job.data.orderId);
+              await this.mailer.sendInvoice(order);
+            }
+
+            @OnWorkerEvent('failed')
+            onFailed(job: Job, err: Error) {
+              if (job.attemptsMade >= (job.opts.attempts ?? 1)) this.log.error(\`invoice failed \${job.data.orderId}: \${err.message}\`);
+            }
+            private readonly log = new Logger(EmailsProcessor.name);
+          }
+        `, {
+          title: t('Nest + BullMQ', 'Nest + BullMQ'),
+          notes: [
+            [2, 'الـ options بتتحدد وقت الـ add (أو كـ `defaultJobOptions` للـ queue) — مش properties على class.', 'Options are set at add time (or as the queue\'s `defaultJobOptions`) — not as class properties.'],
+            [15, 'بنبعت الـ id ونجيب الـ entity جوه الـ worker — زي `SerializesModels` بالظبط.', 'Send the id and reload the entity inside the worker — exactly like `SerializesModels`.'],
+            [19, 'مفيش `failed()` method؛ بتسمع للـ `failed` event وتشوف هل دي آخر محاولة.', 'No `failed()` method; listen to the `failed` event and check whether it was the last attempt.'],
+          ],
+        }),
+      ]),
+      sec('features', t('مقارنة الـ features', 'Feature comparison'), [
+        table(
+          [t('Feature', 'Feature'), t('Laravel Queues', 'Laravel Queues'), t('BullMQ', 'BullMQ')],
+          [t('Drivers', 'Drivers'), t('Redis، database، SQS، Beanstalkd، sync', 'Redis, database, SQS, Beanstalkd, sync'), t('Redis بس (أو Dragonfly/Valkey)', 'Redis only (or Dragonfly/Valkey)')],
+          [t('Retries', 'Retries'), t('`$tries`، `$backoff` array، `retryUntil()`', '`$tries`, `$backoff` array, `retryUntil()`'), t('`attempts` + backoff fixed/exponential/custom', '`attempts` + fixed/exponential/custom backoff')],
+          [t('Delayed', 'Delayed'), '`->delay()`', '`delay` ms'],
+          [t('Priorities', 'Priorities'), t('أولوية بين queues (`--queue=high,default`)', 'Priority across queues (`--queue=high,default`)'), t('`priority` لكل job جوه نفس الـ queue', 'Per-job `priority` within one queue')],
+          [t('Failed jobs', 'Failed jobs'), t('جدول `failed_jobs` + `queue:retry`', '`failed_jobs` table + `queue:retry`'), t('بتفضل في الـ failed set؛ retry من Bull Board أو `job.retry()`', 'Kept in the failed set; retry from Bull Board or `job.retry()`')],
+          [t('Rate limiting', 'Rate limiting'), t('`RateLimited` middleware، `Redis::throttle`', '`RateLimited` middleware, `Redis::throttle`'), t('`limiter: { max, duration }` على الـ worker (global للـ queue)', '`limiter: { max, duration }` on the worker (global per queue)')],
+          [t('Chains / workflows', 'Chains / workflows'), t('`Bus::chain`، `Bus::batch` بـ progress و callbacks', '`Bus::chain`, `Bus::batch` with progress and callbacks'), t('`FlowProducer` (parent/children tree)', '`FlowProducer` (parent/children tree)')],
+          [t('Uniqueness', 'Uniqueness'), '`ShouldBeUnique`', t('`jobId` ثابت (dedup)، و `deduplication` option', 'Fixed `jobId` (dedup) and the `deduplication` option')],
+          [t('Repeatable / cron', 'Repeatable / cron'), t('Scheduler (`schedule:run`) يعمل dispatch', 'Scheduler (`schedule:run`) dispatches'), t('Job schedulers / repeatable jobs بـ cron pattern', 'Job schedulers / repeatable jobs with a cron pattern')],
+          [t('Progress', 'Progress'), t('على مستوى الـ batch', 'At batch level'), t('`job.updateProgress()` لكل job', '`job.updateProgress()` per job')],
+          [t('Monitoring', 'Monitoring'), t('Horizon (dashboard + auto-balancing + metrics)', 'Horizon (dashboard + auto-balancing + metrics)'), t('Bull Board / Taskforce.sh', 'Bull Board / Taskforce.sh')],
+          [t('Concurrency', 'Concurrency'), t('عدد worker processes', 'Number of worker processes'), t('`concurrency` async جوه process واحد', 'Async `concurrency` within one process')],
+        ),
+        info(
+          "فرق الـ concurrency مهم: worker في Laravel بيعمل job واحدة في نفس الوقت (process لكل واحدة)؛ BullMQ worker في Node بيعمل `concurrency: 50` jobs I/O-bound في process واحد. للـ jobs الـ CPU-heavy في Node لازم sandboxed processors أو أكتر من process.",
+          "The concurrency difference matters: a Laravel worker runs one job at a time (one process each); a BullMQ worker in Node runs `concurrency: 50` I/O-bound jobs in one process. For CPU-heavy jobs in Node, use sandboxed processors or multiple processes.",
+        ),
+      ]),
+      sec('flows', t('Batches/Chains vs Flows', 'Batches/Chains vs Flows'), [
+        code('php', `
+          Bus::chain([
+              new ProcessVideo($video),
+              new GenerateThumbnails($video),
+              new NotifyUploader($video),
+          ])->dispatch();
+        `, { title: t('Laravel chain: بالترتيب، لو واحد فشل الباقي مايشتغلش', 'Laravel chain: sequential; if one fails the rest do not run') }),
+        code('typescript', `
+          await this.flow.add({
+            name: 'notify-uploader', queueName: 'notify', data: { videoId },
+            children: [
+              { name: 'thumbnails', queueName: 'media', data: { videoId } },
+              { name: 'transcode-720p', queueName: 'media', data: { videoId, h: 720 } },
+              { name: 'transcode-1080p', queueName: 'media', data: { videoId, h: 1080 } },
+            ],
+          });
+        `, {
+          title: t('BullMQ flow: الـ children بالتوازي، والـ parent بعد ما كلهم يخلصوا', 'BullMQ flow: children in parallel, the parent after all complete'),
+          notes: [
+            [2, 'الـ parent بيستنى كل الـ children؛ جوه الـ processor بتاعه `job.getChildrenValues()` بيرجّع نتايجهم.', 'The parent waits for all children; inside its processor `job.getChildrenValues()` returns their results.'],
+          ],
+        }),
+      ]),
+      sec('choosing', t('إمتى الفرق يفرق', 'When the difference matters'), [
+        ul(
+          ["محتاج SQS أو database driver من غير Redis ← Laravel أسهل (BullMQ = Redis بس).", "Need SQS or a database driver without Redis → Laravel is easier (BullMQ is Redis-only)."],
+          ["آلاف jobs I/O-bound (HTTP calls، emails) في الثانية بـ resources قليلة ← BullMQ concurrency ممتاز.", "Thousands of I/O-bound jobs (HTTP calls, emails) per second on few resources → BullMQ concurrency shines."],
+          ["Dashboard ناضج بـ metrics و auto-scaling للـ workers ← Horizon أكمل من Bull Board.", "A mature dashboard with metrics and worker auto-balancing → Horizon is more complete than Bull Board."],
+          ["Cross-language: Laravel jobs serialized PHP؛ BullMQ JSON ويقدر Python worker (BullMQ Python) يستهلكه.", "Cross-language: Laravel jobs are serialized PHP; BullMQ is JSON and can be consumed by a Python worker (BullMQ Python)."],
+        ),
+        mistake(
+          "إنك تبعت entity كامل في الـ job data في BullMQ (`{ order }`). الـ data بتبقى stale وقت التنفيذ وبتكبّر Redis. ابعت الـ id زي ما `SerializesModels` بيعمل.",
+          "Putting a whole entity in BullMQ job data (`{ order }`). The data is stale by execution time and bloats Redis. Send the id, as `SerializesModels` does.",
+        ),
+        best(
+          "في الاتنين: اعمل الـ jobs idempotent، حدد `attempts` و backoff صريحين، فرّق بين أخطاء مؤقتة ودائمة (`UnrecoverableError` / `$this->fail()`)، وراقب طول الـ queue والـ failed jobs.",
+          "In both: make jobs idempotent, set explicit attempts and backoff, separate transient from permanent errors (`UnrecoverableError` / `$this->fail()`), and monitor queue length and failed jobs.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('مقابل `$this->fail()` في Laravel لإيقاف الـ retries في BullMQ؟', 'The BullMQ equivalent of Laravel\'s `$this->fail()` to stop retries?'),
+        options: [t('`return false`', '`return false`'), t('`throw new UnrecoverableError()`', '`throw new UnrecoverableError()`'), t('`job.remove()`', '`job.remove()`'), t('`process.exit()`', '`process.exit()`')],
+        answer: 1,
+        explanation: t('الـ UnrecoverableError بيحرّك الـ job لـ failed مباشرة من غير retries.', 'UnrecoverableError moves the job straight to failed without retries.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('`ShouldBeUnique` في Laravel بيقابله في BullMQ؟', 'Laravel\'s `ShouldBeUnique` corresponds in BullMQ to?'),
+        options: [t('`priority`', '`priority`'), t('`jobId` ثابت أو deduplication option', 'A fixed `jobId` or the deduplication option'), t('`delay`', '`delay`'), t('`limiter`', '`limiter`')],
+        answer: 1,
+        explanation: t('BullMQ بيتجاهل add بنفس الـ jobId طول ما الـ job موجودة.', 'BullMQ ignores an add with the same jobId while that job exists.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('ليه BullMQ worker واحد يقدر يعمل 50 job في نفس الوقت؟', 'Why can one BullMQ worker run 50 jobs at once?'),
+        options: [t('Multi-threading تلقائي', 'Automatic multithreading'), t('الـ event loop: الـ jobs I/O-bound بتستنى async', 'The event loop: I/O-bound jobs wait asynchronously'), t('Redis بيشغّلهم', 'Redis runs them'), t('مش صحيح', 'Not true')],
+        answer: 1,
+        explanation: t('ده بيشتغل للـ I/O؛ للـ CPU work الـ concurrency مش بتفيد.', 'This works for I/O; for CPU work, concurrency does not help.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('ترجم Bus::batch', 'Translate Bus::batch'),
+        difficulty: 'advanced',
+        requirements: [
+          t('Laravel: `Bus::batch([...100 ImportRow jobs])->then(fn => notify)->dispatch()`', 'Laravel: `Bus::batch([...100 ImportRow jobs])->then(fn => notify)->dispatch()`'),
+          t('اعمل المكافئ بـ FlowProducer: parent `import-finished` و children لكل chunk', 'Build the equivalent with FlowProducer: a parent `import-finished` with a child per chunk'),
+        ],
+        solution: {
+          lang: 'typescript',
+          code: `const chunks = chunk(rows, 500);
+await this.flow.add({
+  name: 'import-finished',
+  queueName: 'imports',
+  data: { importId },
+  children: chunks.map((rows, i) => ({
+    name: 'import-chunk',
+    queueName: 'imports',
+    data: { importId, index: i, rows },
+    opts: { attempts: 3, backoff: { type: 'exponential', delay: 2000 }, failParentOnFailure: true },
+  })),
+});
+
+// processor
+if (job.name === 'import-finished') {
+  const results = await job.getChildrenValues();      // { [childKey]: returnValue }
+  const imported = Object.values(results).reduce((a: number, r: any) => a + r.imported, 0);
+  await this.notify.importDone(job.data.importId, imported);
+}`,
+        },
+        explanation: t('`failParentOnFailure` بيقابل سلوك الـ batch لما job تفشل؛ من غيره الـ parent بيستنى للأبد.', '`failParentOnFailure` mirrors batch behaviour when a job fails; without it the parent waits forever.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('قارن BullMQ بـ Laravel Queues.', 'Compare BullMQ with Laravel Queues.'),
+        a: t('الاتنين بيدعموا retries و backoff و delays و rate limiting و workflows. Laravel: jobs كـ classes بتتعمل serialize، drivers متعددة، `failed_jobs` table، batches/chains، و Horizon ممتاز. BullMQ: Redis بس، jobs كـ JSON data منفصلة عن الـ processor، priority لكل job، flows parent/children، concurrency async عالي في process واحد، و Bull Board. الاختيار غالباً تابع للـ stack مش العكس.', 'Both support retries, backoff, delays, rate limiting and workflows. Laravel: jobs as serialized classes, multiple drivers, a `failed_jobs` table, batches/chains and the excellent Horizon. BullMQ: Redis-only, jobs as JSON data separate from processors, per-job priority, parent/children flows, high async concurrency in one process, and Bull Board. The choice usually follows the stack, not the other way round.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+      {
+        q: t('إزاي تخلي job آمن لو اتنفذ مرتين؟', 'How do you make a job safe to run twice?'),
+        a: t('Idempotency: فحص حالة قبل التنفيذ (conditional update)، upserts بدل inserts، unique constraints، أو تسجيل الـ job id اللي اتنفذ. في الاتنين الـ delivery at-least-once — الـ worker ممكن يموت بعد التنفيذ وقبل الـ ack.', 'Idempotency: check state before acting (conditional update), upserts instead of inserts, unique constraints, or recording processed job ids. In both, delivery is at-least-once — a worker can die after executing and before acknowledging.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+    ],
+    related: ['nestjs-queues-bullmq', 'nestjs-queues-reliability', 'nestjs-vs-laravel', 'nestjs-project-notifications', 'laravel'],
+    realWorld: [
+      t('Laravel Horizon هو سبب شائع إن فرق PHP تفضّل Redis driver.', 'Laravel Horizon is a common reason PHP teams prefer the Redis driver.'),
+      t('BullMQ بيستخدم في منصات كبيرة لمعالجة الـ media والإيميلات بملايين الـ jobs يومياً.', 'BullMQ powers large platforms processing media and emails at millions of jobs per day.'),
+    ],
+  },
 ];
 
 export default lessons;

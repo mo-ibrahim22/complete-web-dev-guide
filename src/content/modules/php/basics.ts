@@ -1856,6 +1856,348 @@ echo excerpt('ده نص طويل عن أحسن لابتوبات السنة دي 
       t('أنظمة الحجز والـ delivery بتحسب مواعيد التسليم بـ `+N weekdays` مع timezone المدينة.', 'Booking and delivery systems compute deadlines with `+N weekdays` in the city\'s timezone.'),
     ],
   },
+  // ─────────────────────────────────────────────── php-errors-exceptions
+  {
+    id: 'php-errors-exceptions',
+    title: t('include/require والـ Errors والـ Exceptions', 'include/require, Errors and Exceptions'),
+    summary: t(
+      'إزاي تقسم الكود على ملفات بـ `require_once`، الفرق بين الـ errors (warnings، notices) والـ exceptions، الـ hierarchy بتاعة `Throwable`، custom exceptions، و global handler يرجع JSON نضيف.',
+      'Splitting code across files with `require_once`, the difference between errors (warnings, notices) and exceptions, the `Throwable` hierarchy, custom exceptions, and a global handler returning clean JSON.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 18,
+    group: basics,
+    prerequisites: ['php-functions'],
+    objectives: [
+      t('تختار بين `include` و `require` و `_once`', 'Choose between `include`, `require` and the `_once` variants'),
+      t('تفهم الـ error levels وإعدادات `display_errors` و `log_errors`', 'Understand error levels and the `display_errors` / `log_errors` settings'),
+      t('تستخدم `try/catch/finally` و multi-catch و custom exceptions', 'Use `try/catch/finally`, multi-catch and custom exceptions'),
+      t('تعمل global exception handler لـ API', 'Build a global exception handler for an API'),
+    ],
+    sections: [
+      sec('include', t('include مقابل require', 'include vs require'), [
+        table(
+          [t('الأمر', 'Statement'), t('لو الملف مش موجود', 'If the file is missing'), t('بيتحمل كام مرة', 'Loaded how many times')],
+          ['`include`', t('warning ويكمل', 'Warning, continues'), t('كل مرة', 'Every time')],
+          ['`include_once`', t('warning ويكمل', 'Warning, continues'), t('مرة واحدة', 'Once')],
+          ['`require`', t('fatal error ويقف', 'Fatal error, stops'), t('كل مرة', 'Every time')],
+          ['`require_once`', t('fatal error ويقف', 'Fatal error, stops'), t('مرة واحدة', 'Once')],
+        ),
+        code('php', `
+          <?php
+          // config.php
+          return [
+              'db' => ['host' => '127.0.0.1', 'name' => 'shop'],
+              'debug' => false,
+          ];
+        `),
+        code('php', `
+          <?php
+          // index.php
+          declare(strict_types=1);
+
+          require_once __DIR__ . '/src/helpers.php';
+          $config = require __DIR__ . '/config.php';
+
+          echo $config['db']['name'], PHP_EOL;
+          include __DIR__ . '/partials/banner.php';   // optional view fragment
+        `, {
+          notes: [
+            [5, 'الـ helpers (functions) بـ `require_once` عشان تعريفها مرتين = fatal error.', 'Helpers (functions) via `require_once`, since redeclaring them is fatal.'],
+            [6, 'ملف بيعمل `return` قيمة — نفس طريقة ملفات الـ config في Laravel.', 'A file that `return`s a value — exactly how Laravel config files work.'],
+            [6, 'استخدم `__DIR__` دايما عشان الـ path مايعتمدش على الـ working directory.', 'Always use `__DIR__` so the path does not depend on the working directory.'],
+            [9, '`include` لحاجة اختيارية مش critical.', '`include` for something optional and non-critical.'],
+          ],
+          output: 'shop',
+        }),
+        info(
+          "في المشاريع الحديثة نادرا ما بتكتب `require` بإيدك للـ classes: Composer autoloader بيحمّل أي class أول ما تستخدمه (PSR-4). هنشوفه في [[php-composer-psr]].",
+          'In modern projects you rarely `require` classes by hand: the Composer autoloader loads any class on first use (PSR-4). See [[php-composer-psr]].',
+        ),
+        warn(
+          "عمرك ما تعمل `include $_GET['page'] . '.php'`. ده Local/Remote File Inclusion: الـ attacker يقرا `/etc/passwd` أو ينفذ كود. استخدم whitelist (`match`) للصفحات.",
+          "Never `include $_GET['page'] . '.php'`. That is Local/Remote File Inclusion: an attacker reads `/etc/passwd` or executes code. Use a whitelist (`match`) of pages.",
+        ),
+      ]),
+      sec('errors', t('الـ Errors التقليدية', 'Traditional errors'), [
+        p(
+          "PHP عندها نظامين بسبب التاريخ: **errors** قديمة (E_WARNING، E_NOTICE، E_DEPRECATED) بتطلع رسالة وتكمل، و **exceptions** بتوقف الـ flow لحد ما حد يعملها catch. من PHP 7 أغلب الـ fatal errors بقت `Error` exceptions تقدر تمسكها، ومن PHP 8 حاجات كتير اتحولت من warning لـ `TypeError` أو `ValueError`.",
+          'For historical reasons PHP has two systems: legacy **errors** (E_WARNING, E_NOTICE, E_DEPRECATED) that print a message and continue, and **exceptions** that stop the flow until caught. Since PHP 7 most fatal errors are catchable `Error` exceptions, and PHP 8 turned many warnings into `TypeError` or `ValueError`.',
+        ),
+        code('php', `
+          <?php
+          echo $undefinedVar;                 // Warning: Undefined variable (PHP 8)
+          $arr = [];
+          echo $arr['missing'];               // Warning: Undefined array key
+          echo intdiv(1, 0);                  // DivisionByZeroError (exception)
+        `, {
+          output: `
+            Warning: Undefined variable $undefinedVar in /app/x.php on line 2
+            Warning: Undefined array key "missing" in /app/x.php on line 4
+            PHP Fatal error:  Uncaught DivisionByZeroError: Division by zero
+          `,
+        }),
+        code('ini', `
+          ; development
+          error_reporting = E_ALL
+          display_errors = On
+
+          ; production
+          error_reporting = E_ALL
+          display_errors = Off
+          log_errors = On
+          error_log = /var/log/php/app-error.log
+        `, {
+          notes: [
+            [7, 'في production عمرك ما تعرض errors للمستخدم: بتكشف paths و queries.', 'Never display errors to users in production: they leak paths and queries.'],
+            [8, 'بس لازم تتسجل عشان تعرف إيه اللي بيحصل.', 'But they must be logged so you know what is happening.'],
+          ],
+        }),
+        code('php', `
+          <?php
+          // turn every warning/notice into an exception
+          set_error_handler(function (int $severity, string $message, string $file, int $line): bool {
+              if (!(error_reporting() & $severity)) {
+                  return false;               // respect @ and error_reporting
+              }
+              throw new ErrorException($message, 0, $severity, $file, $line);
+          });
+        `, {
+          notes: [[7, 'كده أي warning بقى exception — مفيش حاجة بتعدي بهدوء. Laravel و Symfony بيعملوا ده.', 'Now any warning becomes an exception — nothing slips by silently. Laravel and Symfony do this.']],
+        }),
+      ]),
+      sec('exceptions', t('الـ Exceptions', 'Exceptions'), [
+        diagram(`
+          classDiagram
+            class Throwable {
+              <<interface>>
+            }
+            Throwable <|.. Error
+            Throwable <|.. Exception
+            Error <|-- TypeError
+            Error <|-- ValueError
+            Error <|-- ArithmeticError
+            ArithmeticError <|-- DivisionByZeroError
+            Exception <|-- ErrorException
+            Exception <|-- RuntimeException
+            Exception <|-- LogicException
+            Exception <|-- JsonException
+            Exception <|-- PDOException
+            RuntimeException <|-- OrderException
+            LogicException <|-- InvalidArgumentException
+        `, t('شجرة الـ Throwable: `Error` لمشاكل الكود، و `Exception` للحالات المتوقعة', 'The Throwable tree: `Error` for programming bugs, `Exception` for expected conditions')),
+        code('php', `
+          <?php
+          declare(strict_types=1);
+
+          final class InsufficientStockException extends RuntimeException
+          {
+              public function __construct(
+                  public readonly string $sku,
+                  public readonly int $requested,
+                  public readonly int $available,
+              ) {
+                  parent::__construct("Only {$available} of {$sku} left, {$requested} requested");
+              }
+          }
+
+          function reserve(string $sku, int $qty, array &$stock): void
+          {
+              if ($qty <= 0) {
+                  throw new InvalidArgumentException('Quantity must be positive');
+              }
+              $available = $stock[$sku] ?? 0;
+              if ($qty > $available) {
+                  throw new InsufficientStockException($sku, $qty, $available);
+              }
+              $stock[$sku] -= $qty;
+          }
+
+          $stock = ['LAP-15' => 2];
+          try {
+              reserve('LAP-15', 5, $stock);
+          } catch (InsufficientStockException $e) {
+              echo "Sorry: {$e->getMessage()} (offer {$e->available})", PHP_EOL;
+          } catch (InvalidArgumentException | TypeError $e) {
+              echo 'Bad input: ', $e->getMessage(), PHP_EOL;
+          } finally {
+              echo 'Stock now: ', json_encode($stock), PHP_EOL;
+          }
+        `, {
+          notes: [
+            [4, 'custom exception بيحمل data مفيدة للي هيعمل catch — مش رسالة بس.', 'A custom exception carries useful data for the catcher — not just a message.'],
+            [18, '`InvalidArgumentException` لـ input غلط من الـ caller (LogicException).', '`InvalidArgumentException` for bad input from the caller (a LogicException).'],
+            [30, 'رتّب الـ catch من الأخص للأعم.', 'Order catch blocks from most specific to most general.'],
+            [32, 'multi-catch بـ `|` (7.1+).', 'Multi-catch with `|` (7.1+).'],
+            [34, '`finally` بيتنفذ في كل الحالات — مكان قفل الملفات أو الـ locks.', '`finally` runs in every case — the place to release files or locks.'],
+          ],
+          output: `
+            Sorry: Only 2 of LAP-15 left, 5 requested (offer 2)
+            Stock now: {"LAP-15":2}
+          `,
+        }),
+        code('php', `
+          <?php
+          try {
+              $data = json_decode('{bad json', true, flags: JSON_THROW_ON_ERROR);
+          } catch (JsonException $e) {
+              throw new RuntimeException('Invalid payload', previous: $e);
+          }
+        `, {
+          notes: [
+            [3, '`JSON_THROW_ON_ERROR` بيرمي بدل ما يرجع `null` بهدوء.', '`JSON_THROW_ON_ERROR` throws instead of silently returning `null`.'],
+            [5, '`previous` بيحافظ على السبب الأصلي (exception chaining) — مهم للـ logs.', '`previous` keeps the original cause (exception chaining) — vital for logs.'],
+          ],
+        }),
+      ]),
+      sec('global', t('Global handler لـ API', 'A global handler for an API'), [
+        code('php', `
+          <?php
+          // bootstrap.php
+          set_exception_handler(function (Throwable $e): void {
+              $status = match (true) {
+                  $e instanceof InvalidArgumentException => 400,
+                  $e instanceof DomainException => 422,
+                  default => 500,
+              };
+
+              error_log(sprintf('[%s] %s in %s:%d', $e::class, $e->getMessage(), $e->getFile(), $e->getLine()));
+
+              http_response_code($status);
+              header('Content-Type: application/json');
+              echo json_encode([
+                  'error' => $status === 500 ? 'Internal server error' : $e->getMessage(),
+              ]);
+          });
+        `, {
+          notes: [
+            [3, 'أي exception مش متمسك بيوصل هنا قبل ما الـ script يموت.', 'Any uncaught exception lands here before the script dies.'],
+            [10, 'بنسجل التفاصيل كلها في الـ log...', 'We log every detail...'],
+            [15, '...بس بنرجع للـ client رسالة عامة في الـ 500.', '...but return a generic message to the client on 500.'],
+          ],
+        }),
+        mistake(
+          "الـ catch الفاضي `catch (Exception $e) {}` — بيبلع المشكلة ومحدش هيعرف ليه الداتا غلط. لو مش هتعمل حاجة مفيدة، سيبها تطلع للـ global handler.",
+          'The empty `catch (Exception $e) {}` — it swallows the problem and nobody learns why data is wrong. If you cannot do something useful, let it bubble to the global handler.',
+        ),
+        mistake(
+          "استخدام الـ `@` operator (`@file_get_contents(...)`) لإخفاء warnings. بيخبي الأخطاء وبيبطّأ. اتشيك على القيمة الراجعة أو حوّل الـ errors لـ exceptions.",
+          'Using the `@` operator (`@file_get_contents(...)`) to hide warnings. It hides failures and is slow. Check the return value or convert errors to exceptions.',
+        ),
+        best(
+          "Exceptions للحالات الاستثنائية مش للـ flow العادي. اعمل hierarchy صغيرة للـ domain بتاعك (`OrderException` ← `InsufficientStockException`)، ارمي بدري، اعمل catch متأخر (في الـ boundary: controller أو global handler).",
+          'Exceptions are for exceptional cases, not normal flow. Build a small domain hierarchy (`OrderException` → `InsufficientStockException`), throw early, catch late (at the boundary: controller or global handler).',
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('الفرق الأساسي بين `include` و `require`؟', 'The key difference between `include` and `require`?'),
+        options: [
+          t('`require` أسرع', '`require` is faster'),
+          t('لو الملف مش موجود `require` بيوقف بـ fatal error و `include` بيدي warning', 'On a missing file `require` stops with a fatal error, `include` emits a warning'),
+          t('`include` بيحمل مرة واحدة', '`include` loads once'),
+          t('مفيش فرق', 'No difference'),
+        ],
+        answer: 1,
+        explanation: t('استخدم `require` لأي حاجة الـ app مايقدرش يشتغل من غيرها.', 'Use `require` for anything the app cannot run without.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('`TypeError` بيورث من مين؟', 'What does `TypeError` extend?'),
+        options: ['Exception', 'Error', 'RuntimeException', 'ErrorException'],
+        answer: 1,
+        explanation: t('`catch (Exception $e)` مش هيمسكه؛ محتاج `Error` أو `Throwable`.', '`catch (Exception $e)` will not catch it; you need `Error` or `Throwable`.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('`finally` بيتنفذ إمتى؟', 'When does `finally` run?'),
+        options: [t('لو مفيش exception بس', 'Only without an exception'), t('لو فيه exception بس', 'Only with an exception'), t('دايما', 'Always'), t('لو فيه return', 'Only with a return')],
+        answer: 2,
+        explanation: t('حتى لو الـ try عمل `return`.', 'Even if the try block returns.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('`display_errors` في production المفروض تبقى؟', 'What should `display_errors` be in production?'),
+        options: ['On', 'Off', 'stderr', t('مش فارقة', 'Irrelevant')],
+        answer: 1,
+        explanation: t('Off مع `log_errors = On`.', 'Off, with `log_errors = On`.'),
+        difficulty: 'beginner',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Safe JSON config loader', 'A safe JSON config loader'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('`loadConfig(string $path): array` بتقرا ملف JSON', '`loadConfig(string $path): array` reads a JSON file'),
+          t('ترمي `ConfigException` (custom) لو الملف مش موجود أو الـ JSON غلط أو ناقص key `db`', 'Throws a custom `ConfigException` if the file is missing, the JSON is invalid, or the `db` key is absent'),
+          t('تحافظ على الـ exception الأصلي كـ `previous`', 'Keeps the original exception as `previous`'),
+        ],
+        solution: {
+          lang: 'php',
+          code: `<?php
+declare(strict_types=1);
+
+final class ConfigException extends RuntimeException {}
+
+function loadConfig(string $path): array
+{
+    if (!is_file($path) || !is_readable($path)) {
+        throw new ConfigException("Config file not readable: {$path}");
+    }
+
+    try {
+        $data = json_decode(file_get_contents($path), true, 512, JSON_THROW_ON_ERROR);
+    } catch (JsonException $e) {
+        throw new ConfigException("Invalid JSON in {$path}", previous: $e);
+    }
+
+    if (!is_array($data) || !isset($data['db'])) {
+        throw new ConfigException("Missing 'db' section in {$path}");
+    }
+    return $data;
+}
+
+try {
+    $config = loadConfig(__DIR__ . '/config.json');
+} catch (ConfigException $e) {
+    error_log($e->getMessage() . ' <- ' . $e->getPrevious()?->getMessage());
+    exit(1);
+}`,
+        },
+        explanation: t(
+          'بنشيك الحالات المتوقعة قبل ما نقرا، وبنحوّل الـ `JsonException` الخاص بالمكتبة لـ exception بتاع الـ domain بتاعنا مع الحفاظ على السبب. اللي بينادي بيمسك نوع واحد بس.',
+          'We check expected conditions before reading and translate the library\'s `JsonException` into our domain exception while keeping the cause. The caller catches a single type.',
+        ),
+      },
+    ],
+    interview: [
+      {
+        q: t('إيه الفرق بين `Error` و `Exception` في PHP 7+؟', 'What is the difference between `Error` and `Exception` in PHP 7+?'),
+        a: t(
+          'الاتنين بيطبقوا `Throwable`. `Error` بيمثل مشاكل في الكود نفسه (TypeError، ArgumentCountError، DivisionByZeroError، استدعاء method مش موجودة) — غالبا bug لازم يتصلح. `Exception` للحالات المتوقعة اللي ممكن تتعالج (ملف مش موجود، DB واقعة، input غلط). `catch (Exception)` مابيمسكش `Error`؛ الـ global handler بيمسك `Throwable`.',
+          'Both implement `Throwable`. `Error` represents problems in the code itself (TypeError, ArgumentCountError, DivisionByZeroError, calling an undefined method) — usually a bug to fix. `Exception` is for expected, recoverable conditions (missing file, DB down, bad input). `catch (Exception)` does not catch `Error`; a global handler catches `Throwable`.',
+        ),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('API بيرجع أحيانا HTML بتاع PHP warning جوه الـ JSON. إيه السبب وإزاي تمنعه؟', 'An API sometimes returns a PHP warning\'s HTML inside its JSON. Why, and how do you prevent it?'),
+        a: t(
+          '`display_errors = On` في السيرفر، فأي warning (زي undefined array key) بيتطبع في الـ output قبل الـ JSON. الحل: `display_errors = Off` و `log_errors = On` في production، وتحويل الـ warnings لـ exceptions بـ `set_error_handler` عشان الـ global handler يرجع JSON error سليم، وتصليح الـ warning نفسه.',
+          '`display_errors = On` on the server, so any warning (e.g. an undefined array key) is printed into the output before the JSON. Fix: `display_errors = Off` and `log_errors = On` in production, convert warnings to exceptions with `set_error_handler` so the global handler returns proper JSON errors, and fix the warning itself.',
+        ),
+        level: 'mid',
+        kind: 'debugging',
+      },
+    ],
+    related: ['php-functions', 'php-composer-psr', 'php-rest-api'],
+    realWorld: [
+      t('Laravel بيحول كل الـ errors لـ exceptions ويوديها لـ `Handler` واحد بيرجع JSON أو صفحة حسب الـ request.', 'Laravel converts all errors to exceptions and routes them to a single handler that returns JSON or a page depending on the request.'),
+      t('Sentry و Bugsnag بيتوصلوا بـ `set_exception_handler` عشان يجمعوا الـ exceptions مع الـ stack traces.', 'Sentry and Bugsnag hook `set_exception_handler` to collect exceptions with stack traces.'),
+    ],
+  },
 ];
 
 export default lessons;

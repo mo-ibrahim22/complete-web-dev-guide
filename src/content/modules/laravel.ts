@@ -15,6 +15,7 @@ import deployment from './laravel/deployment';
 import projectAuthApi from './laravel/project-auth-api';
 import projectEcommerce from './laravel/project-ecommerce';
 import projectBlogApi from './laravel/project-blog-api';
+import projectRolesPermissions from './laravel/project-roles-permissions';
 
 const mod: ModuleContent = {
   id: 'laravel',
@@ -35,6 +36,7 @@ const mod: ModuleContent = {
     ...projectAuthApi,
     ...projectEcommerce,
     ...projectBlogApi,
+    ...projectRolesPermissions,
   ],
 };
 export default mod;

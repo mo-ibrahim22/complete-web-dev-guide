@@ -842,5 +842,225 @@ update deps and fix navbar and add dark mode ->
       t('مشاريع زي Vite و Electron بتولّد الـ changelogs بتاعتها من الـ commits.', 'Projects like Vite and Electron generate their changelogs from commits.'),
     ],
   },
+  {
+    id: 'git-gitignore-useful-commands',
+    title: t('الـ .gitignore وأوامر مفيدة', '.gitignore and Useful Commands'),
+    summary: t(
+      'إزاي الـ .gitignore شغال (patterns، negation، ملفات اتعملها track قبل كده)، وصندوق أدوات يومي: stash، reflog، bisect، blame، cherry-pick، restore، worktree و aliases.',
+      'How .gitignore works (patterns, negation, already-tracked files), plus a daily toolbox: stash, reflog, bisect, blame, cherry-pick, restore, worktree and aliases.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 20,
+    prerequisites: ['git-basics-commits', 'git-branches'],
+    objectives: [
+      t('تكتب .gitignore صح وتعرف تشيل ملف اتعمله track بالغلط', 'Write a correct .gitignore and untrack a file added by mistake'),
+      t('تستخدم stash عشان تبدّل context بسرعة', 'Use stash to switch context quickly'),
+      t('ترجّع commits "ضايعة" بالـ reflog', 'Recover "lost" commits with the reflog'),
+      t('تلاقي الـ commit اللي دخّل bug بـ bisect', 'Find the commit that introduced a bug with bisect'),
+    ],
+    sections: [
+      sec('gitignore', t('الـ .gitignore', '.gitignore'), [
+        p(
+          "الـ `.gitignore` بيقول لـ Git يتجاهل ملفات **untracked** معينة: dependencies (`node_modules`)، build output، ملفات الـ env والـ secrets، ملفات الـ OS والـ editor. خلي بالك: **مابيأثرش على ملفات Git بيعملها track خلاص**. لو عملت commit لـ `.env` وبعدين ضفته للـ .gitignore، هيفضل متتبَّع.",
+          '`.gitignore` tells Git to ignore certain **untracked** files: dependencies (`node_modules`), build output, env and secret files, OS and editor files. Careful: **it has no effect on files Git already tracks**. If you committed `.env` and then add it to .gitignore, it stays tracked.',
+        ),
+        code('bash', `
+          # .gitignore
+          node_modules/          # trailing slash: directories only
+          dist/
+          *.log                  # any .log file at any depth
+          .env
+          .env.*
+          !.env.example          # negation: DO track the example
+          /coverage              # leading slash: only at repo root
+          **/tmp/                # tmp dirs at any depth
+          .DS_Store
+          .idea/
+        `, {
+          notes: [
+            ['7', 'الـ `!` بيرجّع ملف اتجاهل بـ pattern قبله. بس مابيقدرش يرجّع ملف جوه folder متجاهل كله.', '`!` re-includes a file ignored by an earlier pattern. It cannot re-include a file inside a fully ignored directory.'],
+            ['8', 'من غير `/` في الأول، `coverage` هيتطابق في أي مستوى.', 'Without the leading `/`, `coverage` would match at any depth.'],
+          ],
+        }),
+        code('bash', `
+          # Stop tracking a file but keep it on disk
+          git rm --cached .env
+          echo ".env" >> .gitignore
+          git commit -m "chore: stop tracking .env"
+
+          # Why is this file ignored?
+          git check-ignore -v dist/app.js
+          # .gitignore:2:dist/    dist/app.js
+
+          # Personal ignores (not shared with the team)
+          git config --global core.excludesFile ~/.gitignore_global
+        `),
+        warn(
+          '`git rm --cached` بيشيل الملف من الـ commits **الجاية** بس. لو كان فيه secret، هو لسه في الـ history — غيّر الـ secret فورًا.',
+          '`git rm --cached` removes the file from **future** commits only. If it held a secret, it is still in history — rotate the secret now.',
+        ),
+        tip(
+          'ابدأ من templates جاهزة (github/gitignore) وحط الحاجات الخاصة بجهازك (`.DS_Store`، `.idea`) في الـ global ignore بدل ما تلوّث ملف المشروع.',
+          'Start from ready templates (github/gitignore) and put machine-specific entries (`.DS_Store`, `.idea`) in your global ignore instead of polluting the project file.',
+        ),
+      ]),
+      sec('stash', t('Stash: حط الشغل على جنب', 'Stash: set work aside'), [
+        p(
+          "انت في نص feature وجالك bug عاجل. مش عايز تعمل commit لشغل نص-نص. الـ `stash` بياخد تعديلاتك ويحطها في stack ويرجّع الـ working directory نضيف.",
+          'You are mid-feature and an urgent bug arrives. You do not want to commit half-done work. `stash` takes your changes, pushes them onto a stack, and leaves the working directory clean.',
+        ),
+        code('bash', `
+          git stash push -u -m "coupon form WIP"   # -u: include untracked files
+          git switch main && git switch -c fix/urgent
+          # ... fix, commit, push ...
+          git switch feature/coupons
+          git stash list
+          # stash@{0}: On feature/coupons: coupon form WIP
+          git stash pop                           # apply + drop (keeps it if conflict)
+        `, {
+          notes: [['1', 'من غير `-u` الملفات الجديدة (untracked) مش بتتعمل stash.', 'Without `-u`, new (untracked) files are not stashed.']],
+        }),
+        tip(
+          'البديل الحديث للـ stash لما تشتغل على حاجتين مع بعض: `git worktree add ../hotfix main` — folder تاني بـ branch تاني من نفس الـ repo.',
+          'A modern alternative when juggling two tasks: `git worktree add ../hotfix main` — a second folder with another branch from the same repo.',
+        ),
+      ]),
+      sec('rescue', t('أدوات الإنقاذ والتحقيق', 'Rescue and investigation tools'), [
+        h('reflog: شبكة الأمان', 'reflog: the safety net'),
+        p(
+          "عملت `reset --hard` غلط؟ مسحت branch؟ الـ commits غالبًا **لسه موجودة**. الـ reflog بيسجل كل مكان HEAD راحله محليًا (افتراضيًا 90 يوم). لاقي الـ hash ورجّعه.",
+          'Ran a wrong `reset --hard`? Deleted a branch? The commits are most likely **still there**. The reflog records every place HEAD has been locally (90 days by default). Find the hash and bring it back.',
+        ),
+        code('bash', `
+          git reset --hard HEAD~3          # oops
+          git reflog
+          # a1b2c3d HEAD@{0}: reset: moving to HEAD~3
+          # 9f8e7d6 HEAD@{1}: commit: feat: coupon validation
+          git reset --hard 9f8e7d6         # back to before the mistake
+          git branch rescued 9f8e7d6       # or keep it on a new branch
+        `),
+        h('bisect: binary search على الـ history', 'bisect: binary search over history'),
+        code('bash', `
+          git bisect start
+          git bisect bad                   # current commit is broken
+          git bisect good v2.2.0           # this release worked
+          # Git checks out the middle commit; test it, then:
+          git bisect good    # or: git bisect bad
+          # ... ~log2(N) steps later:
+          # 4e5f6a7 is the first bad commit
+          git bisect reset
+
+          # Fully automatic with a test script (exit 0 = good)
+          git bisect run npm test -- cart.spec.ts
+        `, {
+          notes: [['12', '1000 commit = حوالي 10 خطوات بس.', '1000 commits = only about 10 steps.']],
+        }),
+        h('أوامر يومية تانية', 'Other daily commands'),
+        table(
+          [t('الأمر', 'Command'), t('بيعمل إيه', 'What it does')],
+          ['`git restore file`', t('يلغي تعديلات الـ working directory', 'Discard working-directory changes')],
+          ['`git restore --staged file`', t('يشيل من الـ staging من غير ما يلمس التعديل', 'Unstage without touching the change')],
+          ['`git commit --amend`', t('يعدّل آخر commit (قبل الـ push بس)', 'Edit the last commit (before pushing only)')],
+          ['`git revert <sha>`', t('commit جديد بيعكس commit قديم — آمن على main', 'A new commit undoing an old one — safe on main')],
+          ['`git cherry-pick <sha>`', t('ينسخ commit لـ branch تاني', 'Copy one commit onto another branch')],
+          ['`git blame -w -C file`', t('مين غيّر كل سطر (متجاهل المسافات والنقل)', 'Who changed each line (ignoring whitespace and moves)')],
+          ['`git log -S "fnName"`', t('الـ commits اللي ضافت/شالت النص ده', 'Commits that added/removed this text')],
+          ['`git log --oneline --graph --all`', t('شكل الـ history', 'Visual history')],
+          ['`git switch -`', t('يرجع للـ branch اللي قبله', 'Back to the previous branch')],
+          ['`git clean -fdn`', t('يعرض الملفات untracked اللي هتتمسح (`-n` dry run)', 'Preview untracked files to delete (`-n` dry run)')],
+        ),
+        code('bash', `
+          # Aliases save keystrokes
+          git config --global alias.st "status -sb"
+          git config --global alias.lg "log --oneline --graph --decorate --all"
+          git config --global alias.undo "reset --soft HEAD~1"
+        `),
+        mistake(
+          '`git clean -fd` من غير `-n` الأول. ده بيمسح ملفات untracked نهائيًا — مش في reflog ولا stash.',
+          '`git clean -fd` without `-n` first. It deletes untracked files permanently — they are not in the reflog or stash.',
+        ),
+        best(
+          'على branch مشترك استخدم `revert`؛ على branch محلي لسه ما اتعملوش push استخدم `reset` أو interactive rebase براحتك.',
+          'On a shared branch use `revert`; on a local unpushed branch feel free to use `reset` or interactive rebase.',
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('ضفت `config.json` للـ .gitignore بس لسه بيظهر في `git status` كـ modified. ليه؟', 'You added `config.json` to .gitignore but it still shows as modified. Why?'),
+        options: [t('الـ pattern غلط', 'The pattern is wrong'), t('الملف متتبَّع خلاص؛ لازم `git rm --cached`', 'The file is already tracked; you need `git rm --cached`'), t('محتاج restart', 'Needs a restart'), t('الـ .gitignore لازم commit الأول', '.gitignore must be committed first')],
+        answer: 1,
+        explanation: t('الـ ignore بيأثر على الـ untracked بس.', 'Ignore rules affect untracked files only.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('عملت `reset --hard` ومسحت 3 commits مش متعمل لهم push. ترجعهم إزاي؟', 'You ran `reset --hard` and lost 3 unpushed commits. How do you recover them?'),
+        options: [t('مستحيل', 'Impossible'), t('`git reflog` ثم `git reset --hard <sha>`', '`git reflog` then `git reset --hard <sha>`'), t('`git stash pop`', '`git stash pop`'), t('`git revert`', '`git revert`')],
+        answer: 1,
+        explanation: t('الـ commits لسه في الـ object database والـ reflog بيوريك الـ hash.', 'The commits remain in the object database and the reflog shows the hash.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('`git bisect` على 1024 commit محتاج تقريبًا كام خطوة؟', 'How many steps does `git bisect` need for about 1024 commits?'),
+        options: ['1024', '512', '10', '32'],
+        answer: 2,
+        explanation: t('log2(1024) = 10.', 'log2(1024) = 10.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('نظّف repo فيه `.env` و `node_modules`', 'Clean a repo that tracked `.env` and `node_modules`'),
+        difficulty: 'beginner',
+        requirements: [
+          t('وقّف تتبع `.env` و `node_modules/` من غير ما تمسحهم من الجهاز.', 'Stop tracking `.env` and `node_modules/` without deleting them locally.'),
+          t('ضيف `.env.example` متتبَّع.', 'Add a tracked `.env.example`.'),
+        ],
+        hints: [t('`git rm -r --cached` للـ folder.', '`git rm -r --cached` for the folder.')],
+        expected: t('`git status` نضيف و `git check-ignore -v .env` بيوري القاعدة.', '`git status` is clean and `git check-ignore -v .env` shows the rule.'),
+        solution: { lang: 'bash', code: `printf "node_modules/\\n.env\\n.env.*\\n!.env.example\\n" >> .gitignore
+git rm -r --cached node_modules .env
+cp .env .env.example     # then blank out the secret values by hand
+git add .gitignore .env.example
+git commit -m "chore: stop tracking node_modules and .env"
+git check-ignore -v .env
+# Then rotate every secret that was in .env — it is still in history.` },
+        explanation: t('ترتيب القواعد مهم: `!.env.example` بعد `.env.*` عشان يرجّعه.', 'Rule order matters: `!.env.example` must come after `.env.*` to re-include it.'),
+      },
+      {
+        title: t('لاقي الـ commit اللي كسر الـ tests', 'Find the commit that broke the tests'),
+        difficulty: 'intermediate',
+        requirements: [t('الـ tests كانت شغالة في `v1.0` ودلوقتي فاشلة بعد 200 commit. استخدم bisect أوتوماتيك.', 'Tests passed at `v1.0` and fail now, 200 commits later. Use automated bisect.')],
+        hints: [t('`git bisect run` بيعتبر exit code 0 = good و 1–127 (ماعدا 125) = bad.', '`git bisect run` treats exit 0 = good and 1–127 (except 125) = bad.')],
+        expected: t('Git يطبع "X is the first bad commit" بعد حوالي 8 خطوات.', 'Git prints "X is the first bad commit" after about 8 steps.'),
+        solution: { lang: 'bash', code: `git bisect start HEAD v1.0
+git bisect run npm test
+# ...
+# 4e5f6a7 is the first bad commit
+git show 4e5f6a7
+git bisect reset` },
+        explanation: t('`git bisect start <bad> <good>` اختصار للخطوات. exit code 125 معناه "skip" للـ commits اللي مابتعملش build.', '`git bisect start <bad> <good>` is a shortcut. Exit code 125 means "skip" for commits that do not build.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('إيه الفرق بين `reset` و `revert` و `restore`؟', 'What is the difference between `reset`, `revert` and `restore`?'),
+        a: t('`restore` بيشتغل على الملفات (working directory أو staging). `reset` بيحرك الـ branch لـ commit تاني (بيعيد كتابة الـ history — محلي بس). `revert` بيعمل commit جديد عكس commit قديم — آمن على branches مشتركة.', '`restore` works on files (working directory or staging). `reset` moves the branch to another commit (rewrites history — local only). `revert` creates a new commit inverting an old one — safe on shared branches.'),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('bug ظهر في production ومش عارف إمتى دخل. تعمل إيه بـ Git؟', 'A production bug appeared and you do not know when it was introduced. What do you do with Git?'),
+        a: t('أكتب test أو script بيكشف الـ bug، وبعدين `git bisect run` بين آخر release سليم والـ HEAD. لما ألاقي الـ commit، `git show` و `git log -S` يوضحوا السبب، وأصلّح بـ commit جديد (أو `revert` لو لازم سرعة).', 'Write a test or script that detects the bug, then `git bisect run` between the last good release and HEAD. Once found, `git show` and `git log -S` explain the cause; fix with a new commit (or `revert` if speed matters).'),
+        level: 'mid',
+        kind: 'debugging',
+      },
+    ],
+    related: ['git-basics-commits', 'git-branches', 'git-merge-rebase', 'git-workflows-collaboration'],
+    realWorld: [
+      t('GitHub secret scanning بيلاقي آلاف الـ keys المتسربة يوميًا من ملفات `.env` اتعمل لها commit.', 'GitHub secret scanning finds thousands of leaked keys daily from committed `.env` files.'),
+      t('`git bisect` هو الطريقة الرسمية اللي Linux kernel developers بيلاقوا بيها الـ regressions.', '`git bisect` is how Linux kernel developers routinely track down regressions.'),
+    ],
+  },
 ];
 export default lessons;

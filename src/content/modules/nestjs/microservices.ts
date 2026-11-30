@@ -288,6 +288,294 @@ get(@Param('id', ParseIntPipe) id: number) {
       t('Nest monorepo (`nest g app`) بيخلي الـ gateway والـ services في repo واحد بـ libs مشتركة.', 'A Nest monorepo (`nest g app`) keeps the gateway and services in one repo with shared libs.'),
     ],
   },
+  // ───────────────────────────────────────────────────────────── 2. Transports & reliability
+  {
+    id: 'nestjs-microservices-transports',
+    title: t('الـ Transports: Redis و RabbitMQ و Kafka و gRPC + الأخطاء والـ Acks', 'Transports: Redis, RabbitMQ, Kafka, gRPC + Errors and Acks'),
+    summary: t(
+      'مقارنة عملية للـ transports في Nest، الـ manual acknowledgements في RabbitMQ، الـ `RpcException` و exception filters للـ RPC، والـ retries والـ timeouts.',
+      'A practical comparison of Nest transports, manual acknowledgements in RabbitMQ, `RpcException` and RPC exception filters, plus retries and timeouts.',
+    ),
+    difficulty: 'advanced',
+    minutes: 25,
+    group: G,
+    prerequisites: ['nestjs-microservices-intro'],
+    objectives: [
+      t('تختار الـ transport المناسب (TCP/Redis/RMQ/Kafka/gRPC) حسب الضمانات المطلوبة', 'Pick the right transport (TCP/Redis/RMQ/Kafka/gRPC) by required guarantees'),
+      t('تعمل manual ack و nack في RabbitMQ', 'Implement manual ack and nack in RabbitMQ'),
+      t('تتعامل مع الأخطاء بـ `RpcException` وتحوّلها لـ HTTP في الـ gateway', 'Handle errors with `RpcException` and map them to HTTP in the gateway'),
+      t('تطبّق retries و timeouts و idempotency', 'Apply retries, timeouts and idempotency'),
+    ],
+    sections: [
+      sec('compare', t('مقارنة الـ Transports', 'Comparing transports'), [
+        table(
+          ['Transport', t('الـ Delivery', 'Delivery'), t('الـ Persistence', 'Persistence'), t('مناسب لـ', 'Good for'), t('ملاحظات', 'Notes')],
+          ['TCP', t('مباشر، مفيش broker', 'Direct, no broker'), t('لأ', 'No'), t('request-response داخلي بسيط', 'Simple internal request-response'), t('لو الـ service واقعة الـ message ضاعت', 'If the service is down the message is lost')],
+          ['Redis (pub/sub)', 'at-most-once', t('لأ', 'No'), t('events خفيفة، notifications', 'Lightweight events, notifications'), t('مفيش subscriber = مفيش استلام', 'No subscriber = no delivery')],
+          ['RabbitMQ', t('at-least-once مع manual ack', 'At-least-once with manual ack'), t('أيوه (durable queues)', 'Yes (durable queues)'), t('commands و work queues', 'Commands and work queues'), t('routing مرن، DLX', 'Flexible routing, DLX')],
+          ['Kafka', t('at-least-once، ترتيب جوه الـ partition', 'At-least-once, ordered per partition'), t('أيوه (log بيتعاد)', 'Yes (replayable log)'), t('event streaming، analytics، event sourcing', 'Event streaming, analytics, event sourcing'), t('consumer groups، replay', 'Consumer groups, replay')],
+          ['gRPC', t('request-response و streaming', 'Request-response and streaming'), t('لأ', 'No'), t('APIs داخلية typed وسريعة', 'Fast typed internal APIs'), t('عقد بـ `.proto`، HTTP/2', '`.proto` contract, HTTP/2')],
+          ['NATS', t('at-most-once (JetStream: at-least-once)', 'At-most-once (JetStream: at-least-once)'), t('اختياري', 'Optional'), t('latency قليلة جداً', 'Very low latency'), t('queue groups', 'Queue groups')],
+        ),
+        tip(
+          "لو مش متأكد: RabbitMQ للـ commands اللي لازم تتنفذ، Kafka لو محتاج replay وتاريخ للأحداث، gRPC للـ sync calls الداخلية الـ typed.",
+          "If unsure: RabbitMQ for commands that must execute, Kafka when you need replay and event history, gRPC for typed internal synchronous calls.",
+        ),
+      ]),
+      sec('rmq', t('RabbitMQ مع Manual Acknowledgement', 'RabbitMQ with manual acknowledgement'), [
+        p(
+          "بالـ default الـ RMQ transport بيعمل **auto-ack**: أول ما الـ message توصل، RabbitMQ بيمسحها. لو الـ handler وقع في النص، الـ message ضاعت. الحل `noAck: false` وتعمل ack بإيدك بعد ما الشغل يخلص فعلاً.",
+          "By default the RMQ transport **auto-acks**: as soon as a message arrives RabbitMQ deletes it. If the handler crashes halfway, the message is lost. The fix is `noAck: false` and acking manually once the work has truly completed.",
+        ),
+        code('typescript', `
+          // billing-service/main.ts
+          const app = await NestFactory.createMicroservice<MicroserviceOptions>(AppModule, {
+            transport: Transport.RMQ,
+            options: {
+              urls: [process.env.RABBITMQ_URL!],
+              queue: 'billing',
+              queueOptions: { durable: true, arguments: { 'x-dead-letter-exchange': 'billing.dlx' } },
+              noAck: false,
+              prefetchCount: 10,
+            },
+          });
+
+          // billing.controller.ts
+          @EventPattern('order.placed')
+          async charge(@Payload() evt: OrderPlaced, @Ctx() ctx: RmqContext) {
+            const channel = ctx.getChannelRef();
+            const msg = ctx.getMessage();
+            try {
+              await this.billing.chargeOnce(evt.orderId, evt.total); // idempotent
+              channel.ack(msg);
+            } catch (e) {
+              const retriable = e instanceof PaymentGatewayTimeout;
+              channel.nack(msg, false, false); // -> DLX (retry queue with TTL or parking lot)
+              this.logger.error({ orderId: evt.orderId, retriable, err: e }, 'charge failed');
+            }
+          }
+        `, {
+          notes: [
+            [7, 'الـ DLX بيستقبل الـ messages اللي اتعملها nack من غير requeue.', 'The DLX receives messages nacked without requeue.'],
+            [9, '`prefetchCount` بيحدد كام message غير مـ ack ممكن الـ consumer يمسكهم — backpressure.', '`prefetchCount` caps unacked messages a consumer holds — backpressure.'],
+            [20, 'الـ ack بعد ما الشغل يخلص: لو الـ process مات قبله، RabbitMQ بيعيد الـ message لـ consumer تاني.', 'Ack after the work: if the process dies first, RabbitMQ redelivers to another consumer.'],
+            [23, '`nack(msg, false, true)` كان هيعمل requeue فوراً = loop لا نهائي لو الخطأ دايم. خليه يروح DLX.', '`nack(msg, false, true)` would requeue immediately = infinite loop on permanent errors. Route to the DLX instead.'],
+          ],
+        }),
+        warn(
+          "at-least-once معناها إن نفس الـ message ممكن توصل مرتين. لازم الـ handler يبقى **idempotent**: مثلاً جدول `processed_messages(message_id PRIMARY KEY)` أو unique constraint على `(order_id)` في جدول الـ charges.",
+          "At-least-once means the same message may arrive twice. The handler must be **idempotent**: e.g. a `processed_messages(message_id PRIMARY KEY)` table or a unique constraint on `(order_id)` in the charges table.",
+        ),
+      ]),
+      sec('kafka-grpc', t('Kafka و gRPC باختصار', 'Kafka and gRPC in brief'), [
+        code('typescript', `
+          // Kafka consumer
+          app.connectMicroservice<MicroserviceOptions>({
+            transport: Transport.KAFKA,
+            options: {
+              client: { clientId: 'analytics', brokers: ['kafka:9092'] },
+              consumer: { groupId: 'analytics-consumer' },
+            },
+          });
+
+          @EventPattern('orders.events')
+          handle(@Payload() evt: OrderEvent, @Ctx() ctx: KafkaContext) {
+            const { offset } = ctx.getMessage();
+            const partition = ctx.getPartition();
+            return this.projector.apply(evt, { partition, offset });
+          }
+        `, {
+          title: t('Kafka', 'Kafka'),
+          notes: [[6, 'كل الـ instances اللي ليها نفس الـ `groupId` بيتقسموا الـ partitions بينهم.', 'All instances sharing a `groupId` split the partitions between them.']],
+        }),
+        code('typescript', `
+          // proto/inventory.proto
+          // service InventoryService { rpc Reserve (ReserveRequest) returns (ReserveReply); }
+
+          app.connectMicroservice<MicroserviceOptions>({
+            transport: Transport.GRPC,
+            options: { package: 'inventory', protoPath: join(__dirname, '../proto/inventory.proto'), url: '0.0.0.0:5000' },
+          });
+
+          @Controller()
+          export class InventoryGrpcController {
+            @GrpcMethod('InventoryService', 'Reserve')
+            reserve(req: { sku: string; qty: number }): Promise<{ ok: boolean; left: number }> {
+              return this.inventory.reserve(req.sku, req.qty);
+            }
+          }
+        `, {
+          title: t('gRPC', 'gRPC'),
+          notes: [[11, '`@GrpcMethod` بيربط الـ method بـ rpc في الـ `.proto`؛ الـ types لازم تطابق العقد.', '`@GrpcMethod` binds to an rpc in the `.proto`; types must match the contract.']],
+        }),
+      ]),
+      sec('errors', t('الأخطاء: RpcException والـ Filters', 'Errors: RpcException and filters'), [
+        p(
+          "جوه الـ microservice، `HttpException` ملهاش معنى (مفيش HTTP). ارمي `RpcException` بـ payload منظم، وفي الـ gateway حوّله لـ HTTP status مناسب.",
+          "Inside a microservice `HttpException` is meaningless (there is no HTTP). Throw `RpcException` with a structured payload, and map it to an HTTP status in the gateway.",
+        ),
+        code('typescript', `
+          // orders-service
+          throw new RpcException({ code: 'ORDER_NOT_FOUND', status: 404, message: \`Order \${id} not found\` });
+
+          // api-gateway: map RPC errors to HTTP
+          @Get(':id')
+          get(@Param('id', ParseIntPipe) id: number) {
+            return this.orders.send({ cmd: 'get_order' }, { id }).pipe(
+              timeout(3000),
+              catchError((err) => {
+                if (err instanceof TimeoutError) return throwError(() => new GatewayTimeoutException());
+                const status = typeof err?.status === 'number' ? err.status : 502;
+                return throwError(() => new HttpException({ code: err?.code ?? 'UPSTREAM_ERROR', message: err?.message }, status));
+              }),
+            );
+          }
+        `, {
+          notes: [
+            [2, 'الـ object ده هو اللي بيوصل للـ client كـ error (من غير stack trace).', 'This object is what reaches the client as the error (no stack trace).'],
+            [11, 'الـ gateway هو اللي بيقرر الـ HTTP status — الـ service مش لازم تعرف HTTP.', 'The gateway decides the HTTP status — the service need not know HTTP.'],
+          ],
+          output: `GET /orders/999 -> 404 {"code":"ORDER_NOT_FOUND","message":"Order 999 not found"}`,
+        }),
+        code('typescript', `
+          @Catch()
+          export class AllRpcExceptionsFilter extends BaseRpcExceptionFilter {
+            private readonly logger = new Logger('RPC');
+            catch(exception: unknown, host: ArgumentsHost) {
+              this.logger.error(exception);
+              if (exception instanceof RpcException) return super.catch(exception, host);
+              return super.catch(new RpcException({ code: 'INTERNAL', status: 500 }), host);
+            }
+          }
+        `, {
+          title: t('Filter عام للـ RPC', 'A catch-all RPC filter'),
+          notes: [[7, 'بيمنع تسريب تفاصيل الأخطاء الداخلية (SQL errors مثلاً) للـ services التانية.', 'Prevents leaking internal error details (e.g. SQL errors) to other services.']],
+        }),
+      ]),
+      sec('retries', t('Retries و Timeouts و Circuit Breaker', 'Retries, timeouts and circuit breakers'), [
+        ol(
+          ["**Timeout دايماً** على أي `send()` — من غيره الـ requests بتتراكم والـ memory بتزيد.", "**Always set a timeout** on every `send()` — otherwise requests pile up and memory grows."],
+          ["**Retry بس للأخطاء المؤقتة** (timeout، connection refused) وبـ exponential backoff + jitter، ومش أكتر من 2–3 مرات.", "**Retry only transient errors** (timeout, connection refused) with exponential backoff + jitter, at most 2–3 times."],
+          ["**Retry بس للعمليات الـ idempotent** أو اللي معاها idempotency key.", "**Retry only idempotent operations** or those carrying an idempotency key."],
+          ["**Circuit breaker** (مثلاً `opossum`) يقفل الـ calls لـ service بايظة لفترة بدل ما تغرقها.", "**Circuit breaker** (e.g. `opossum`) stops calls to a failing service for a while instead of hammering it."],
+        ),
+        code('typescript', `
+          import { retry, timer, timeout } from 'rxjs';
+
+          getPrice(sku: string) {
+            return this.pricing.send('price.get', { sku }).pipe(
+              timeout(1500),
+              retry({
+                count: 2,
+                delay: (err, attempt) => {
+                  if (!(err instanceof TimeoutError)) throw err;          // do not retry business errors
+                  return timer(2 ** attempt * 100 + Math.random() * 100); // backoff + jitter
+                },
+              }),
+            );
+          }
+        `, {
+          notes: [[9, 'رمي الخطأ جوه `delay` بيوقف الـ retry ويوصّله للـ subscriber.', 'Throwing inside `delay` stops retrying and propagates the error.']],
+        }),
+        mistake(
+          "الـ retries في كل طبقة (gateway 3 × service 3 × DB 3 = 27 محاولة) — ده **retry storm** بيوقع النظام كله وقت الأزمة. حط الـ retry في طبقة واحدة.",
+          "Retries at every layer (gateway 3 × service 3 × DB 3 = 27 attempts) — a **retry storm** that takes the whole system down during an incident. Retry in one layer only.",
+        ),
+        best(
+          "ابعت `correlationId` في كل message (مثلاً في الـ payload أو الـ headers) واطبعه في الـ logs، أو استخدم OpenTelemetry عشان تتبع الـ request عبر كل الـ services.",
+          "Pass a `correlationId` in every message (payload or headers) and log it, or use OpenTelemetry to trace a request across all services.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('في RabbitMQ بـ `noAck: false`، إيه اللي بيحصل لو الـ consumer مات قبل `ack`؟', 'With RabbitMQ `noAck: false`, what happens if the consumer dies before `ack`?'),
+        options: [t('الـ message بتضيع', 'The message is lost'), t('بتتبعت لـ consumer تاني', 'It is redelivered to another consumer'), t('بتروح DLX فوراً', 'It goes to the DLX immediately'), t('Nest بيعمل ack لوحده', 'Nest acks automatically')],
+        answer: 1,
+        explanation: t('الـ unacked messages بترجع للـ queue لما الـ channel يتقفل.', 'Unacked messages return to the queue when the channel closes.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('أنهي transport مناسب لـ replay للأحداث القديمة؟', 'Which transport supports replaying old events?'),
+        options: ['TCP', 'Redis pub/sub', 'Kafka', 'gRPC'],
+        answer: 2,
+        explanation: t('Kafka log بيتخزن وتقدر ترجع لـ offset قديم.', 'Kafka stores a log and you can rewind to an old offset.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('ترمي إيه جوه microservice handler عشان ترجع error منظم؟', 'What do you throw inside a microservice handler to return a structured error?'),
+        options: ['HttpException', 'RpcException', 'WsException', 'Error'],
+        answer: 1,
+        explanation: t('`RpcException` بيتعمله serialize ويوصل للـ caller.', '`RpcException` is serialised and delivered to the caller.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('إمتى الـ retry خطر؟', 'When is retrying dangerous?'),
+        options: [t('على timeout لـ GET', 'On a GET timeout'), t('على عملية مش idempotent زي charge من غير key', 'On a non-idempotent operation like a charge without a key'), t('على connection refused', 'On connection refused'), t('أبداً', 'Never')],
+        answer: 1,
+        explanation: t('ممكن تخصم من العميل مرتين.', 'You could charge the customer twice.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Consumer idempotent لـ RabbitMQ', 'Idempotent RabbitMQ consumer'),
+        difficulty: 'advanced',
+        requirements: [
+          t('`@EventPattern(\"order.placed\")` بـ manual ack', '`@EventPattern(\"order.placed\")` with manual ack'),
+          t('لو نفس الـ `messageId` وصل مرتين يتعمل ack من غير تنفيذ', 'If the same `messageId` arrives twice, ack without re-executing'),
+          t('الأخطاء تروح DLX', 'Failures go to the DLX'),
+        ],
+        solution: {
+          lang: 'typescript',
+          code: `@EventPattern('order.placed')
+async onPlaced(@Payload() evt: { messageId: string; orderId: number }, @Ctx() ctx: RmqContext) {
+  const ch = ctx.getChannelRef(); const msg = ctx.getMessage();
+  try {
+    await this.dataSource.transaction(async (em) => {
+      const inserted = await em.createQueryBuilder().insert().into('processed_messages')
+        .values({ id: evt.messageId }).orIgnore().execute();
+      if (!inserted.identifiers.length) return;       // duplicate -> skip
+      await em.getRepository(Invoice).insert({ orderId: evt.orderId });
+    });
+    ch.ack(msg);
+  } catch (e) {
+    ch.nack(msg, false, false);                       // dead-letter
+  }
+}`,
+        },
+        explanation: t('الـ insert في `processed_messages` والشغل نفسه في نفس الـ transaction، فمفيش حالة نص-نص.', 'The `processed_messages` insert and the work share one transaction, so there is no half-done state.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('إزاي تضمن إن event اتنشر لو الـ DB transaction نجحت بس؟', 'How do you guarantee an event is published only if the DB transaction succeeded?'),
+        a: t(
+          'بـ **Transactional Outbox**: جوه نفس الـ transaction بتكتب الـ order وصف في جدول `outbox`. process منفصل (cron أو CDC زي Debezium) بيقرا الـ outbox وينشر على الـ broker ويعلّم الصف إنه اتنشر. النتيجة at-least-once، والـ consumers idempotent.',
+          'With a **transactional outbox**: in the same transaction you write the order and a row in an `outbox` table. A separate process (a poller or CDC like Debezium) reads the outbox, publishes to the broker and marks the row published. That yields at-least-once; consumers are idempotent.',
+        ),
+        level: 'advanced',
+        kind: 'system-design',
+      },
+      {
+        q: t('Redis transport ولا RabbitMQ لإرسال أوامر الدفع؟', 'Redis transport or RabbitMQ for payment commands?'),
+        a: t('RabbitMQ: durable queues و manual ack و DLX. الـ Redis pub/sub at-most-once — لو مفيش subscriber شغال وقتها الأمر بيضيع.', 'RabbitMQ: durable queues, manual ack and DLX. Redis pub/sub is at-most-once — if no subscriber is running at that moment the command is lost.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+      {
+        q: t('الـ gateway بيرجع 500 بـ "There is no matching message handler defined". إيه السبب؟', 'The gateway returns 500 with "There is no matching message handler defined". Cause?'),
+        a: t('الـ pattern مش متطابق حرفياً (object `{cmd}` مقابل string، أو اسم غلط)، أو الـ controller مش متسجل في module، أو الـ gateway بيكلم service/queue غلط.', 'The pattern does not match exactly (object `{cmd}` vs string, or a typo), the controller is not registered in a module, or the gateway is talking to the wrong service/queue.'),
+        level: 'mid',
+        kind: 'debugging',
+      },
+    ],
+    related: ['nestjs-microservices-intro', 'nestjs-queues-reliability', 'caching-messaging'],
+    realWorld: [
+      t('أنظمة الدفع بتستخدم RabbitMQ بـ DLX لمراجعة العمليات الفاشلة يدوياً.', 'Payment systems use RabbitMQ with a DLX for manual review of failed operations.'),
+      t('Kafka بيغذّي الـ analytics والـ search indexes من events الأوردرات.', 'Kafka feeds analytics and search indexes from order events.'),
+    ],
+  },
 ];
 
 export default lessons;

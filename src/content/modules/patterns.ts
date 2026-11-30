@@ -8,9 +8,10 @@ import decoratorProxy from './patterns/decorator-proxy';
 import observer from './patterns/observer';
 import strategy from './patterns/strategy';
 import command from './patterns/command';
+import repository from './patterns/repository';
 
 const mod: ModuleContent = {
   id: 'patterns',
-  lessons: [intro, singleton, factory, builder, adapterFacade, decoratorProxy, observer, strategy, command],
+  lessons: [intro, singleton, factory, builder, adapterFacade, decoratorProxy, observer, strategy, command, repository],
 };
 export default mod;

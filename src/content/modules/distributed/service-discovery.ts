@@ -91,8 +91,8 @@ const lesson: Lesson = {
       `, {
         notes: [
           [8, 'أي pod عليه label `app: orders` وجاهز (readiness) بيدخل تلقائياً.', 'Any ready pod labelled `app: orders` joins automatically.'],
-          [10, 'الـ clients بيكلموا `http://orders` (نفس الـ namespace) — IP افتراضي ثابت (ClusterIP)، و kube-proxy بيوزع على الـ pods (L4).', 'Clients call `http://orders` (same namespace) — a stable virtual IP (ClusterIP), and kube-proxy spreads connections over pods (L4).'],
-          [21, '**Headless**: الـ DNS بيرجع IPs كل الـ pods — مفيد لـ gRPC client-side LB أو databases بـ StatefulSet.', '**Headless**: DNS returns every pod IP — useful for gRPC client-side LB or StatefulSet databases.'],
+          ['9-12', 'الـ clients بيكلموا `http://orders` (نفس الـ namespace) — IP افتراضي ثابت (ClusterIP)، و kube-proxy بيوزع على الـ pods (L4).', 'Clients call `http://orders` (same namespace) — a stable virtual IP (ClusterIP), and kube-proxy spreads connections over pods (L4).'],
+          [20, '**Headless**: الـ DNS بيرجع IPs كل الـ pods — مفيد لـ gRPC client-side LB أو databases بـ StatefulSet.', '**Headless**: DNS returns every pod IP — useful for gRPC client-side LB or StatefulSet databases.'],
         ],
       }),
       code('bash', `
@@ -131,8 +131,8 @@ Address: 10.244.3.9`,
       `, {
         notes: [
           [7, 'لو الـ instance بطلت تبعت heartbeat 15 ثانية → critical، وبعد دقيقة تتمسح.', 'If the instance stops heartbeating for 15 s → critical, and it is removed after a minute.'],
-          [9, 'الـ heartbeat كل 5 ثواني — أقل من الـ TTL بهامش.', 'Heartbeat every 5 s — comfortably below the TTL.'],
-          [12, '`passing=true` بيرجع السليمين بس. الـ client يعمل cache للنتيجة ويحدثها بـ blocking queries.', '`passing=true` returns only healthy ones. The client caches the result and refreshes via blocking queries.'],
+          [10, 'الـ heartbeat كل 5 ثواني — أقل من الـ TTL بهامش.', 'Heartbeat every 5 s — comfortably below the TTL.'],
+          [13, '`passing=true` بيرجع السليمين بس. الـ client يعمل cache للنتيجة ويحدثها بـ blocking queries.', '`passing=true` returns only healthy ones. The client caches the result and refreshes via blocking queries.'],
         ],
       }),
       warn(

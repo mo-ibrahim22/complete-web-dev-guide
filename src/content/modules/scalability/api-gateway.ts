@@ -183,8 +183,8 @@ const lesson: Lesson = {
                 total: { type: integer, description: Amount in minor units (piasters) }
       `, {
         notes: [
-          [22, 'الـ `enum` جزء من الـ contract — إضافة قيمة جديدة ممكن تكسر عميل بيعمل `switch` exhaustive.', 'The `enum` is part of the contract — adding a value can break a client with an exhaustive `switch`.'],
-          [23, 'الفلوس integer بأصغر وحدة عشان مشاكل الـ floating point.', 'Money as an integer in minor units to avoid floating-point issues.'],
+          [21, 'الـ `enum` جزء من الـ contract — إضافة قيمة جديدة ممكن تكسر عميل بيعمل `switch` exhaustive.', 'The `enum` is part of the contract — adding a value can break a client with an exhaustive `switch`.'],
+          [22, 'الفلوس integer بأصغر وحدة عشان مشاكل الـ floating point.', 'Money as an integer in minor units to avoid floating-point issues.'],
         ],
       }),
       code('bash', `

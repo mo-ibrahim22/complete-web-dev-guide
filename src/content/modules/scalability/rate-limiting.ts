@@ -92,7 +92,7 @@ const lesson: Lesson = {
           [5, 'الـ `now` injectable عشان نقدر نختبر من غير ما نستنى وقت حقيقي.', '`now` is injectable so we can test without waiting real time.'],
           [13, 'الـ lazy refill — `Math.min` عشان الجردل مايعديش الـ capacity.', 'Lazy refill — `Math.min` keeps the bucket from exceeding capacity.'],
           [20, 'بنحسب امتى هيبقى فيه token كفاية → قيمة `Retry-After` مضبوطة.', 'Compute when enough tokens will exist → an accurate `Retry-After`.'],
-          [26, 'الـ `cost` بيخلي endpoint تقيل (export) ياخد 10 tokens مثلاً.', '`cost` lets a heavy endpoint (export) consume, say, 10 tokens.'],
+          [10, 'الـ `cost` بيخلي endpoint تقيل (export) ياخد 10 tokens مثلاً.', '`cost` lets a heavy endpoint (export) consume, say, 10 tokens.'],
         ],
         output: `{ allowed: true, retryAfterMs: 0, remaining: 2 }
 { allowed: true, retryAfterMs: 0, remaining: 1 }
@@ -158,9 +158,9 @@ const lesson: Lesson = {
         notes: [
           [9, 'بنستخدم ساعة Redis مش ساعة الـ app — الـ instances ساعاتها ممكن تختلف (clock skew).', 'Use Redis’s clock, not the app’s — instances can disagree (clock skew).'],
           [18, 'الـ key يختفي لوحده لما الجردل يتملى تاني — مفيش garbage.', 'The key expires once the bucket would be full again — no garbage.'],
-          [28, '**Fail open**: لو Redis وقع نسيب الـ traffic يعدي بدل ما نوقع الـ API كلها. للـ login ممكن تختار fail closed.', '**Fail open**: if Redis is down, let traffic through rather than take the API down. For login you may choose fail closed.'],
-          [30, 'الـ `RateLimit` headers من IETF draft؛ كتير من الـ APIs لسه بتستخدم `X-RateLimit-*`.', '`RateLimit` headers come from an IETF draft; many APIs still use `X-RateLimit-*`.'],
-          [39, 'الـ login: 5 محاولات في الدقيقة لكل IP — ضد الـ brute force.', 'Login: 5 attempts per minute per IP — against brute force.'],
+          [29, '**Fail open**: لو Redis وقع نسيب الـ traffic يعدي بدل ما نوقع الـ API كلها. للـ login ممكن تختار fail closed.', '**Fail open**: if Redis is down, let traffic through rather than take the API down. For login you may choose fail closed.'],
+          [31, 'الـ `RateLimit` headers من IETF draft؛ كتير من الـ APIs لسه بتستخدم `X-RateLimit-*`.', '`RateLimit` headers come from an IETF draft; many APIs still use `X-RateLimit-*`.'],
+          [41, 'الـ login: 5 محاولات في الدقيقة لكل IP — ضد الـ brute force.', 'Login: 5 attempts per minute per IP — against brute force.'],
         ],
       }),
       tip(

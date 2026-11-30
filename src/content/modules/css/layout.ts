@@ -338,4 +338,419 @@ export const cssLayoutLessons: Lesson[] = [
       t('زرار الـ WhatsApp الثابت في ركن مواقع المحلات المصرية = position: fixed.', 'The fixed WhatsApp button in the corner of Egyptian shop sites is position: fixed.'),
     ],
   },
+
+  // ───────────────────────────────────────────────────────────── 8
+  {
+    id: 'css-flexbox',
+    title: t('الـ Flexbox بالتفصيل', 'Flexbox in Depth'),
+    summary: t(
+      'نظام layout في بعد واحد: الـ main axis والـ cross axis، الـ justify والـ align، والـ flex-grow/shrink/basis، والـ wrap والـ gap، مع patterns حقيقية زي navbar و cards و sticky footer.',
+      'A one-dimensional layout system: main and cross axes, justify and align, flex-grow/shrink/basis, wrap and gap — with real patterns like navbars, cards and sticky footers.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 25,
+    group: t('Layout', 'Layout'),
+    prerequisites: ['css-box-model'],
+    objectives: [
+      t('تفهم الـ main axis والـ cross axis وإزاي flex-direction بيغيرهم', 'Understand main and cross axes and how flex-direction swaps them'),
+      t('تستخدم justify-content و align-items و align-self و gap', 'Use justify-content, align-items, align-self and gap'),
+      t('تفهم الحسبة ورا flex-grow و flex-shrink و flex-basis', 'Understand the maths behind flex-grow, flex-shrink and flex-basis'),
+      t('تحل مشكلة الـ min-width: auto اللي بتكسر الـ layouts', 'Fix the min-width: auto problem that breaks layouts'),
+      t('تبني navbar و card row و sticky footer بالـ Flexbox', 'Build a navbar, card row and sticky footer with Flexbox'),
+    ],
+    sections: [
+      sec('what', t('يعني إيه Flexbox وليه؟', 'What is Flexbox and why?'), [
+        p(
+          "قبل Flexbox كنا بنعمل layouts بـ `float` و `inline-block` و hacks كتير: توسيط حاجة عمودياً كان مشكلة، وأعمدة بنفس الطول كانت مستحيلة تقريباً. الـ **Flexbox** (Flexible Box Layout) نظام مصمم لترتيب العناصر **في اتجاه واحد**: صف أو عمود. بتحط `display: flex` على الأب (الـ **flex container**)، وأبناؤه المباشرين يبقوا **flex items** يتوزعوا على الخط ده.",
+          'Before Flexbox we built layouts with `float`, `inline-block` and many hacks: vertical centering was a pain and equal-height columns were nearly impossible. **Flexbox** (Flexible Box Layout) is designed to arrange items **along one direction**: a row or a column. You put `display: flex` on the parent (the **flex container**), and its direct children become **flex items** distributed along that line.',
+        ),
+        diagram(`
+          flowchart LR
+            subgraph C["flex container - flex-direction: row"]
+              direction LR
+              A["item 1"] --> B["item 2"] --> D["item 3"]
+            end
+            M["main axis: left to right in LTR"] -.-> C
+            X["cross axis: top to bottom"] -.-> C
+        `, t('الـ main axis في اتجاه flex-direction، والـ cross axis عمودي عليه', 'The main axis follows flex-direction; the cross axis is perpendicular')),
+        table(
+          [t('خاصية', 'Property'), t('بتتحط على', 'Set on'), t('بتعمل إيه', 'What it does')],
+          ['display: flex', t('الأب', 'Container'), t('يفعّل الـ flex layout لأبنائه المباشرين', 'Turns on flex layout for direct children')],
+          ['flex-direction', t('الأب', 'Container'), t('row | row-reverse | column | column-reverse — يحدد الـ main axis', 'row | row-reverse | column | column-reverse — sets the main axis')],
+          ['justify-content', t('الأب', 'Container'), t('توزيع على الـ main axis', 'Distribution along the main axis')],
+          ['align-items', t('الأب', 'Container'), t('محاذاة على الـ cross axis', 'Alignment on the cross axis')],
+          ['flex-wrap', t('الأب', 'Container'), t('يسمح للعناصر تنزل سطر جديد', 'Lets items wrap onto new lines')],
+          ['gap', t('الأب', 'Container'), t('مسافة بين العناصر (مش على الأطراف)', 'Space between items (not at the edges)')],
+          ['flex', t('الابن', 'Item'), t('grow shrink basis — إزاي العنصر يكبر ويصغر', 'grow shrink basis — how the item grows and shrinks')],
+          ['align-self', t('الابن', 'Item'), t('يغير align-items لعنصر واحد', 'Overrides align-items for one item')],
+          ['order', t('الابن', 'Item'), t('يغير الترتيب البصري بس', 'Changes visual order only')],
+        ),
+        info(
+          "الـ flex بيأثر على **الأبناء المباشرين بس**. الأحفاد بيرجعوا normal flow إلا لو عملت flex تاني على الابن.",
+          'Flex affects **direct children only**. Grandchildren return to normal flow unless you make the child a flex container too.',
+        ),
+      ]),
+      sec('axes-alignment', t('المحاور والمحاذاة', 'Axes and alignment'), [
+        p(
+          "أهم حاجة تحفظها: **`justify-*` = الـ main axis، و `align-*` = الـ cross axis**. لو `flex-direction: column` المحاور بتتبدل، فـ `justify-content: center` هيوسط عمودياً. ولاحظ إن `row` في صفحة `dir=\"rtl\"` بيبدأ من اليمين تلقائياً، لأن الـ main axis بيمشي مع اتجاه الكتابة.",
+          'The key rule: **`justify-*` = main axis, `align-*` = cross axis**. With `flex-direction: column` the axes swap, so `justify-content: center` centres vertically. Note that `row` on a `dir="rtl"` page starts from the right automatically, because the main axis follows writing direction.',
+        ),
+        table(
+          ['justify-content', t('النتيجة', 'Result')],
+          ['flex-start / start', t('الكل في البداية', 'All packed at the start')],
+          ['center', t('في النص', 'Centred')],
+          ['flex-end / end', t('الكل في النهاية', 'Packed at the end')],
+          ['space-between', t('أول وآخر على الأطراف، والباقي بالتساوي', 'First and last at the edges, rest evenly spaced')],
+          ['space-around', t('كل عنصر حواليه مسافة متساوية (الأطراف نص المسافة)', 'Equal space around each item (edges get half)')],
+          ['space-evenly', t('كل المسافات متساوية بما فيها الأطراف', 'All gaps equal, edges included')],
+        ),
+        playground({
+          title: t('ملعب المحاذاة — غيّر القيم', 'Alignment playground — change the values'),
+          html: `
+            <label>flex-direction
+              <select id="dir"><option>row</option><option>column</option><option>row-reverse</option></select></label>
+            <label>justify-content
+              <select id="jc"><option>flex-start</option><option>center</option><option>flex-end</option><option>space-between</option><option>space-around</option><option>space-evenly</option></select></label>
+            <label>align-items
+              <select id="ai"><option>stretch</option><option>flex-start</option><option>center</option><option>flex-end</option><option>baseline</option></select></label>
+            <div class="box" id="box">
+              <div>1</div><div class="tall">2</div><div>3</div>
+            </div>
+          `,
+          css: `
+            body { font-family: system-ui; font-size: 14px; }
+            label { display: inline-block; margin: 0 12px 8px 0; }
+            .box { display: flex; gap: 8px; height: 220px; padding: 8px; border: 2px dashed #94a3b8; }
+            .box > div { min-width: 50px; padding: 10px; background: #6366f1; color: #fff; border-radius: 6px; font-weight: 700; }
+            .box > .tall { padding-block: 30px; }
+          `,
+          js: `
+            const box = document.getElementById('box');
+            const map = { dir: 'flexDirection', jc: 'justifyContent', ai: 'alignItems' };
+            Object.keys(map).forEach(function (id) {
+              document.getElementById(id).addEventListener('change', function (e) {
+                box.style[map[id]] = e.target.value;
+                console.log(map[id] + ' = ' + e.target.value);
+              });
+            });
+          `,
+        }),
+        code('css', `
+          .center-anything {
+            display: flex;
+            justify-content: center;  /* main axis */
+            align-items: center;      /* cross axis */
+            min-block-size: 100vh;
+          }
+          .toolbar .spacer { margin-inline-start: auto; }  /* push the rest to the end */
+        `, {
+          title: t('أشهر سطرين في الـ CSS + حيلة margin auto', 'The two most famous lines in CSS + the margin auto trick'),
+          notes: [
+            [3, 'توسيط أفقي (في row).', 'Horizontal centering (in a row).'],
+            [4, 'توسيط عمودي. الأب لازم يبقى أطول من المحتوى عشان يبان.', 'Vertical centering. The container must be taller than its content to see it.'],
+            [7, '`margin: auto` في flex بياكل كل المساحة الفاضية في الاتجاه ده — بيزق العنصر وكل اللي بعده للآخر.', 'In flex, `margin: auto` absorbs all free space in that direction, pushing the item and everything after it to the end.'],
+          ],
+        }),
+        tip(
+          "`align-items: stretch` هو الـ default، وده السبب إن الأعمدة في flex row بيبقى طولها واحد تلقائياً. لو حطيت `height` على item، الـ stretch بيتلغي له.",
+          '`align-items: stretch` is the default, which is why columns in a flex row are automatically equal height. Setting a `height` on an item cancels the stretch for it.',
+        ),
+      ]),
+      sec('flex-sizing', t('flex-grow و flex-shrink و flex-basis', 'flex-grow, flex-shrink and flex-basis'), [
+        p(
+          "هنا قلب الـ Flexbox. المتصفح بيعمل الخطوات دي: (1) يحسب الحجم المبدئي لكل item من `flex-basis` (لو `auto` يبص على `width` أو المحتوى). (2) يجمعهم ويقارن بحجم الـ container. (3) لو فيه **مساحة فاضية** بيوزعها بنسبة `flex-grow`. (4) لو فيه **عجز** بيقص من كل عنصر بنسبة `flex-shrink × flex-basis`.",
+          'This is the heart of Flexbox. The browser: (1) computes each item\'s starting size from `flex-basis` (if `auto`, it uses `width` or content size). (2) Sums them and compares with the container. (3) If there is **free space**, distributes it in proportion to `flex-grow`. (4) If there is a **shortfall**, shrinks each item in proportion to `flex-shrink × flex-basis`.',
+        ),
+        code('css', `
+          /* container: 600px, gap 0 */
+          .a { flex: 1 1 100px; }   /* grow 1 */
+          .b { flex: 2 1 100px; }   /* grow 2 */
+          .c { flex: 0 0 200px; }   /* fixed: never grows or shrinks */
+        `, {
+          title: t('مثال بالأرقام', 'Worked example'),
+          notes: [
+            [1, 'المجموع المبدئي = 100 + 100 + 200 = 400. المساحة الفاضية = 600 − 400 = 200.', 'Initial sum = 100 + 100 + 200 = 400. Free space = 600 − 400 = 200.'],
+            [2, 'a ياخد 1/3 من 200 ≈ 67 → عرضه ≈ 167px.', 'a gets 1/3 of 200 ≈ 67 → ≈ 167px.'],
+            [3, 'b ياخد 2/3 ≈ 133 → عرضه ≈ 233px.', 'b gets 2/3 ≈ 133 → ≈ 233px.'],
+            [4, 'c ثابت 200px.', 'c stays at 200px.'],
+          ],
+          output: 'a ≈ 166.67px | b ≈ 233.33px | c = 200px',
+        }),
+        table(
+          [t('الاختصار', 'Shorthand'), t('يساوي', 'Equals'), t('المعنى', 'Meaning')],
+          ['flex: initial', '0 1 auto', t('الـ default: مبيكبرش، بيصغر لو لازم', 'Default: no grow, shrinks if needed')],
+          ['flex: 1', '1 1 0%', t('يشارك في المساحة بالتساوي بغض النظر عن المحتوى', 'Share space equally regardless of content')],
+          ['flex: auto', '1 1 auto', t('يكبر بس بيبدأ من حجم محتواه', 'Grows but starts from content size')],
+          ['flex: none', '0 0 auto', t('جامد، على قد محتواه', 'Rigid, sized to content')],
+          ['flex: 0 0 250px', '—', t('عرض ثابت 250 (زي sidebar)', 'Fixed 250px (like a sidebar)')],
+        ),
+        playground({
+          title: t('flex: 1 ضد flex: auto', 'flex: 1 vs flex: auto'),
+          html: `
+            <p>flex: 1 (basis 0) — عرض متساوي</p>
+            <div class="row one"><div>قصير</div><div>نص أطول شوية من اللي جنبه</div><div>متوسط</div></div>
+            <p>flex: auto (basis auto) — بيبدأ من المحتوى</p>
+            <div class="row auto"><div>قصير</div><div>نص أطول شوية من اللي جنبه</div><div>متوسط</div></div>
+          `,
+          css: `
+            body { font-family: system-ui; direction: rtl; }
+            .row { display: flex; gap: 6px; margin-bottom: 16px; }
+            .row > div { padding: 10px; background: #fef3c7; border: 1px solid #f59e0b; border-radius: 6px; }
+            .one > div { flex: 1; }
+            .auto > div { flex: auto; }
+          `,
+        }),
+        mistake(
+          "مشكلة `min-width: auto`: الـ flex items بالـ default مش بتصغر أقل من حجم محتواها. فلو فيه كلمة طويلة أو `<pre>` أو جدول جوه item، هيطلع برّه الـ container ويعمل horizontal scroll. الحل: `min-width: 0` (أو `min-inline-size: 0`) على الـ item، أو `overflow: hidden`.",
+          'The `min-width: auto` trap: flex items by default will not shrink below their content size. A long word, a `<pre>` or a table inside an item overflows the container and causes horizontal scrolling. Fix: `min-width: 0` (or `min-inline-size: 0`) on the item, or `overflow: hidden`.',
+        ),
+        code('css', `
+          .layout { display: flex; }
+          .sidebar { flex: 0 0 260px; }
+          .content {
+            flex: 1;
+            min-width: 0;       /* allow it to shrink below its content */
+          }
+          .content pre { overflow-x: auto; }
+        `, {
+          notes: [[5, 'من غير السطر ده، الـ `pre` الطويل هيمد الـ content ويكسر الصفحة على الموبايل.', 'Without this line a long `pre` stretches the content and breaks the page on mobile.']],
+        }),
+      ]),
+      sec('wrap-gap', t('الـ wrap والـ gap', 'Wrapping and gap'), [
+        p(
+          "الـ default هو `flex-wrap: nowrap`: كل العناصر في سطر واحد حتى لو هتتزنق. مع `flex-wrap: wrap` العناصر اللي مش لاقية مكان بتنزل سطر جديد، وكل سطر بيتعامل كـ flex line مستقل. ساعتها `align-content` بيتحكم في توزيع السطور نفسها على الـ cross axis.",
+          'The default is `flex-wrap: nowrap`: everything stays on one line even if squeezed. With `flex-wrap: wrap`, items that do not fit move to a new line, and each line is an independent flex line. `align-content` then controls how the lines themselves are distributed on the cross axis.',
+        ),
+        playground({
+          title: t('كروت بتلف من غير media queries', 'Cards that wrap without media queries'),
+          html: `
+            <div class="cards">
+              <article>كشري</article><article>فول</article><article>طعمية</article>
+              <article>محشي</article><article>ملوخية</article>
+            </div>
+          `,
+          css: `
+            body { font-family: system-ui; }
+            .cards { display: flex; flex-wrap: wrap; gap: 12px; }
+            .cards > article {
+              flex: 1 1 180px;          /* grow, shrink, but try to be ≥180px */
+              padding: 24px; background: #ecfeff; border: 1px solid #06b6d4; border-radius: 10px; text-align: center;
+            }
+          `,
+        }),
+        p(
+          "لاحظ إن آخر سطر لو فيه عنصرين هيتمدوا ياخدوا العرض كله، لأنهم `flex-grow: 1`. لو عايز شبكة منتظمة تماماً كل الأعمدة نفس العرض، ده شغل [[css-grid]] مش Flexbox.",
+          'Notice that if the last line has two items they stretch to fill the width, because of `flex-grow: 1`. If you want a strict grid with equal columns, that is a job for [[css-grid]], not Flexbox.',
+        ),
+        best(
+          "استخدم `gap` بدل margins بين الـ flex items: مفيش margin زيادة على الأطراف، ومفيش حاجة اسمها `:last-child { margin: 0 }`. الـ `gap` مدعوم في flex في كل المتصفحات الحديثة من 2021.",
+          'Use `gap` instead of margins between flex items: no extra margin at the edges and no `:last-child { margin: 0 }` hacks. `gap` for flex is supported in all modern browsers since 2021.',
+        ),
+      ]),
+      sec('patterns', t('Patterns حقيقية', 'Real-world patterns'), [
+        h('1) Navbar', '1) Navbar'),
+        code('html', `
+          <header class="nav">
+            <a class="logo" href="/">متجري</a>
+            <nav><a href="/shop">المنتجات</a><a href="/offers">العروض</a></nav>
+            <a class="cart" href="/cart">السلة (2)</a>
+          </header>
+        `),
+        code('css', `
+          .nav {
+            display: flex;
+            align-items: center;
+            gap: 24px;
+            padding: 12px 24px;
+          }
+          .nav nav { display: flex; gap: 16px; }
+          .nav .cart { margin-inline-start: auto; }  /* pushed to the far end */
+        `, {
+          notes: [[8, 'بدل space-between: اللوجو والـ links جنب بعض، والسلة في الطرف التاني، وده بيشتغل صح في RTL و LTR.', 'Instead of space-between: logo and links stay together and the cart goes to the far end, correct in both RTL and LTR.']],
+        }),
+        h('2) Sticky footer', '2) Sticky footer'),
+        code('css', `
+          body {
+            display: flex;
+            flex-direction: column;
+            min-block-size: 100vh;   /* or 100dvh on mobile */
+            margin: 0;
+          }
+          main { flex: 1; }          /* takes all leftover height */
+        `, {
+          notes: [[7, 'الـ main بياكل المساحة الفاضية، فالـ footer دايماً في آخر الشاشة حتى لو المحتوى قليل.', 'main absorbs leftover space, so the footer stays at the bottom even with little content.']],
+        }),
+        h('3) Card بزرار في الآخر دايماً', '3) Card with the button always at the bottom'),
+        playground({
+          title: t('كروت بارتفاع متساوي وزرار تحت', 'Equal-height cards with bottom-aligned buttons'),
+          html: `
+            <div class="row">
+              <div class="card"><h4>باقة أساسية</h4><p>وصف قصير.</p><button>اشترك</button></div>
+              <div class="card"><h4>باقة برو</h4><p>وصف أطول بكتير عشان نشوف إزاي الكروت بتفضل بنفس الطول والزرار بيفضل تحت في كل الكروت.</p><button>اشترك</button></div>
+              <div class="card"><h4>باقة شركات</h4><p>وصف متوسط الطول.</p><button>اشترك</button></div>
+            </div>
+          `,
+          css: `
+            body { font-family: system-ui; direction: rtl; }
+            .row { display: flex; gap: 12px; }
+            .card { flex: 1; display: flex; flex-direction: column; padding: 16px; border: 1px solid #ddd; border-radius: 10px; }
+            .card p { flex: 1; color: #555; }
+            .card button { padding: 8px; border: 0; border-radius: 6px; background: #4f46e5; color: #fff; }
+          `,
+        }),
+        h('order و الـ accessibility', 'order and accessibility'),
+        warn(
+          "`order` و `row-reverse` بيغيروا الترتيب **البصري بس**. الـ screen readers والـ Tab key بيمشوا بترتيب الـ DOM. لو الترتيب مهم للمعنى، غيّره في الـ HTML نفسه.",
+          '`order` and `row-reverse` change **visual order only**. Screen readers and the Tab key follow DOM order. If order matters for meaning, change it in the HTML.',
+        ),
+      ]),
+      sec('when', t('Flexbox ولا Grid؟', 'Flexbox or Grid?'), [
+        table(
+          ['', 'Flexbox', 'Grid'],
+          [t('الأبعاد', 'Dimensions'), t('بعد واحد (صف أو عمود)', 'One (row or column)'), t('بعدين (صفوف وأعمدة مع بعض)', 'Two (rows and columns together)')],
+          [t('مين بيحدد الحجم', 'Who drives sizing'), t('المحتوى (content-out)', 'Content (content-out)'), t('الـ layout (layout-in)', 'The layout (layout-in)')],
+          [t('أمثلة', 'Examples'), t('navbar، أزرار، toolbar، توسيط', 'Navbars, button groups, toolbars, centering'), t('page layout، galleries، dashboards', 'Page layouts, galleries, dashboards')],
+          [t('محاذاة الأعمدة بين الصفوف', 'Column alignment across rows'), t('لأ', 'No'), t('أيوه', 'Yes')],
+        ),
+        p(
+          "القاعدة العملية: لو بتفكر في **صف من الحاجات** وعايزها تتوزع حسب حجمها، Flexbox. لو بتفكر في **شبكة** والعناصر لازم تتصف في أعمدة وصفوف، [[css-grid]]. وكتير جداً بتستخدم الاتنين مع بعض: Grid للصفحة، و Flex جوه كل كارت.",
+          'Practical rule: if you are thinking about **a row of things** sized by their content, use Flexbox. If you are thinking about **a grid** where items must line up in rows and columns, use [[css-grid]]. Very often you use both: Grid for the page, Flex inside each card.',
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('في `flex-direction: column`، أنهي خاصية بتوسط العناصر عمودياً؟', 'In `flex-direction: column`, which property centres items vertically?'),
+        options: ['align-items: center', 'justify-content: center', 'vertical-align: middle', 'align-content: center'],
+        answer: 1,
+        explanation: t('في column الـ main axis عمودي، و justify بيشتغل على الـ main axis.', 'In column the main axis is vertical, and justify works on the main axis.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('container عرضه 500px، و A بـ `flex: 1 1 100px` و B بـ `flex: 3 1 100px`. عرض B؟', 'A 500px container: A is `flex: 1 1 100px`, B is `flex: 3 1 100px`. B\'s width?'),
+        options: ['300px', '325px', '375px', '250px'],
+        answer: 1,
+        explanation: t('المساحة الفاضية 300، B ياخد 3/4 = 225 + 100 = 325.', 'Free space 300; B takes 3/4 = 225 + 100 = 325.'),
+        difficulty: 'advanced',
+      },
+      {
+        q: t('`<pre>` طويل جوه flex item بيعمل horizontal scroll للصفحة. الحل؟', 'A long `<pre>` inside a flex item causes page-level horizontal scroll. Fix?'),
+        options: [t('min-width: 0 على الـ item', 'min-width: 0 on the item'), t('flex-wrap: wrap', 'flex-wrap: wrap'), 'flex-shrink: 10', 'justify-content: stretch'],
+        answer: 0,
+        explanation: t('الـ min-width: auto بيمنع الـ item يصغر أقل من محتواه.', 'min-width: auto prevents the item from shrinking below its content.'),
+        difficulty: 'advanced',
+      },
+      {
+        q: t('`flex: 1` يساوي إيه؟', 'What does `flex: 1` expand to?'),
+        options: ['1 0 auto', '1 1 0%', '1 1 auto', '0 1 auto'],
+        answer: 1,
+        explanation: t('grow 1، shrink 1، basis 0% — عشان كده العناصر بتبقى متساوية.', 'grow 1, shrink 1, basis 0% — which is why items become equal.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Layout لوحة تحكم بسيطة', 'Simple dashboard layout'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('header فوق فيه لوجو يمين وزرار "خروج" في الطرف التاني.', 'A header with a logo at the start and a "Logout" button at the far end.'),
+          t('تحته sidebar عرضه ثابت 240px و content بياخد الباقي.', 'Below: a fixed 240px sidebar and content taking the rest.'),
+          t('الـ footer دايماً في آخر الشاشة.', 'The footer always sits at the bottom of the screen.'),
+          t('محتوى طويل (code block) جوه الـ content مايكسرش الـ layout.', 'Long content (code block) inside content must not break the layout.'),
+        ],
+        hints: [t('body column و main flex: 1.', 'body as a column and main as flex: 1.'), t('متنساش min-width: 0.', 'Do not forget min-width: 0.')],
+        solution: {
+          lang: 'css',
+          code: `body {
+  margin: 0;
+  min-block-size: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 24px;
+}
+header .logout { margin-inline-start: auto; }
+
+.shell {               /* wraps aside + main */
+  flex: 1;
+  display: flex;
+}
+aside { flex: 0 0 240px; }
+main {
+  flex: 1;
+  min-inline-size: 0;
+  padding: 24px;
+}
+main pre { overflow-x: auto; }`,
+        },
+        explanation: t('الـ body column و .shell بـ flex: 1 بيدفع الـ footer لتحت. الـ sidebar جامد بـ flex: 0 0 240px، والـ main بياخد الباقي، و min-inline-size: 0 بيسمح للـ pre يعمل scroll جواه بدل ما يمد الصفحة.', 'The column body with .shell at flex: 1 pushes the footer down. The sidebar is rigid at 0 0 240px, main takes the rest, and min-inline-size: 0 lets the pre scroll internally instead of stretching the page.'),
+      },
+      {
+        title: t('Input بأيقونة وزرار', 'Input with icon and button'),
+        difficulty: 'beginner',
+        requirements: [
+          t('search bar فيه أيقونة، وinput بياخد كل المساحة، وزرار "بحث".', 'A search bar with an icon, an input taking all space, and a "Search" button.'),
+          t('كلهم في نص بعض عمودياً.', 'All vertically centred.'),
+        ],
+        solution: {
+          lang: 'css',
+          code: `.search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+}
+.search input {
+  flex: 1;
+  min-inline-size: 0;
+  border: 0;
+  outline: none;
+}
+.search:focus-within { outline: 2px solid #4f46e5; }`,
+        },
+        explanation: t('الـ input بـ flex: 1 ياخد الباقي. focus-within بيرجع الـ focus ring للـ container كله عشان شلنا outline الـ input.', 'The input takes remaining space via flex: 1. focus-within restores a focus ring on the whole container since we removed the input outline.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('اشرح flex-grow و flex-shrink و flex-basis.', 'Explain flex-grow, flex-shrink and flex-basis.'),
+        a: t(
+          '`flex-basis` هو الحجم المبدئي على الـ main axis قبل التوزيع. لو فيه مساحة فاضية، بتتوزع بنسبة `flex-grow`. لو فيه عجز، بيتقص من العناصر بنسبة `flex-shrink` مضروب في الـ basis، فالعنصر الأكبر بيتقص منه أكتر. `flex: 1` = `1 1 0%` فالعناصر بتبقى متساوية، و `flex: auto` = `1 1 auto` فبتبدأ من حجم المحتوى.',
+          '`flex-basis` is the starting size on the main axis before distribution. Free space is shared in proportion to `flex-grow`. A shortfall is removed in proportion to `flex-shrink` times the basis, so larger items shrink more. `flex: 1` = `1 1 0%`, giving equal items; `flex: auto` = `1 1 auto`, starting from content size.',
+        ),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('إمتى تستخدم Flexbox وإمتى Grid؟', 'When do you use Flexbox vs Grid?'),
+        a: t(
+          'Flexbox للـ layouts في بعد واحد اللي المحتوى بيحدد حجمها: navbars، أزرار، توسيط، توزيع عناصر في صف. Grid لما محتاج تتحكم في صفوف وأعمدة مع بعض وعايز العناصر تتصف: page layouts، galleries، forms معقدة. وبنستخدمهم مع بعض كتير.',
+          'Flexbox for one-dimensional, content-driven layouts: navbars, button groups, centering, distributing items in a row. Grid when you need control over rows and columns together and items must align: page layouts, galleries, complex forms. They are often combined.',
+        ),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('flex item فيه نص طويل بيطلع برّه الـ container رغم flex-shrink: 1. ليه؟', 'A flex item with long text overflows despite flex-shrink: 1. Why?'),
+        a: t(
+          'لأن الـ `min-width` الافتراضي للـ flex items هو `auto`، يعني min-content؛ مش هيصغر أقل من أطول كلمة أو عنصر جواه. الحل `min-width: 0` أو `overflow: hidden` على الـ item، ومع النص ممكن `overflow-wrap: anywhere`.',
+          'Because flex items default to `min-width: auto`, i.e. their min-content size; they will not shrink below the longest word or child. Fix with `min-width: 0` or `overflow: hidden` on the item, plus `overflow-wrap: anywhere` for text.',
+        ),
+        level: 'mid',
+        kind: 'debugging',
+      },
+    ],
+    related: ['css-grid', 'css-box-model', 'responsive', 'tailwind'],
+    realWorld: [
+      t('كل navbar تقريباً في أي موقع حديث مبني بـ Flexbox.', 'Almost every modern navbar is built with Flexbox.'),
+      t('الـ utilities بتاعة Tailwind (`flex`، `justify-between`، `gap-4`) هي نفس الخصائص دي بالظبط.', 'Tailwind utilities (`flex`, `justify-between`, `gap-4`) map directly to these properties.'),
+      t('واجهات الشات (فقاعات الرسائل يمين وشمال) بتعتمد على align-self.', 'Chat UIs (message bubbles left and right) rely on align-self.'),
+    ],
+  },
 ];

@@ -1,5 +1,8 @@
 import type { ModuleContent } from '../types';
+import fundamentals from './responsive/fundamentals';
 
-// PENDING: no lessons written yet (see docs/checkpoints/STATUS.md).
-const mod: ModuleContent = { id: 'responsive', lessons: [] };
+const mod: ModuleContent = {
+  id: 'responsive',
+  lessons: [fundamentals],
+};
 export default mod;

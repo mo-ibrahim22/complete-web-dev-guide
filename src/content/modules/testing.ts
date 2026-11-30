@@ -3,9 +3,10 @@ import intro from './testing/intro';
 import unitVitest from './testing/unit-vitest';
 import testDoubles from './testing/test-doubles';
 import tdd from './testing/tdd';
+import nodeApi from './testing/node-api';
 
 const mod: ModuleContent = {
   id: 'testing',
-  lessons: [intro, unitVitest, testDoubles, tdd],
+  lessons: [intro, unitVitest, testDoubles, tdd, nodeApi],
 };
 export default mod;

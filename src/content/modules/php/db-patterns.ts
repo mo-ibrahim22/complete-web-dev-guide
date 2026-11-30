@@ -260,7 +260,7 @@ const lessons: Lesson[] = [
           notes: [
             [4, 'الـ domain object immutable ومالوش علاقة بالـ DB.', 'An immutable domain object unaware of the database.'],
             [14, 'الـ interface بلغة الـ business — مفيش SQL.', 'The interface speaks business language — no SQL.'],
-            [42, '`$this->hydrate(...)` = first-class callable (PHP 8.1+).', '`$this->hydrate(...)` is a first-class callable (PHP 8.1+).'],
+            [42, 'الـ `$this->hydrate(...)` ده first-class callable (PHP 8.1+).', '`$this->hydrate(...)` is a first-class callable (PHP 8.1+).'],
             [52, 'الـ mapping من row لـ object في مكان واحد.', 'Row-to-object mapping lives in one place.'],
           ],
         }),

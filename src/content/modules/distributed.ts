@@ -1,8 +1,9 @@
 import type { ModuleContent } from '../types';
-import fundamentals from './distributed/fundamentals';
+import l_fundamentals from './distributed/fundamentals';
+import l_capPacelc from './distributed/cap-pacelc';
 
 const mod: ModuleContent = {
   id: 'distributed',
-  lessons: [fundamentals],
+  lessons: [l_fundamentals, l_capPacelc],
 };
 export default mod;

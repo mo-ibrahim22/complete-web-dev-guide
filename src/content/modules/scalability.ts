@@ -6,9 +6,10 @@ import apiGateway from './scalability/api-gateway';
 import rateLimiting from './scalability/rate-limiting';
 import idempotency from './scalability/idempotency';
 import webhooks from './scalability/webhooks';
+import serviceCommunication from './scalability/service-communication';
 
 const mod: ModuleContent = {
   id: 'scalability',
-  lessons: [scaling, loadBalancing, databaseScaling, apiGateway, rateLimiting, idempotency, webhooks],
+  lessons: [scaling, loadBalancing, databaseScaling, apiGateway, rateLimiting, idempotency, webhooks, serviceCommunication],
 };
 export default mod;

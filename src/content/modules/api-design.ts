@@ -4,6 +4,7 @@ import restGraphqlGrpc from './api-design/rest-graphql-grpc';
 import validationErrors from './api-design/validation-errors';
 import paginationFiltering from './api-design/pagination-filtering';
 
+import versioningContracts from './api-design/versioning-contracts';
 const mod: ModuleContent = {
   id: 'api-design',
   lessons: [
@@ -11,6 +12,7 @@ const mod: ModuleContent = {
     restGraphqlGrpc,
     validationErrors,
     paginationFiltering,
+    versioningContracts,
   ],
 };
 export default mod;

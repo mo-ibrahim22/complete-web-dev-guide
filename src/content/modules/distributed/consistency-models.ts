@@ -92,7 +92,7 @@ const lesson: Lesson = {
           [9, '`sticky`: لو الـ request ده عمل write، أي read بعده **في نفس الـ request** يروح للـ primary. ده بيحل المشكلة جوه request واحد بس، مش بين requests.', '`sticky`: if this request performed a write, any later read **in the same request** goes to the primary. It fixes the problem within one request only, not across requests.'],
         ],
       }),
-      h('2) Node: "read from primary for N seconds after a write"', '2) Node: "read from primary for N seconds after a write"'),
+      h('2) في Node: "اقرا من الـ primary لمدة N ثانية بعد أي write"', '2) Node: "read from primary for N seconds after a write"'),
       code('typescript', `
         // Middleware: route a user's reads to the primary shortly after they write
         const PIN_MS = 5_000; // > p99 replication lag

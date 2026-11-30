@@ -7,9 +7,10 @@ import l_sharding from './distributed/sharding';
 import l_serviceDiscovery from './distributed/service-discovery';
 import l_resilience from './distributed/resilience';
 import l_transactions from './distributed/transactions';
+import l_observability from './distributed/observability';
 
 const mod: ModuleContent = {
   id: 'distributed',
-  lessons: [l_fundamentals, l_capPacelc, l_consistencyModels, l_replication, l_sharding, l_serviceDiscovery, l_resilience, l_transactions],
+  lessons: [l_fundamentals, l_capPacelc, l_consistencyModels, l_replication, l_sharding, l_serviceDiscovery, l_resilience, l_transactions, l_observability],
 };
 export default mod;

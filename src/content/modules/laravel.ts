@@ -18,6 +18,7 @@ import projectBlogApi from './laravel/project-blog-api';
 import projectRolesPermissions from './laravel/project-roles-permissions';
 import projectFileUploads from './laravel/project-file-uploads';
 import projectNotifications from './laravel/project-notifications';
+import projectBackgroundJobs from './laravel/project-background-jobs';
 
 const mod: ModuleContent = {
   id: 'laravel',
@@ -41,6 +42,7 @@ const mod: ModuleContent = {
     ...projectRolesPermissions,
     ...projectFileUploads,
     ...projectNotifications,
+    ...projectBackgroundJobs,
   ],
 };
 export default mod;

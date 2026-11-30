@@ -1142,6 +1142,360 @@ export class DeprecationInterceptor implements NestInterceptor {
       t('Metrics لـ Prometheus: interceptor بيسجل الـ latency لكل route في histogram.', 'Prometheus metrics: an interceptor records per-route latency in a histogram.'),
     ],
   },
+
+  // ─────────────────────────────────────────────────────────────── 5
+  {
+    id: 'nestjs-pipes-exception-filters',
+    title: t('الـ Pipes والـ Exception Filters: تحويل المدخلات وتوحيد الأخطاء', 'Pipes and Exception Filters: Transforming Input and Unifying Errors'),
+    summary: t(
+      'الـ pipes بتحول وتتحقق من كل argument قبل الـ handler (built-in و custom)، والـ exception filters بتحول أي exception لـ response منسق. هنغطي `HttpException` والـ built-in exceptions والـ custom exceptions والـ global filter وتحويل أخطاء الداتابيز.',
+      'Pipes transform and validate each argument before the handler (built-in and custom), and exception filters turn any exception into a formatted response. We cover `HttpException`, built-in exceptions, custom exceptions, a global filter, and mapping database errors.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 22,
+    group: G,
+    prerequisites: ['nestjs-request-pipeline', 'nestjs-dtos-validationpipe'],
+    objectives: [
+      t('تستخدم الـ built-in pipes (`ParseIntPipe`، `ParseUUIDPipe`، `DefaultValuePipe`…)', 'Use the built-in pipes (`ParseIntPipe`, `ParseUUIDPipe`, `DefaultValuePipe`…)'),
+      t('تكتب custom pipe بيعمل transform و validation', 'Write a custom pipe that transforms and validates'),
+      t('تفهم الـ built-in exception layer و `HttpException`', 'Understand the built-in exception layer and `HttpException`'),
+      t('تكتب custom exceptions و global filter بيوحد الأخطاء ويحول أخطاء الـ ORM', 'Write custom exceptions and a global filter that unifies errors and maps ORM errors'),
+    ],
+    sections: [
+      sec('pipes', t('الـ Pipes: transform و validate', 'Pipes: transform and validate'), [
+        p(
+          'الـ pipe هو class بيعمل implement لـ `PipeTransform` وفيه `transform(value, metadata)`. ليه شغلانتين بس: **transformation** (يحول `"42"` لـ `42`) أو **validation** (يرمي exception لو القيمة غلط). بيتنفذ على argument واحد في المرة، بعد الـ guards والـ interceptors ("قبل")، وقبل الـ handler مباشرة.',
+          'A pipe is a class implementing `PipeTransform` with `transform(value, metadata)`. It has two jobs only: **transformation** (turn `"42"` into `42`) or **validation** (throw if the value is invalid). It runs on one argument at a time, after guards and interceptors ("before"), right before the handler.',
+        ),
+        table(
+          ['Pipe', t('بيعمل إيه', 'Does'), t('مثال', 'Example')],
+          ['ValidationPipe', t('DTO validation (class-validator)', 'DTO validation (class-validator)'), '@Body() dto: CreateDto'],
+          ['ParseIntPipe / ParseFloatPipe', t('string لرقم أو 400', 'String to number or 400'), "@Param('id', ParseIntPipe)"],
+          ['ParseBoolPipe', t('`"true"`/`"false"` لـ boolean', '`"true"`/`"false"` to boolean'), "@Query('active', ParseBoolPipe)"],
+          ['ParseUUIDPipe', t('يتأكد إنه UUID (version اختياري)', 'Ensures a UUID (optional version)'), "new ParseUUIDPipe({ version: '4' })"],
+          ['ParseEnumPipe', t('يتأكد إن القيمة في الـ enum', 'Ensures the value is in an enum'), 'new ParseEnumPipe(Status)'],
+          ['ParseArrayPipe', t('`"1,2,3"` لـ array مع validation', '`"1,2,3"` to an array with validation'), "new ParseArrayPipe({ items: Number, separator: ',' })"],
+          ['ParseDatePipe', t('string لـ Date (Nest 11)', 'String to Date (Nest 11)'), "@Query('from', ParseDatePipe)"],
+          ['DefaultValuePipe', t('قيمة افتراضية لو undefined', 'Default when undefined'), "@Query('page', new DefaultValuePipe(1), ParseIntPipe)"],
+          ['ParseFilePipe', t('validation للملفات المرفوعة', 'Validation of uploaded files'), 'MaxFileSizeValidator, FileTypeValidator'],
+        ),
+        code('typescript', `
+          @Get()
+          list(
+            @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
+            @Query('ids', new ParseArrayPipe({ items: Number, separator: ',', optional: true })) ids?: number[],
+            @Query('status', new ParseEnumPipe(OrderStatus, { optional: true })) status?: OrderStatus,
+          ) {
+            return this.orders.list({ page, ids, status });
+          }
+
+          @Get(':id')
+          findOne(
+            @Param('id', new ParseUUIDPipe({ version: '4', errorHttpStatusCode: HttpStatus.NOT_FOUND })) id: string,
+          ) {
+            return this.orders.findOne(id);
+          }
+        `, {
+          notes: [
+            [3, 'الـ pipes على نفس الـ param بتتنفذ بالترتيب: default الأول بعدين parse.', 'Pipes on the same param run in order: default first, then parse.'],
+            [12, 'UUID غلط → 404 بدل 400، لأن مفيش resource بالـ id ده أصلًا.', 'Invalid UUID → 404 instead of 400, since no resource can have that id.'],
+          ],
+          output: `
+            GET /orders?page=abc          → 400 "Validation failed (numeric string is expected)"
+            GET /orders?ids=1,2,x         → 400 "Validation failed (numeric string is expected)"
+            GET /orders/not-a-uuid        → 404
+          `,
+        }),
+        version(
+          '`ParseDatePipe` اتضاف في Nest 11. في الإصدارات الأقدم استخدم DTO بـ `@Type(() => Date) @IsDate()`.',
+          '`ParseDatePipe` was added in Nest 11. In older versions use a DTO with `@Type(() => Date) @IsDate()`.',
+        ),
+      ]),
+      sec('custom-pipe', t('Custom pipes', 'Custom pipes'), [
+        p(
+          'Custom pipe بيبقى مفيد لتحويل متكرر خاص بالـ domain. مثال: تحويل `slug` لـ entity كامل ("entity-loading pipe")، أو parsing لـ sort string زي `-createdAt,price`.',
+          'A custom pipe is useful for repeated domain-specific conversion. Examples: turning a `slug` into a full entity ("entity-loading pipe"), or parsing a sort string like `-createdAt,price`.',
+        ),
+        code('typescript', `
+          export type SortSpec = { field: string; dir: 'asc' | 'desc' }[];
+
+          @Injectable()
+          export class ParseSortPipe implements PipeTransform<string | undefined, SortSpec> {
+            constructor(private readonly allowed: string[]) {}
+
+            transform(value: string | undefined, meta: ArgumentMetadata): SortSpec {
+              if (!value) return [];
+              return value.split(',').map((raw) => {
+                const dir = raw.startsWith('-') ? 'desc' : 'asc';
+                const field = raw.replace(/^-/, '');
+                if (!this.allowed.includes(field)) {
+                  throw new BadRequestException(meta.data + ': cannot sort by "' + field + '"');
+                }
+                return { field, dir };
+              });
+            }
+          }
+
+          @Get()
+          list(@Query('sort', new ParseSortPipe(['createdAt', 'price'])) sort: SortSpec) {
+            return this.products.list({ sort });
+          }
+        `, {
+          notes: [
+            [7, '`meta.data` = اسم الـ param (`sort`)، `meta.type` = `query`، `meta.metatype` = الـ TS type.', '`meta.data` = the param name (`sort`), `meta.type` = `query`, `meta.metatype` = the TS type.'],
+          ],
+          output: `
+            GET /products?sort=-createdAt,price  → sort = [{ field: 'createdAt', dir: 'desc' }, { field: 'price', dir: 'asc' }]
+            GET /products?sort=password          → 400 sort: cannot sort by "password"
+          `,
+        }),
+        code('typescript', `
+          // Entity-loading pipe بالـ DI
+          @Injectable()
+          export class ProductBySlugPipe implements PipeTransform<string, Promise<Product>> {
+            constructor(private readonly products: ProductsService) {}
+            async transform(slug: string) {
+              const product = await this.products.findBySlug(slug);
+              if (!product) throw new NotFoundException('Product ' + slug + ' not found');
+              return product;
+            }
+          }
+
+          @Get(':slug')
+          show(@Param('slug', ProductBySlugPipe) product: Product) {
+            return product;
+          }
+        `, {
+          notes: [
+            [13, 'مرر الـ class (مش `new`) عشان Nest يحقن `ProductsService`.', 'Pass the class (not `new`) so Nest injects `ProductsService`.'],
+          ],
+        }),
+      ]),
+      sec('exceptions', t('الـ Exceptions: الـ built-in layer و HttpException', 'Exceptions: the built-in layer and HttpException'), [
+        p(
+          'Nest عنده **exception layer** مدمج: أي exception مش متمسكة بتوصل لـ global filter داخلي (`BaseExceptionFilter`). لو هي `HttpException` بيرجع الـ status والـ body بتوعها. لو أي حاجة تانية (`Error` عادي، error من الداتابيز) بيرجع `500 Internal server error` من غير تفاصيل — وده كويس أمنيًا.',
+          'Nest has a built-in **exception layer**: any uncaught exception reaches an internal global filter (`BaseExceptionFilter`). If it is an `HttpException`, it returns its status and body. Anything else (a plain `Error`, a DB error) yields `500 Internal server error` with no details — which is good for security.',
+        ),
+        table(
+          ['Exception', 'Status', t('استخدام', 'Use')],
+          ['BadRequestException', '400', t('input غلط', 'Invalid input')],
+          ['UnauthorizedException', '401', t('مش authenticated', 'Not authenticated')],
+          ['ForbiddenException', '403', t('authenticated بس مش مسموح', 'Authenticated but not allowed')],
+          ['NotFoundException', '404', t('الـ resource مش موجود', 'Resource does not exist')],
+          ['ConflictException', '409', t('تعارض (email متكرر، version قديم)', 'Conflict (duplicate email, stale version)')],
+          ['UnprocessableEntityException', '422', t('business rule فشلت', 'Business rule failed')],
+          ['PayloadTooLargeException', '413', t('ملف كبير', 'File too large')],
+          ['InternalServerErrorException', '500', t('خطأ غير متوقع', 'Unexpected error')],
+          ['ServiceUnavailableException', '503', t('dependency واقعة', 'A dependency is down')],
+        ),
+        code('typescript', `
+          throw new NotFoundException('Order 42 not found');
+          // → 404 { "statusCode": 404, "message": "Order 42 not found", "error": "Not Found" }
+
+          throw new ConflictException({ code: 'EMAIL_TAKEN', message: 'Email already registered' });
+          // → 409 { "code": "EMAIL_TAKEN", "message": "Email already registered" }
+
+          throw new BadRequestException('Invalid coupon', { cause: err, description: 'Coupon expired' });
+          // cause بيتسجل في الـ logs بس مش بيترجع للـ client
+        `),
+        p(
+          'الـ **custom exceptions**: ورث من `HttpException` (أو من واحدة من الـ built-in) عشان يبقى عندك error codes ثابتة يعتمد عليها الـ frontend:',
+          '**Custom exceptions**: extend `HttpException` (or a built-in one) to get stable error codes the frontend can rely on:',
+        ),
+        code('typescript', `
+          export class DomainException extends HttpException {
+            constructor(public readonly code: string, message: string, status = HttpStatus.UNPROCESSABLE_ENTITY) {
+              super({ code, message }, status);
+            }
+          }
+
+          export class InsufficientStockException extends DomainException {
+            constructor(productId: number, available: number) {
+              super('INSUFFICIENT_STOCK', 'Only ' + available + ' left for product ' + productId);
+            }
+          }
+
+          // في الـ service
+          if (product.stock < qty) throw new InsufficientStockException(product.id, product.stock);
+        `),
+        best(
+          'خلي الـ domain layer (لو بتعمل clean architecture) يرمي errors عادية مش مرتبطة بـ HTTP (`class InsufficientStockError extends Error`)، والـ filter يحولها لـ HTTP status. كده الـ services تقدر تتستخدم من queue worker أو CLI.',
+          'Let the domain layer (in clean architecture) throw plain, HTTP-agnostic errors (`class InsufficientStockError extends Error`), and have a filter map them to HTTP statuses. Services then remain usable from queue workers or a CLI.',
+        ),
+      ]),
+      sec('filters', t('الـ Exception Filters', 'Exception filters'), [
+        p(
+          'الـ filter بيعمل implement لـ `ExceptionFilter`، وعليه `@Catch(...types)` اللي بيحدد هو بيمسك أنهي نوع. `@Catch()` فاضية = بيمسك كل حاجة. بياخد الـ exception و `ArgumentsHost` ويكتب الـ response بنفسه.',
+          'A filter implements `ExceptionFilter` and is decorated with `@Catch(...types)` to choose which types it handles. An empty `@Catch()` catches everything. It receives the exception and an `ArgumentsHost` and writes the response itself.',
+        ),
+        code('typescript', `
+          @Catch()
+          export class AllExceptionsFilter implements ExceptionFilter {
+            private readonly logger = new Logger(AllExceptionsFilter.name);
+            constructor(private readonly adapterHost: HttpAdapterHost) {}
+
+            catch(exception: unknown, host: ArgumentsHost) {
+              const { httpAdapter } = this.adapterHost;
+              const ctx = host.switchToHttp();
+              const req = ctx.getRequest<Request>();
+
+              let status = HttpStatus.INTERNAL_SERVER_ERROR;
+              let body: Record<string, unknown> = { code: 'INTERNAL', message: 'Internal server error' };
+
+              if (exception instanceof HttpException) {
+                status = exception.getStatus();
+                const res = exception.getResponse();
+                body = typeof res === 'string' ? { code: HttpStatus[status], message: res } : (res as Record<string, unknown>);
+              } else if (exception instanceof Prisma.PrismaClientKnownRequestError && exception.code === 'P2002') {
+                status = HttpStatus.CONFLICT;
+                body = { code: 'UNIQUE_VIOLATION', message: 'Resource already exists', fields: exception.meta?.target };
+              } else {
+                this.logger.error(exception instanceof Error ? exception.stack : String(exception));
+              }
+
+              httpAdapter.reply(ctx.getResponse(), {
+                statusCode: status,
+                ...body,
+                path: httpAdapter.getRequestUrl(req),
+                requestId: req.headers['x-request-id'],
+                timestamp: new Date().toISOString(),
+              }, status);
+            }
+          }
+
+          // app.module.ts
+          providers: [{ provide: APP_FILTER, useClass: AllExceptionsFilter }]
+        `, {
+          notes: [
+            [4, '`HttpAdapterHost` بيخلي الـ filter platform-agnostic (Express أو Fastify).', '`HttpAdapterHost` keeps the filter platform-agnostic (Express or Fastify).'],
+            [18, 'P2002 = unique constraint violation في Prisma → 409 بدل 500.', 'P2002 = unique constraint violation in Prisma → 409 instead of 500.'],
+            [22, 'الأخطاء غير المتوقعة بس هي اللي بتتسجل بالـ stack — ماتملاش الـ logs بـ 404.', 'Only unexpected errors are logged with a stack — do not flood logs with 404s.'],
+          ],
+          output: `
+            {
+              "statusCode": 409,
+              "code": "UNIQUE_VIOLATION",
+              "message": "Resource already exists",
+              "fields": ["email"],
+              "path": "/users",
+              "requestId": "7f1c…",
+              "timestamp": "2026-11-30T10:00:00.000Z"
+            }
+          `,
+        }),
+        p(
+          'لو عايز تعدل بس جزء وتسيب الباقي للـ default، ورث من `BaseExceptionFilter` ونادي `super.catch(exception, host)`.',
+          'To customize only part and leave the rest to the default, extend `BaseExceptionFilter` and call `super.catch(exception, host)`.',
+        ),
+        code('typescript', `
+          @Catch(EntityNotFoundError)          // TypeORM
+          export class EntityNotFoundFilter extends BaseExceptionFilter {
+            catch(exception: EntityNotFoundError, host: ArgumentsHost) {
+              super.catch(new NotFoundException('Resource not found'), host);
+            }
+          }
+        `),
+        mistake(
+          'ترجع `exception.message` لكل الأخطاء للـ client. رسالة error من Postgres ممكن تكشف أسماء tables و columns وأحيانًا قيم. الـ 500 لازم ترجع رسالة عامة، والتفاصيل تروح للـ logs/Sentry مع `requestId`.',
+          'Returning `exception.message` to clients for every error. A Postgres error message can reveal table and column names, sometimes values. A 500 must return a generic message, with details going to logs/Sentry alongside `requestId`.',
+        ),
+        mistake(
+          'تعمل `try/catch` في كل controller عشان ترجع response منسق. ده بالظبط شغل الـ global filter — الـ controllers لازم تفضل happy-path بس.',
+          'Wrapping every controller in `try/catch` to format responses. That is exactly the global filter\'s job — controllers should stay happy-path only.',
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('`throw new Error(\'db down\')` في service من غير filter مخصوص. الـ client بيشوف إيه؟', '`throw new Error(\'db down\')` in a service with no custom filter. What does the client see?'),
+        options: [t('500 مع "db down"', '500 with "db down"'), t('500 مع "Internal server error"', '500 with "Internal server error"'), t('400', '400'), t('الـ app بيقع', 'The app crashes')],
+        answer: 1,
+        explanation: t('الـ built-in filter بيخفي تفاصيل أي exception مش `HttpException`.', 'The built-in filter hides details of any non-`HttpException`.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('`@Query(\'page\', new DefaultValuePipe(1), ParseIntPipe)` و الـ request مافيهوش `page`. القيمة إيه؟', '`@Query(\'page\', new DefaultValuePipe(1), ParseIntPipe)` and the request has no `page`. What is the value?'),
+        options: ['undefined', '1', 'NaN', '400'],
+        answer: 1,
+        explanation: t('الـ default بيتنفذ الأول وبعدين `ParseIntPipe` بيعدي الرقم.', 'The default runs first, then `ParseIntPipe` passes the number through.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('إزاي تخلي الـ global filter يقدر يحقن services؟', 'How can a global filter inject services?'),
+        options: [t('`app.useGlobalFilters(new F())`', '`app.useGlobalFilters(new F())`'), t('`{ provide: APP_FILTER, useClass: F }`', '`{ provide: APP_FILTER, useClass: F }`'), t('`@Global()`', '`@Global()`'), t('مستحيل', 'Impossible')],
+        answer: 1,
+        explanation: t('الـ `APP_FILTER` بيخليه provider في الـ container.', '`APP_FILTER` makes it a provider in the container.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('أنهي واحد مسموحله يعمل transform للـ argument؟', 'Which component may transform an argument?'),
+        options: ['Guard', 'Pipe', 'Filter', 'Middleware'],
+        answer: 1,
+        explanation: t('الـ pipe بيرجع القيمة الجديدة اللي الـ handler بياخدها.', 'A pipe returns the new value the handler receives.'),
+        difficulty: 'beginner',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Domain errors → HTTP', 'Domain errors → HTTP'),
+        difficulty: 'advanced',
+        requirements: [
+          t('اعمل `abstract class DomainError extends Error` فيه `code`', 'Create `abstract class DomainError extends Error` with a `code`'),
+          t('`NotFoundError` و `BusinessRuleError` و `ConflictError` يورثوا منه', '`NotFoundError`, `BusinessRuleError`, and `ConflictError` extend it'),
+          t('filter واحد `@Catch(DomainError)` يحولهم لـ 404/422/409 بشكل `{ code, message }`', 'A single `@Catch(DomainError)` filter maps them to 404/422/409 as `{ code, message }`'),
+        ],
+        solution: {
+          lang: 'typescript',
+          code: `export abstract class DomainError extends Error {
+  abstract readonly code: string;
+}
+export class NotFoundError extends DomainError { readonly code = 'NOT_FOUND'; }
+export class BusinessRuleError extends DomainError { constructor(public readonly code: string, msg: string) { super(msg); } }
+export class ConflictError extends DomainError { readonly code = 'CONFLICT'; }
+
+const STATUS = new Map<Function, number>([
+  [NotFoundError, 404],
+  [BusinessRuleError, 422],
+  [ConflictError, 409],
+]);
+
+@Catch(DomainError)
+export class DomainErrorFilter implements ExceptionFilter {
+  catch(err: DomainError, host: ArgumentsHost) {
+    const status = STATUS.get(err.constructor) ?? 400;
+    host.switchToHttp().getResponse<Response>().status(status).json({ code: err.code, message: err.message });
+  }
+}
+
+// app.module.ts
+providers: [
+  { provide: APP_FILTER, useClass: AllExceptionsFilter },
+  { provide: APP_FILTER, useClass: DomainErrorFilter },
+]`,
+        },
+        explanation: t('الـ services مابقتش تعرف HTTP. الـ filters المسجلة global بتتجرب من آخر واحد اتسجل، فالـ `DomainErrorFilter` المحدد بيمسك قبل الـ catch-all.', 'Services no longer know about HTTP. Global filters are tried from the last registered, so the specific `DomainErrorFilter` catches before the catch-all.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('إيه الفرق بين pipe و guard لو الاتنين ممكن يرفضوا الـ request؟', 'What is the difference between a pipe and a guard if both can reject a request?'),
+        a: t('الـ guard بيرد على "مسموحلك؟" بناءً على الـ context كله والـ metadata ويتنفذ بدري. الـ pipe بيشتغل على argument واحد ويرد على "القيمة دي صح؟ وحولها لإيه؟"، وبيتنفذ قبل الـ handler مباشرة. الـ guard بيرجع boolean، الـ pipe بيرجع القيمة الجديدة.', 'A guard answers "are you allowed?" using the whole context and metadata, and runs early. A pipe works on one argument and answers "is this value valid, and what should it become?", running right before the handler. A guard returns a boolean; a pipe returns the new value.'),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('إزاي تصمم error handling strategy لـ API كبير في Nest؟', 'How would you design an error-handling strategy for a large Nest API?'),
+        a: t('(1) شكل error موحد `{ statusCode, code, message, details?, requestId }`. (2) الـ domain بيرمي errors مستقلة عن HTTP بـ codes ثابتة. (3) filters: واحد للـ domain errors، واحد للـ ORM errors (unique/FK/not found)، و catch-all بيسجل لـ Sentry ويرجع 500 عام. (4) الـ validation errors بـ `exceptionFactory` بنفس الشكل. (5) مفيش `try/catch` في الـ controllers.', '(1) A unified error shape `{ statusCode, code, message, details?, requestId }`. (2) The domain throws HTTP-agnostic errors with stable codes. (3) Filters: one for domain errors, one for ORM errors (unique/FK/not found), and a catch-all that reports to Sentry and returns a generic 500. (4) Validation errors use `exceptionFactory` with the same shape. (5) No `try/catch` in controllers.'),
+        level: 'advanced',
+        kind: 'system-design',
+      },
+    ],
+    related: ['nestjs-request-pipeline', 'nestjs-dtos-validationpipe', 'nestjs-interceptors', 'nestjs-prisma'],
+    realWorld: [
+      t('الـ mobile apps بتعتمد على `code` ثابت (`INSUFFICIENT_STOCK`) عشان تعرض رسالة مترجمة بدل نص الـ backend.', 'Mobile apps rely on a stable `code` (`INSUFFICIENT_STOCK`) to show a localized message instead of backend text.'),
+      t('الـ `requestId` في كل error بيخلي الـ support يلاقي الـ log بالظبط من screenshot العميل.', 'A `requestId` in every error lets support find the exact log from a customer\'s screenshot.'),
+    ],
+  },
 ];
 
 export default lessons;

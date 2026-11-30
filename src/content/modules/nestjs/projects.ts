@@ -1489,6 +1489,305 @@ export class ExpireOrderProcessor extends WorkerHost {
       t('ERPs مصرية كتير بتبيع نفس السيستم لشركات مختلفة وكل شركة بتعمل roles بتاعتها — بالظبط التصميم ده.', 'Many ERPs sell the same system to different companies, each defining its own roles — exactly this design.'),
     ],
   },
+  // ───────────────────────────────────────────────────────────── 5. File upload & processing
+  {
+    id: 'nestjs-project-file-processing',
+    title: t('مشروع: File Upload و Processing Service', 'Project: File Upload & Processing Service'),
+    summary: t(
+      'Service لرفع الصور والـ CSV: presigned uploads مباشرة لـ S3، تحقق من نوع الملف الحقيقي، processing في BullMQ workers (thumbnails بـ sharp، import CSV بالـ streaming)، progress وحالة كل ملف.',
+      'A service for uploading images and CSVs: presigned uploads straight to S3, real file-type verification, processing in BullMQ workers (sharp thumbnails, streaming CSV import), with progress and per-file status.',
+    ),
+    difficulty: 'advanced',
+    minutes: 23,
+    group: G,
+    prerequisites: ['nestjs-versioning-uploads-streaming', 'nestjs-queues-bullmq', 'nestjs-advanced-email-files'],
+    objectives: [
+      t('تختار بين multipart عبر السيرفر و presigned URL', 'Choose between multipart-through-server and presigned URLs'),
+      t('تتحقق من الملفات بالـ magic bytes مش بالـ extension', 'Verify files by magic bytes, not extension'),
+      t('تعمل processing تقيل في workers منفصلة بـ retries و progress', 'Run heavy processing in separate workers with retries and progress'),
+      t('تعمل import لـ CSV كبير بالـ streaming من غير ما الـ memory تنفجر', 'Import a large CSV with streaming without exhausting memory'),
+    ],
+    sections: [
+      sec('requirements', t('الـ Requirements والقرار الأول', 'Requirements and the first decision'), [
+        p(
+          "تطبيق عقارات: السمسار بيرفع 30 صورة للشقة (كل واحدة 8MB من الموبايل)، ومحتاجين thumbnails بـ 3 مقاسات. والـ admin بيرفع CSV فيه 200 ألف وحدة من مطوّر عقاري. لو كل ده عدّى من خلال الـ Nest process، الـ event loop هيتخنق والـ memory هتتملي.",
+          "A real-estate app: an agent uploads 30 photos of an apartment (8MB each from a phone), and we need thumbnails in 3 sizes. An admin uploads a CSV with 200k units from a developer. If all of that flows through the Nest process, the event loop chokes and memory fills up.",
+        ),
+        table(
+          [t('الأسلوب', 'Approach'), t('إزاي', 'How'), t('امتى', 'When')],
+          [t('Multipart عبر Nest', 'Multipart through Nest'), t('`FileInterceptor` + Multer بيستقبل الملف', '`FileInterceptor` + Multer receives the file'), t('ملفات صغيرة (avatars < 2MB)، أو لازم تفحص قبل التخزين', 'Small files (avatars < 2MB), or when you must inspect before storing')],
+          [t('Presigned URL', 'Presigned URL'), t('السيرفر يدي URL موقّع، والـ client يرفع لـ S3 مباشرة', 'The server issues a signed URL; the client uploads straight to S3'), t('ملفات كبيرة/كتير — السيرفر مش بيشيل ولا byte', 'Large/many files — the server carries zero bytes')],
+        ),
+        diagram(`
+          sequenceDiagram
+            participant C as Client
+            participant API as Nest API
+            participant S3 as S3 / MinIO
+            participant Q as BullMQ
+            participant W as Worker
+            C->>API: POST /uploads intent name, type, size
+            API->>API: validate + create row status=pending
+            API-->>C: uploadUrl presigned PUT + uploadId
+            C->>S3: PUT file bytes
+            C->>API: POST /uploads/:id/complete
+            API->>S3: HEAD object size check
+            API->>Q: add process-upload jobId=uploadId
+            Q->>W: process
+            W->>S3: GET original, PUT thumbnails
+            W->>API: status=ready via DB
+        `),
+      ]),
+      sec('presign', t('الـ Upload intent والـ Presigned URL', 'Upload intent and presigned URL'), [
+        code('typescript', `
+          const ALLOWED = { 'image/jpeg': 15_000_000, 'image/png': 15_000_000, 'image/webp': 15_000_000, 'text/csv': 200_000_000 } as const;
+
+          export class CreateUploadDto {
+            @IsString() @MaxLength(200) fileName: string;
+            @IsIn(Object.keys(ALLOWED)) contentType: keyof typeof ALLOWED;
+            @IsInt() @Min(1) size: number;
+          }
+
+          @Injectable()
+          export class UploadsService {
+            constructor(
+              private readonly s3: S3Client,
+              @InjectRepository(Upload) private readonly repo: Repository<Upload>,
+              @InjectQueue('uploads') private readonly queue: Queue,
+              private readonly config: ConfigService,
+            ) {}
+
+            async createIntent(ownerId: string, dto: CreateUploadDto) {
+              if (dto.size > ALLOWED[dto.contentType]) throw new PayloadTooLargeException();
+              const key = \`raw/\${ownerId}/\${randomUUID()}\`;
+              const upload = await this.repo.save({ ownerId, key, contentType: dto.contentType, size: dto.size, status: 'pending' });
+
+              const url = await getSignedUrl(this.s3, new PutObjectCommand({
+                Bucket: this.config.getOrThrow('S3_BUCKET'), Key: key,
+                ContentType: dto.contentType, ContentLength: dto.size,
+              }), { expiresIn: 300 });
+
+              return { uploadId: upload.id, url, headers: { 'Content-Type': dto.contentType } };
+            }
+          }
+        `, {
+          notes: [
+            [21, 'الـ key بيتولّد على السيرفر بـ UUID — اسم الملف بتاع الـ user عمره ما يدخل في الـ path (path traversal و collisions).', 'The key is generated server-side with a UUID — the user\'s filename never enters the path (path traversal and collisions).'],
+            [26, 'الـ `ContentLength` و `ContentType` جزء من الـ signature: الـ client مايقدرش يرفع ملف أكبر أو بنوع تاني.', '`ContentLength` and `ContentType` are part of the signature: the client cannot upload a larger file or a different type.'],
+            [27, 'الـ URL صالح 5 دقايق بس.', 'The URL is valid for only 5 minutes.'],
+          ],
+          output: `
+            POST /uploads { "fileName": "living-room.jpg", "contentType": "image/jpeg", "size": 8123456 }
+            -> 201 { "uploadId": "u_17", "url": "https://bucket.s3...&X-Amz-Signature=...", "headers": {...} }
+          `,
+        }),
+        code('typescript', `
+          async complete(ownerId: string, id: string) {
+            const up = await this.repo.findOneBy({ id, ownerId, status: 'pending' });
+            if (!up) throw new NotFoundException();
+            const head = await this.s3.send(new HeadObjectCommand({ Bucket: this.bucket, Key: up.key }))
+              .catch(() => { throw new BadRequestException('File was not uploaded'); });
+            if (head.ContentLength !== up.size) throw new BadRequestException('Size mismatch');
+
+            await this.repo.update(id, { status: 'queued' });
+            await this.queue.add('process', { uploadId: id }, {
+              jobId: id, attempts: 4, backoff: { type: 'exponential', delay: 5_000 }, removeOnComplete: 1000,
+            });
+            return { status: 'queued' };
+          }
+        `, {
+          notes: [
+            [9, '`jobId: id` بيخلي الـ complete idempotent: لو الـ client بعته مرتين مش هتتعمل job تانية.', '`jobId: id` makes complete idempotent: a second call does not create another job.'],
+          ],
+        }),
+      ]),
+      sec('worker', t('الـ Worker: magic bytes و sharp', 'The worker: magic bytes and sharp'), [
+        p(
+          "الـ `Content-Type` اللي جاي من الـ client مجرد كلام. حد ممكن يرفع `.exe` ويسميه `photo.jpg`. فأول حاجة الـ worker بيعملها: يقرا أول bytes من الملف ويتأكد من الـ signature الحقيقية (JPEG بيبدأ بـ `FF D8 FF`، PNG بـ `89 50 4E 47`).",
+          "The client's `Content-Type` is just a claim. Someone can upload an `.exe` named `photo.jpg`. So the worker first reads the leading bytes and checks the real signature (JPEG starts with `FF D8 FF`, PNG with `89 50 4E 47`).",
+        ),
+        code('typescript', `
+          @Processor('uploads', { concurrency: 4 })
+          export class UploadProcessor extends WorkerHost {
+            private readonly log = new Logger(UploadProcessor.name);
+            constructor(private readonly storage: StorageService, private readonly uploads: UploadsRepo, private readonly csv: CsvImporter) { super(); }
+
+            async process(job: Job<{ uploadId: string }>) {
+              const up = await this.uploads.get(job.data.uploadId);
+              await this.uploads.setStatus(up.id, 'processing');
+
+              const head = await this.storage.readRange(up.key, 0, 4100);
+              const type = await fileTypeFromBuffer(head);              // 'file-type' package
+              const isCsv = up.contentType === 'text/csv' && !type;     // text has no magic bytes
+              if (!isCsv && type?.mime !== up.contentType) {
+                await this.uploads.fail(up.id, 'File content does not match its type');
+                throw new UnrecoverableError('type mismatch');
+              }
+
+              if (isCsv) return this.csv.import(up, (p) => job.updateProgress(p));
+
+              const original = await this.storage.getBuffer(up.key);
+              const sizes = [{ name: 'sm', w: 320 }, { name: 'md', w: 960 }, { name: 'lg', w: 1920 }];
+              const variants = await Promise.all(sizes.map(async ({ name, w }) => {
+                const out = await sharp(original).rotate().resize({ width: w, withoutEnlargement: true }).webp({ quality: 80 }).toBuffer();
+                const key = up.key.replace('raw/', \`img/\${name}/\`) + '.webp';
+                await this.storage.put(key, out, 'image/webp');
+                return { name, key };
+              }));
+              await this.uploads.ready(up.id, { variants });
+            }
+
+            @OnWorkerEvent('failed')
+            onFailed(job: Job, err: Error) {
+              if (job.attemptsMade >= (job.opts.attempts ?? 1)) this.uploads.fail(job.data.uploadId, err.message);
+              this.log.warn(\`upload \${job.data.uploadId} failed: \${err.message}\`);
+            }
+          }
+        `, {
+          notes: [
+            [1, '`concurrency: 4`: sharp بيستخدم libvips threads؛ زوّد العدد بحذر وراقب الـ CPU.', '`concurrency: 4`: sharp uses libvips threads; raise it cautiously while watching CPU.'],
+            [14, '`UnrecoverableError` بيقول لـ BullMQ متعملش retry — ملف مزوّر مش هيتصلّح بالمحاولة تاني.', '`UnrecoverableError` tells BullMQ not to retry — a forged file will not fix itself.'],
+            [21, '`.rotate()` من غير args بيطبّق الـ EXIF orientation، وبيشيل الـ EXIF (فيه GPS location!).', '`.rotate()` with no args applies EXIF orientation, and the output drops EXIF (which contains GPS location!).'],
+          ],
+        }),
+        warn(
+          "الـ worker في process منفصل (نفس الـ image، entrypoint تاني `node dist/worker.js` بـ `NestFactory.createApplicationContext`). كده الـ image processing التقيل مش بيأثر على latency الـ API.",
+          "Run the worker as a separate process (same image, different entrypoint `node dist/worker.js` using `NestFactory.createApplicationContext`). Heavy image processing then never affects API latency.",
+        ),
+      ]),
+      sec('csv', t('Import CSV كبير بالـ streaming', 'Streaming a large CSV import'), [
+        code('typescript', `
+          @Injectable()
+          export class CsvImporter {
+            constructor(private readonly storage: StorageService, private readonly ds: DataSource) {}
+
+            async import(up: Upload, progress: (p: number) => Promise<void>) {
+              const body = await this.storage.getStream(up.key);
+              const parser = body.pipe(parse({ columns: true, skip_empty_lines: true, trim: true }));
+
+              let batch: UnitRow[] = [];
+              let line = 0, bytes = 0;
+              const errors: { line: number; message: string }[] = [];
+              body.on('data', (c: Buffer) => (bytes += c.length));
+
+              for await (const record of parser) {
+                line++;
+                const row = plainToInstance(UnitRow, record);
+                const errs = await validate(row);
+                if (errs.length) { if (errors.length < 1000) errors.push({ line, message: Object.values(errs[0].constraints!)[0] }); continue; }
+                batch.push(row);
+                if (batch.length === 1000) {
+                  await this.flush(batch);
+                  batch = [];
+                  await progress(Math.round((bytes / up.size) * 100));
+                }
+              }
+              if (batch.length) await this.flush(batch);
+              return { imported: line - errors.length, errors };
+            }
+
+            private flush(rows: UnitRow[]) {
+              return this.ds.createQueryBuilder().insert().into(Unit).values(rows)
+                .orUpdate(['price', 'status'], ['external_id']).execute();
+            }
+          }
+        `, {
+          notes: [
+            [7, '`csv-parse` بيقرا الـ stream chunk بـ chunk — الـ memory ثابتة مهما كان حجم الملف.', '`csv-parse` reads the stream chunk by chunk — memory stays flat regardless of file size.'],
+            [14, '`for await` بيحترم الـ backpressure: مش هيقرا أكتر لحد ما الـ flush يخلص.', '`for await` respects backpressure: it will not read more until the flush completes.'],
+            [18, 'Row غلط مايوقفش الـ import كله؛ بنجمع أول 1000 error للـ report.', 'A bad row does not abort the import; we collect the first 1000 errors for a report.'],
+            [33, 'Upsert بـ `external_id` بيخلي إعادة الـ import (بعد retry) آمنة — idempotent.', 'Upserting on `external_id` makes re-running the import (after a retry) safe — idempotent.'],
+          ],
+          output: `
+            GET /uploads/u_88  -> { "status": "processing", "progress": 64 }
+            GET /uploads/u_88  -> { "status": "ready", "result": { "imported": 199874, "errors": [ { "line": 1203, "message": "price must be a positive number" } ] } }
+          `,
+        }),
+        mistake(
+          "`fs.readFileSync` أو `getBuffer` لملف CSV حجمه 200MB، وبعدين `split('\\n')`. ده بيعمل 3-4 نسخ في الـ memory ويوقع الـ worker بـ OOM.",
+          "`fs.readFileSync` or `getBuffer` on a 200MB CSV, then `split('\\n')`. That creates 3-4 copies in memory and crashes the worker with OOM.",
+        ),
+      ]),
+      sec('security-testing', t('الـ Security والـ Testing والـ Deployment', 'Security, testing and deployment'), [
+        ul(
+          ["الـ bucket private؛ القراءة بـ presigned GET قصير أو CDN بـ signed cookies.", "The bucket is private; reads use short presigned GETs or a CDN with signed cookies."],
+          ["Rate limit على `POST /uploads` وحد أقصى لعدد الـ pending uploads لكل user.", "Rate limit `POST /uploads` and cap pending uploads per user."],
+          ["Lifecycle rule في S3 تمسح `raw/` اللي `pending` أكتر من يوم (uploads متسابة).", "An S3 lifecycle rule deletes stale `raw/` objects older than a day (abandoned uploads)."],
+          ["SVG ممنوع كـ image (ممكن يكون فيه JavaScript ← stored XSS).", "SVG is not accepted as an image (it can contain JavaScript → stored XSS)."],
+          ["Tests: MinIO في Testcontainers؛ processor test بـ JPEG حقيقي صغير وبـ ملف نصي متسمّي `.jpg` (لازم يفشل من غير retry).", "Tests: MinIO in Testcontainers; a processor test with a tiny real JPEG and with a text file named `.jpg` (must fail without retries)."],
+          ["Deploy: deployment للـ API و deployment للـ workers، والـ workers بيعملوا autoscale على طول الـ queue.", "Deploy: one deployment for the API and one for workers; workers autoscale on queue length."],
+        ),
+        best(
+          "الـ status لكل upload في الـ DB (`pending → queued → processing → ready/failed`) هو الـ contract مع الـ frontend. ممكن تضيف WebSocket event أو SSE لما يتغير بدل الـ polling.",
+          "Each upload's status in the DB (`pending → queued → processing → ready/failed`) is the contract with the frontend. You can push a WebSocket event or SSE on change instead of polling.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('ميزة الـ presigned URL الأساسية؟', 'The main advantage of presigned URLs?'),
+        options: [t('أأمن من HTTPS', 'Safer than HTTPS'), t('الـ bytes مش بتعدّي على السيرفر بتاعك', 'Bytes never pass through your server'), t('مفيش حاجة لـ validation', 'No validation needed'), t('أرخص في الـ DB', 'Cheaper DB')],
+        answer: 1,
+        explanation: t('الـ client بيرفع لـ S3 مباشرة؛ الـ API بيوقّع بس ويتحقق بعدين.', 'The client uploads directly to S3; the API only signs and verifies afterwards.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('إزاي تعرف نوع الملف الحقيقي؟', 'How do you determine a file\'s real type?'),
+        options: [t('الـ extension', 'The extension'), t('الـ Content-Type header', 'The Content-Type header'), t('الـ magic bytes في أول الملف', 'The magic bytes at the start of the file'), t('حجم الملف', 'The file size')],
+        answer: 2,
+        explanation: t('الـ extension والـ header بيتحكم فيهم الـ client؛ الـ magic bytes جزء من المحتوى نفسه.', 'The extension and header are client-controlled; magic bytes are part of the content itself.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('ليه `UnrecoverableError` في حالة type mismatch؟', 'Why `UnrecoverableError` on a type mismatch?'),
+        options: [t('أسرع', 'Faster'), t('عشان مفيش فايدة من الـ retry', 'Because retrying cannot help'), t('عشان يمسح الملف', 'To delete the file'), t('الـ BullMQ بيطلبها', 'BullMQ requires it')],
+        answer: 1,
+        explanation: t('الـ retries للأخطاء المؤقتة (network)، مش للأخطاء الـ deterministic.', 'Retries are for transient errors (network), not deterministic ones.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Error report للـ CSV', 'CSV error report'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('لو فيه errors، اكتبها في CSV جديد (line, message) على S3', 'If there are errors, write them to a new CSV (line, message) on S3'),
+          t('رجّع presigned GET URL صالح ساعة في `GET /uploads/:id`', 'Return a one-hour presigned GET URL in `GET /uploads/:id`'),
+        ],
+        solution: {
+          lang: 'typescript',
+          code: `const csv = ['line,message', ...errors.map((e) => \`\${e.line},"\${e.message.replace(/"/g, '""')}"\`)].join('\\n');
+const reportKey = up.key.replace('raw/', 'reports/') + '.csv';
+await this.storage.put(reportKey, Buffer.from(csv), 'text/csv');
+await this.uploads.ready(up.id, { imported, errorReportKey: reportKey });
+
+// in GET /uploads/:id
+const errorReportUrl = up.errorReportKey
+  ? await getSignedUrl(this.s3, new GetObjectCommand({ Bucket: this.bucket, Key: up.errorReportKey }), { expiresIn: 3600 })
+  : null;`,
+        },
+        explanation: t('خلي بالك من الـ escaping للـ quotes في CSV، والـ URL بيتولّد وقت الطلب مش بيتخزن.', 'Mind CSV quote escaping, and generate the URL at request time rather than storing it.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('صمم service لرفع ومعالجة ملفات كبيرة في Nest.', 'Design a service for uploading and processing large files in Nest.'),
+        a: t('Presigned PUT لـ S3 بعد validation للنوع والحجم، row في الـ DB بـ status، endpoint `complete` بيعمل HEAD ويضيف BullMQ job بـ jobId ثابت. Worker منفصل بيتحقق من الـ magic bytes ويعمل processing (sharp / streaming parse) بـ retries و progress، والنتيجة في الـ DB. Bucket private، lifecycle للـ uploads المتسابة، وautoscale للـ workers على طول الـ queue.', 'Presigned PUT to S3 after type and size validation, a DB row with a status, a `complete` endpoint that HEADs the object and enqueues a BullMQ job with a fixed jobId. A separate worker checks magic bytes and processes (sharp / streaming parse) with retries and progress, storing results in the DB. Private bucket, lifecycle rules for abandoned uploads, and workers autoscaled on queue length.'),
+        level: 'advanced',
+        kind: 'scenario',
+      },
+      {
+        q: t('إزاي تعالج CSV فيه مليون سطر من غير OOM؟', 'How do you process a million-line CSV without OOM?'),
+        a: t('Stream من الـ storage لـ `csv-parse`، `for await` عشان الـ backpressure، batches من 1000 بـ bulk insert/upsert، والـ validation لكل row مع تجميع الـ errors بدل ما توقف.', 'Stream from storage into `csv-parse`, use `for await` for backpressure, batch 1000 rows into bulk insert/upsert, and validate per row while collecting errors instead of aborting.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+    ],
+    related: ['nestjs-versioning-uploads-streaming', 'nestjs-queues-bullmq', 'nestjs-queues-reliability', 'nestjs-project-notifications'],
+    realWorld: [
+      t('Instagram و Airbnb بيرفعوا الصور مباشرة للـ storage وبيعملوا الـ resizing في pipelines منفصلة.', 'Instagram and Airbnb upload photos directly to storage and resize them in separate pipelines.'),
+      t('أنظمة الـ HR والـ ERP بتعمل bulk import لـ Excel/CSV بنفس الطريقة: job، progress bar، و error report.', 'HR and ERP systems do bulk Excel/CSV imports the same way: a job, a progress bar and an error report.'),
+    ],
+  },
 ];
 
 export default lessons;

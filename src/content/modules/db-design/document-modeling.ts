@@ -102,7 +102,7 @@ const lesson: Lesson = {
       ),
     ]),
     sec('patterns', t('الـ Patterns المشهورة', 'Well-known patterns'), [
-      h('Subset pattern', 'Subset pattern'),
+      h('الـ Subset pattern', 'Subset pattern'),
       p(
         "خزّن جزء صغير بيتعرض على طول (آخر 5 reviews) جوه الـ parent، والباقي في collection منفصل. صفحة المنتج تتقرا في read واحد، وصفحة \"كل الـ reviews\" تعمل query على الـ collection التاني.",
         "Store a small, frequently displayed subset (the latest 5 reviews) inside the parent and the rest in a separate collection. The product page loads in one read, and the \"all reviews\" page queries the other collection.",
@@ -123,12 +123,12 @@ const lesson: Lesson = {
           [7, 'computed pattern: نخزن العدد والمجموع عشان المتوسط يتحسب من غير aggregation.', 'Computed pattern: store count and sum so the average needs no aggregation.'],
         ],
       }),
-      h('Extended reference', 'Extended reference'),
+      h('الـ Extended reference', 'Extended reference'),
       p(
         "بدل ما تخزن `customerId` بس وتعمل `$lookup` كل مرة، خزّن معاه الـ fields اللي بتتعرض دايماً (`name`، `phone`). ده denormalization مقصود؛ اختار fields نادراً ما بتتغير.",
         "Instead of storing only `customerId` and running `$lookup` every time, store the fields that are always displayed (`name`, `phone`) alongside it. This is deliberate denormalization; choose fields that rarely change.",
       ),
-      h('Bucket pattern', 'Bucket pattern'),
+      h('الـ Bucket pattern', 'Bucket pattern'),
       p(
         "للـ time-series (قراءات sensors، events): بدل document لكل قراءة، اعمل document لكل sensor لكل ساعة فيه array محدودة من القراءات. عدد الـ documents والـ index entries بيقل جداً.",
         "For time-series (sensor readings, events): instead of one document per reading, use one document per sensor per hour holding a bounded array of readings. Document and index entry counts drop dramatically.",
@@ -151,7 +151,7 @@ const lesson: Lesson = {
         "MongoDB 5.0+ فيه time-series collections بتعمل الـ bucketing ده أوتوماتيك. استخدمها للـ metrics بدل ما تعمله بإيدك.",
         "MongoDB 5.0+ offers time-series collections that do this bucketing automatically. Prefer them for metrics instead of hand-rolling buckets.",
       ),
-      h('Outlier pattern', 'Outlier pattern'),
+      h('الـ Outlier pattern', 'Outlier pattern'),
       p(
         "لو 99% من الكتب ليها أقل من 50 مشتري بس كام كتاب ليهم ملايين: سيب الـ embedding للعادي، وللـ outlier حط flag `hasOverflow: true` وكمّل الباقي في documents تانية. متصممش الـ schema كلها عشان الحالة النادرة.",
         "If 99% of books have under 50 buyers but a few have millions: keep embedding for the normal case, and for outliers set `hasOverflow: true` and spill the rest into overflow documents. Do not design the whole schema around the rare case.",

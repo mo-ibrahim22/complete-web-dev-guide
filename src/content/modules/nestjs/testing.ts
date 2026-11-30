@@ -493,7 +493,7 @@ it.each([
         q: t('أحسن طريقة لاختبار migrations؟', 'Best way to test migrations?'),
         options: ['synchronize: true', t('تشغيلها على Postgres حقيقية في الـ tests', 'Run them on real Postgres in tests'), 'SQLite', t('يدوي', 'Manually')],
         answer: 1,
-        explanation: t('Testcontainers + `runMigrations()`.', 'Testcontainers + `runMigrations()`.'),
+        explanation: t('استخدم Testcontainers + `runMigrations()`.', 'Testcontainers + `runMigrations()`.'),
         difficulty: 'intermediate',
       },
       {

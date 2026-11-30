@@ -24,9 +24,10 @@ export function Playground(props: { html?: string; css?: string; js?: string; ti
   const frame = useRef<HTMLIFrameElement>(null);
   const hasVisual = !!initial.html || !!initial.css;
 
+  // Defaults live in the first cascade layer so any user CSS (layered or not) overrides them.
   const build = useCallback(
     (f: typeof files) => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>body{font-family:system-ui,sans-serif;margin:12px;color:${theme === 'dark' ? '#e6e8ee' : '#14171f'};background:${theme === 'dark' ? '#12151c' : '#ffffff'}}${f.css}</style>
+<style>@layer pg-defaults{body{font-family:system-ui,sans-serif;margin:12px;color:${theme === 'dark' ? '#e6e8ee' : '#14171f'};background:${theme === 'dark' ? '#12151c' : '#ffffff'}}}${f.css}</style>
 <script>(function(){var C='${channel}';function s(v){try{if(v instanceof Error)return v.name+': '+v.message;if(typeof v==='object'&&v!==null)return JSON.stringify(v,null,0);return String(v)}catch(e){return String(v)}}
 ['log','info','warn','error'].forEach(function(l){var o=console[l];console[l]=function(){var a=[].slice.call(arguments);parent.postMessage({c:C,l:l,t:a.map(s).join(' ')},'*');o.apply(console,a)}});
 window.addEventListener('error',function(e){parent.postMessage({c:C,l:'error',t:'Uncaught '+e.message},'*')});

@@ -441,5 +441,403 @@ export function DebouncedSearch() {
       t('Analytics: إرسال page view لما الـ route يتغير.', 'Analytics: sending a page view whenever the route changes.'),
     ],
   },
+  // ───────────────────────────────────────────── 7. react-context-reducer
+  {
+    id: 'react-context-reducer',
+    title: t('الـ Context API و useReducer', 'Context API and useReducer'),
+    summary: t(
+      'إزاي تحل الـ prop drilling بـ `createContext` و `useContext`، وتنظّم الـ state المعقد بـ `useReducer`، وتجمعهم مع بعض في store صغير — ومشاكل الأداء اللي لازم تعرفها.',
+      'Solving prop drilling with `createContext` and `useContext`, organizing complex state with `useReducer`, combining them into a small store — and the performance pitfalls you must know.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 22,
+    group,
+    prerequisites: ['react-state-events', 'react-effects-refs', 'typescript-unions-aliases'],
+    objectives: [
+      t('تعرف الـ prop drilling وإمتى يبقى مشكلة فعلاً', 'Recognize prop drilling and when it is actually a problem'),
+      t('تعمل context typed بـ TypeScript و custom hook بيحميه', 'Create a typed context with a guarding custom hook'),
+      t('تكتب reducer pure بـ discriminated union actions', 'Write a pure reducer with discriminated-union actions'),
+      t('تجمع context + reducer وتقسّم الـ contexts عشان تقلل الـ re-renders', 'Combine context with a reducer and split contexts to reduce re-renders'),
+    ],
+    sections: [
+      sec('prop-drilling', t('مشكلة الـ prop drilling', 'The prop drilling problem'), [
+        p(
+          "بص، الـ one-way data flow حلو، بس لما داتا زي المستخدم الحالي أو الـ theme أو اللغة يحتاجها component في level 6، بتلاقي نفسك بتعدّيها في 5 components مش محتاجينها أصلاً — بس بيوصّلوها. ده اسمه **prop drilling**. زي ما تبعت طلب من الكاشير للمطبخ عن طريق 4 موظفين كل واحد يقول للي بعده.",
+          "One-way data flow is great, but when data such as the current user, theme or language is needed six levels deep, you end up threading it through five components that do not use it — they merely forward it. That is **prop drilling**. It is like a cashier passing an order to the kitchen through four staff members, each repeating it to the next.",
+        ),
+        diagram(t(`
+          flowchart TB
+            subgraph Drilling["من غير Context"]
+              A1["App: user"] -->|user| B1["Layout"]
+              B1 -->|user| C1["Sidebar"]
+              C1 -->|user| D1["Menu"]
+              D1 -->|user| E1["Avatar - بيستخدمه"]
+            end
+            subgraph Ctx["بـ Context"]
+              A2["App: UserContext value=user"] --> B2["Layout"]
+              B2 --> C2["Sidebar"]
+              C2 --> D2["Menu"]
+              D2 --> E2["Avatar: useContext"]
+              A2 -. "مباشرة" .-> E2
+            end
+        `, `
+          flowchart TB
+            subgraph Drilling["Without Context"]
+              A1["App: user"] -->|user| B1["Layout"]
+              B1 -->|user| C1["Sidebar"]
+              C1 -->|user| D1["Menu"]
+              D1 -->|user| E1["Avatar - uses it"]
+            end
+            subgraph Ctx["With Context"]
+              A2["App: UserContext value=user"] --> B2["Layout"]
+              B2 --> C2["Sidebar"]
+              C2 --> D2["Menu"]
+              D2 --> E2["Avatar: useContext"]
+              A2 -. "directly" .-> E2
+            end
+        `)),
+        tip(
+          "مش كل drilling وحش. 2-3 levels عادي وواضح. وقبل الـ context جرّب **composition**: ابعت الـ component نفسه كـ `children` بدل ما تبعت الداتا لتحت — `<Layout sidebar={<Menu user={user} />} />`.",
+          "Not all drilling is bad. Two or three levels is fine and explicit. Before reaching for context, try **composition**: pass the component as `children` instead of passing data down — `<Layout sidebar={<Menu user={user} />} />`.",
+        ),
+      ]),
+      sec('context-basics', t('الـ createContext و useContext', 'createContext and useContext'), [
+        code('tsx', `
+          import { createContext, useContext, useState, type ReactNode } from 'react';
+
+          type Theme = 'light' | 'dark';
+          interface ThemeCtx { theme: Theme; toggle: () => void }
+
+          const ThemeContext = createContext<ThemeCtx | null>(null);
+
+          export function ThemeProvider({ children }: { children: ReactNode }) {
+            const [theme, setTheme] = useState<Theme>('light');
+            const toggle = () => setTheme((t) => (t === 'light' ? 'dark' : 'light'));
+
+            return <ThemeContext value={{ theme, toggle }}>{children}</ThemeContext>;
+          }
+
+          export function useTheme() {
+            const ctx = useContext(ThemeContext);
+            if (!ctx) throw new Error('useTheme must be used inside <ThemeProvider>');
+            return ctx;
+          }
+
+          // Anywhere below the provider:
+          function ThemeButton() {
+            const { theme, toggle } = useTheme();
+            return <button onClick={toggle}>Current: {theme}</button>;
+          }
+        `, {
+          title: t('context للـ theme بـ TypeScript', 'A typed theme context'),
+          notes: [
+            [6, 'الـ default `null` بيخلينا نكتشف لو حد استخدم الـ context برا الـ provider.', 'A `null` default lets us detect usage outside the provider.'],
+            [12, 'React 19: تقدر تكتب `<ThemeContext value>` مباشرة بدل `<ThemeContext.Provider>`.', 'React 19: render `<ThemeContext value>` directly instead of `<ThemeContext.Provider>`.'],
+            ['15-19', 'custom hook بيخفي الـ context ويدّي error واضح ويرجّع type من غير `null`.', 'A custom hook hides the context, gives a clear error and returns a non-null type.'],
+          ],
+          output: '[Current: light] → click → [Current: dark]',
+        }),
+        version(
+          "React 19+: `<Context value={...}>` بقى يشتغل كـ provider و `<Context.Provider>` هيتعمله deprecate مستقبلاً. وكمان `use(Context)` بيقرا الـ context زي `useContext` بس ينفع تستخدمه جوه `if` أو loop.",
+          "React 19+: `<Context value={...}>` works as a provider and `<Context.Provider>` will be deprecated in the future. Also, `use(Context)` reads context like `useContext` but may be called inside `if` statements or loops.",
+        ),
+        p(
+          "إزاي بيشتغل: `useContext` بيدوّر لفوق في الشجرة على أقرب provider لنفس الـ context ويرجّع الـ `value` بتاعه. لو مفيش، بيرجّع الـ default. ولما الـ `value` يتغير (بـ `Object.is`)، **كل** component بيقرا الـ context ده بيعمل re-render — حتى لو جوه `React.memo`.",
+          "How it works: `useContext` walks up the tree to the nearest provider of that context and returns its `value`, or the default if none exists. When `value` changes (by `Object.is`), **every** component reading that context re-renders — even inside `React.memo`.",
+        ),
+        table(
+          [t('استخدام مناسب للـ Context', 'Good context use'), t('استخدام مش مناسب', 'Poor context use')],
+          [t('Theme، اللغة، direction (RTL)', 'Theme, locale, direction (RTL)'), t('state بيتغير كل keystroke', 'State that changes on every keystroke')],
+          [t('المستخدم الحالي والـ session', 'Current user and session'), t('server data (استخدم TanStack Query)', 'Server data (use TanStack Query)')],
+          [t('Dependency injection: API client، feature flags', 'Dependency injection: API client, feature flags'), t('State عالمي كبير ومعقد بيتغير كتير', 'Large, frequently-changing global state')],
+          [t('State مشترك جوه compound component (Tabs، Accordion)', 'State shared inside a compound component (Tabs, Accordion)'), t('كبديل لكل props', 'A replacement for all props')],
+        ),
+      ]),
+      sec('use-reducer', t('الـ useReducer: state logic في مكان واحد', 'useReducer: state logic in one place'), [
+        p(
+          "لما الـ state يبقى فيه كذا field بيتغيروا مع بعض، وكذا event handler بيعدّل فيه بطرق مختلفة، الـ `useState` بيتفرتك في كل حتة. الـ `useReducer` بيجمع كل منطق التغيير في **pure function** واحدة: `(state, action) => newState`. الـ components بتبعت **إيه اللي حصل** (action)، والـ reducer بيقرر **الـ state يبقى إيه**. ده نفس pattern الـ Redux.",
+          "When state has several fields that change together and many handlers modify it in different ways, `useState` logic scatters everywhere. `useReducer` centralizes all update logic in one **pure function**: `(state, action) => newState`. Components dispatch **what happened** (an action) and the reducer decides **what the state becomes**. This is the same pattern Redux uses.",
+        ),
+        code('tsx', `
+          interface CartItem { id: string; name: string; price: number; qty: number }
+          interface CartState { items: CartItem[]; coupon: string | null }
+
+          type CartAction =
+            | { type: 'added'; item: Omit<CartItem, 'qty'> }
+            | { type: 'qty_changed'; id: string; qty: number }
+            | { type: 'removed'; id: string }
+            | { type: 'coupon_applied'; code: string }
+            | { type: 'cleared' };
+
+          export function cartReducer(state: CartState, action: CartAction): CartState {
+            switch (action.type) {
+              case 'added': {
+                const existing = state.items.find((i) => i.id === action.item.id);
+                return {
+                  ...state,
+                  items: existing
+                    ? state.items.map((i) => (i.id === action.item.id ? { ...i, qty: i.qty + 1 } : i))
+                    : [...state.items, { ...action.item, qty: 1 }],
+                };
+              }
+              case 'qty_changed':
+                return {
+                  ...state,
+                  items: state.items
+                    .map((i) => (i.id === action.id ? { ...i, qty: action.qty } : i))
+                    .filter((i) => i.qty > 0),
+                };
+              case 'removed':
+                return { ...state, items: state.items.filter((i) => i.id !== action.id) };
+              case 'coupon_applied':
+                return { ...state, coupon: action.code.toUpperCase() };
+              case 'cleared':
+                return { items: [], coupon: null };
+              default: {
+                const _exhaustive: never = action;
+                return state;
+              }
+            }
+          }
+        `, {
+          title: t('reducer لسلة مشتريات', 'A shopping-cart reducer'),
+          notes: [
+            ['4-9', 'discriminated union: TypeScript بيعرف شكل كل action من الـ `type` (شفناها في [[typescript-narrowing]]).', 'A discriminated union: TypeScript knows each action\'s shape from `type` (see [[typescript-narrowing]]).'],
+            [11, 'pure: مفيش fetch ولا `Math.random` ولا mutation — بس حساب state جديد.', 'Pure: no fetch, no `Math.random`, no mutation — only computing new state.'],
+            ['36-37', 'الـ `never` بيخلي TypeScript يشتكي لو ضفت action ونسيت تتعامل معاه.', '`never` makes TypeScript complain if you add an action and forget to handle it.'],
+          ],
+        }),
+        code('tsx', `
+          import { useReducer } from 'react';
+
+          export function Cart() {
+            const [state, dispatch] = useReducer(cartReducer, { items: [], coupon: null });
+            const total = state.items.reduce((s, i) => s + i.price * i.qty, 0);
+
+            return (
+              <>
+                <button onClick={() => dispatch({ type: 'added', item: { id: 'k1', name: 'Koshary', price: 60 } })}>
+                  Add Koshary
+                </button>
+                {state.items.map((i) => (
+                  <div key={i.id}>
+                    {i.name} × {i.qty}
+                    <button onClick={() => dispatch({ type: 'qty_changed', id: i.id, qty: i.qty - 1 })}>−</button>
+                  </div>
+                ))}
+                <p>Total: {total} EGP</p>
+              </>
+            );
+          }
+        `, {
+          notes: [
+            [4, '`dispatch` ثابت (نفس الـ reference) طول عمر الـ component — آمن تبعته لتحت أو تحطه في deps.', '`dispatch` is stable for the component\'s lifetime — safe to pass down or list in deps.'],
+            [5, 'الـ total derived — مش جوه الـ state.', 'The total is derived — not stored in state.'],
+          ],
+          output: 'Add Koshary ×2 → "Koshary × 2", Total: 120 EGP',
+        }),
+        best(
+          "سمّي الـ actions بالـ event اللي حصل (`'added'`، `'coupon_applied'`) مش بالـ setter (`'setItems'`). كده الـ reducer هو اللي بيقرر، والـ logs بتحكي قصة واضحة.",
+          "Name actions after what happened (`'added'`, `'coupon_applied'`) rather than setters (`'setItems'`). The reducer then owns the decision and logs read like a story.",
+        ),
+        table(
+          [t('', ''), 'useState', 'useReducer'],
+          [t('مناسب لـ', 'Best for'), t('قيم مستقلة وبسيطة', 'Simple independent values'), t('state مترابط، transitions كتير', 'Related state with many transitions')],
+          [t('مكان المنطق', 'Where logic lives'), t('في الـ handlers', 'In handlers'), t('في reducer واحد', 'In one reducer')],
+          [t('الاختبار', 'Testing'), t('عن طريق الـ component', 'Through the component'), t('pure function — test من غير React', 'Pure function — test without React')],
+          [t('الكود', 'Boilerplate'), t('أقل', 'Less'), t('أكتر (actions + switch)', 'More (actions + switch)')],
+        ),
+      ]),
+      sec('context-plus-reducer', t('Context + Reducer: store صغير', 'Context + reducer: a small store'), [
+        p(
+          "لما تجمع الاتنين بتاخد state مشترك لشجرة كاملة من غير library. الحيلة المهمة: **افصل الـ state عن الـ dispatch في contexts مختلفة**. الـ `dispatch` ثابت، فالـ components اللي بتبعت actions بس (زي زرار \"أضف للسلة\") مش هتعمل re-render لما السلة تتغير.",
+          "Combining the two gives you shared state for a whole subtree without a library. The key trick: **put state and dispatch in separate contexts**. `dispatch` is stable, so components that only send actions (like an \"Add to cart\" button) do not re-render when the cart changes.",
+        ),
+        code('tsx', `
+          const CartStateContext = createContext<CartState | null>(null);
+          const CartDispatchContext = createContext<React.Dispatch<CartAction> | null>(null);
+
+          export function CartProvider({ children }: { children: ReactNode }) {
+            const [state, dispatch] = useReducer(cartReducer, { items: [], coupon: null });
+            return (
+              <CartStateContext value={state}>
+                <CartDispatchContext value={dispatch}>{children}</CartDispatchContext>
+              </CartStateContext>
+            );
+          }
+
+          export function useCart() {
+            const s = useContext(CartStateContext);
+            if (!s) throw new Error('useCart must be used inside <CartProvider>');
+            return s;
+          }
+          export function useCartDispatch() {
+            const d = useContext(CartDispatchContext);
+            if (!d) throw new Error('useCartDispatch must be used inside <CartProvider>');
+            return d;
+          }
+
+          // Re-renders only on cart changes:
+          function CartBadge() {
+            const { items } = useCart();
+            return <span>{items.reduce((n, i) => n + i.qty, 0)}</span>;
+          }
+          // Never re-renders because of cart changes:
+          function AddButton({ item }: { item: Omit<CartItem, 'qty'> }) {
+            const dispatch = useCartDispatch();
+            return <button onClick={() => dispatch({ type: 'added', item })}>Add</button>;
+          }
+        `, {
+          notes: [
+            ['1-2', 'contextين: واحد للقراية وواحد للكتابة.', 'Two contexts: one to read, one to write.'],
+            ['29-32', 'بيقرا الـ dispatch context بس — اللي قيمته عمرها ما بتتغير.', 'Reads only the dispatch context — whose value never changes.'],
+          ],
+        }),
+        mistake(
+          "`<Ctx value={{ user, setUser }}>` في component بيعمل re-render كتير. الـ object literal بيتعمل جديد كل render، فكل الـ consumers بيعملوا re-render حتى لو `user` متغيرش. استخدم `useMemo` للـ value، أو افصل الـ contexts (الـ React Compiler بيعمل الـ memo ده أوتوماتيك).",
+          "`<Ctx value={{ user, setUser }}>` in a frequently re-rendering component. The object literal is new every render, so all consumers re-render even if `user` did not change. Memoize the value with `useMemo` or split contexts (the React Compiler memoizes this automatically).",
+        ),
+        warn(
+          "الـ Context مش state management library: مفيش selectors، فأي تغيير في الـ value بيعمل re-render لكل consumer. لو الـ state كبير وبيتغير كتير، شوف Zustand أو Redux Toolkit في [[react-state-management]].",
+          "Context is not a state-management library: there are no selectors, so any value change re-renders every consumer. For large, frequently changing state, see Zustand or Redux Toolkit in [[react-state-management]].",
+        ),
+      ]),
+      sec('angular-comparison', t('مقارنة بـ Angular DI', 'Comparison with Angular DI'), [
+        p(
+          "الـ Context في React أقرب حاجة للـ hierarchical injectors في [[angular]]: الـ provider في مكان في الشجرة بيدّي قيمة لكل اللي تحته، وأقرب provider بيكسب.",
+          "React context is the closest thing to [[angular]]'s hierarchical injectors: a provider somewhere in the tree supplies a value to everything below it, and the nearest provider wins.",
+        ),
+        table(
+          [t('', ''), 'Angular', 'React'],
+          [t('مشاركة state/services', 'Sharing state/services'), t('`@Injectable` service + DI', '`@Injectable` service + DI'), t('Context + custom hook', 'Context + custom hook')],
+          [t('Scope', 'Scope'), t('`providedIn: root` أو `providers` في component', '`providedIn: root` or component `providers`'), t('مكان الـ Provider في الشجرة', 'Where the Provider is placed')],
+          [t('Reactivity', 'Reactivity'), t('signals أو RxJS جوه الـ service', 'Signals or RxJS inside the service'), t('تغيير الـ value بيعمل re-render للـ consumers', 'Changing value re-renders consumers')],
+          [t('منطق الـ state', 'State logic'), t('methods في الـ service', 'Service methods'), t('reducer أو hooks', 'Reducer or hooks')],
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('لما `value` بتاع provider يتغير، مين بيعمل re-render؟', 'When a provider\'s `value` changes, what re-renders?'),
+        options: [t('الـ provider بس', 'Only the provider'), t('كل component بيقرا الـ context ده تحته، حتى لو memo', 'Every component below reading that context, even memoized ones'), t('الـ app كله', 'The entire app'), t('ولا حاجة', 'Nothing')],
+        answer: 1,
+        explanation: t('الـ context بيتخطى الـ memo ويوصل لكل consumer.', 'Context bypasses memo and reaches every consumer.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('إيه اللي **ممنوع** في الـ reducer؟', 'What is **not** allowed in a reducer?'),
+        options: [t('switch على `action.type`', 'Switching on `action.type`'), t('إرجاع object جديد', 'Returning a new object'), t('fetch أو mutation للـ state', 'Fetching or mutating state'), t('حسابات', 'Calculations')],
+        answer: 2,
+        explanation: t('الـ reducer لازم pure — React ممكن تنده مرتين في StrictMode.', 'Reducers must be pure — React may call them twice in StrictMode.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('ليه نفصل الـ state والـ dispatch في contexts مختلفة؟', 'Why split state and dispatch into separate contexts?'),
+        options: [t('عشان TypeScript', 'For TypeScript'), t('عشان الـ components اللي بتبعت actions بس متعملش re-render مع كل تغيير', 'So components that only dispatch do not re-render on every change'), t('إجباري', 'It is mandatory'), t('عشان الـ SSR', 'For SSR')],
+        answer: 1,
+        explanation: t('الـ dispatch reference ثابت، فالـ context بتاعه عمره ما بيتغير.', 'The dispatch reference is stable, so its context never changes.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('في React 19 إيه الطريقة الجديدة لكتابة الـ provider؟', 'In React 19, what is the new way to render a provider?'),
+        options: ['`<Ctx.Provider value>`', '`<Ctx value>`', '`provide(Ctx)`', '`<Provider ctx={Ctx}>`'],
+        answer: 1,
+        explanation: t('الـ context نفسه بقى ينفع يتعمله render كـ provider.', 'The context object itself can now be rendered as a provider.'),
+        difficulty: 'beginner',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Auth context بـ reducer', 'Auth context with a reducer'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('الـ state يبقى `{ status: "anonymous" } | { status: "authenticated", user }` (discriminated union)', 'State: `{ status: "anonymous" } | { status: "authenticated", user }` (a discriminated union)'),
+          t('actions: `logged_in` و `logged_out`', 'Actions: `logged_in` and `logged_out`'),
+          t('hook `useAuth()` بيرجّع الـ state و functions `login(user)` و `logout()` ويرمي error برا الـ provider', 'A `useAuth()` hook returning state plus `login(user)` and `logout()`, throwing outside the provider'),
+        ],
+        hints: [t('استخدم `useMemo` للـ value عشان ميتعملش جديد كل render.', 'Wrap the value in `useMemo` so it is not recreated every render.')],
+        solution: {
+          lang: 'tsx',
+          code: `type User = { id: string; name: string };
+type AuthState = { status: 'anonymous' } | { status: 'authenticated'; user: User };
+type AuthAction = { type: 'logged_in'; user: User } | { type: 'logged_out' };
+
+function authReducer(_s: AuthState, a: AuthAction): AuthState {
+  switch (a.type) {
+    case 'logged_in': return { status: 'authenticated', user: a.user };
+    case 'logged_out': return { status: 'anonymous' };
+  }
+}
+
+interface AuthCtx { state: AuthState; login: (u: User) => void; logout: () => void }
+const AuthContext = createContext<AuthCtx | null>(null);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [state, dispatch] = useReducer(authReducer, { status: 'anonymous' });
+  const value = useMemo<AuthCtx>(() => ({
+    state,
+    login: (user) => dispatch({ type: 'logged_in', user }),
+    logout: () => dispatch({ type: 'logged_out' }),
+  }), [state]);
+  return <AuthContext value={value}>{children}</AuthContext>;
+}
+
+export function useAuth() {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth must be used inside <AuthProvider>');
+  return ctx;
+}
+
+function Greeting() {
+  const { state, logout } = useAuth();
+  return state.status === 'authenticated'
+    ? <p>Hi {state.user.name} <button onClick={logout}>Logout</button></p>
+    : <p>Please sign in</p>;
+}`,
+        },
+        explanation: t(
+          "الـ discriminated union بيمنع حالات مستحيلة (مستخدم موجود و status anonymous). الـ `useMemo` بيخلي الـ value تتغير بس لما الـ state يتغير. والـ narrowing على `status` بيخلي `state.user` متاح بأمان.",
+          "The discriminated union rules out impossible states (a user with an anonymous status). `useMemo` changes the value only when state changes. Narrowing on `status` makes `state.user` safely accessible.",
+        ),
+      },
+    ],
+    interview: [
+      {
+        q: t('Context ولا Redux/Zustand؟ إمتى كل واحد؟', 'Context or Redux/Zustand — when to use each?'),
+        a: t(
+          "الـ Context أداة **نقل** قيمة لشجرة (dependency injection)، مش state manager. ممتاز للقيم اللي نادراً ما بتتغير (theme، user، locale). مشكلته إن مفيش selectors، فأي تغيير بيعمل re-render لكل consumer. لما الـ state العالمي يكبر ويتغير كتير ومحتاج selectors و devtools و middleware، Zustand أو Redux Toolkit أنسب. والـ server data مكانها TanStack Query.",
+          "Context is a **transport** for values down a tree (dependency injection), not a state manager. It is excellent for rarely-changing values (theme, user, locale). Its weakness is no selectors, so any change re-renders every consumer. When global state grows and changes often, needing selectors, devtools and middleware, Zustand or Redux Toolkit fit better. Server data belongs in TanStack Query.",
+        ),
+        level: 'mid',
+        kind: 'concept',
+        followUps: [t('إزاي تقلل re-renders الـ context؟', 'How do you reduce context re-renders?')],
+        mistakes: [t('إنك تقول إن Context بيحل محل Redux في كل الحالات', 'Claiming Context replaces Redux in every case')],
+      },
+      {
+        q: t('إمتى تختار `useReducer` بدل `useState`؟', 'When do you choose `useReducer` over `useState`?'),
+        a: t(
+          "لما الـ state فيه أجزاء مترابطة بتتغير مع بعض، أو الـ next state بيعتمد على الـ previous بمنطق معقد، أو عندك handlers كتير بتعدّل نفس الـ state. الـ reducer بيجمع المنطق في pure function سهل تختبرها، وبيدّيك `dispatch` ثابت تبعته لتحت.",
+          "When state has related parts that change together, the next state depends on the previous one through complex logic, or many handlers modify the same state. A reducer centralizes logic in an easily tested pure function and provides a stable `dispatch` to pass down.",
+        ),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('كل الـ app بيعمل re-render لما المستخدم يكتب في search. الـ state في context عالمي. تعمل إيه؟', 'The whole app re-renders as the user types in a search box whose state lives in a global context. What do you do?'),
+        a: t(
+          "أنزّل الـ search state لأقرب component محتاجه (colocation). لو لازم يبقى مشترك، أفصله في context لوحده بعيد عن الـ contexts التانية، أو أنقله لـ store فيه selectors زي Zustand. وأتأكد إن الـ provider value متعمله memo.",
+          "Move the search state down to the closest component that needs it (colocation). If it must be shared, put it in its own context separate from others, or move it to a store with selectors such as Zustand. Also ensure the provider value is memoized.",
+        ),
+        level: 'mid',
+        kind: 'scenario',
+      },
+    ],
+    related: ['react-state-events', 'react-custom-hooks', 'react-state-management', 'react-performance', 'typescript-narrowing', 'angular'],
+    realWorld: [
+      t('ThemeProvider و I18nProvider (عربي/إنجليزي و RTL) في أعلى الـ app.', 'ThemeProvider and I18nProvider (Arabic/English and RTL) at the app root.'),
+      t('Compound components في UI libraries زي Radix: `Tabs` بيشارك الـ tab النشط مع `TabsTrigger` عن طريق context.', 'Compound components in UI libraries like Radix: `Tabs` shares the active tab with `TabsTrigger` via context.'),
+      t('Wizard متعدد الخطوات بـ reducer لكل transitions (next، back، reset).', 'A multi-step wizard with a reducer handling transitions (next, back, reset).'),
+    ],
+  },
 ];
 export default lessons;

@@ -146,7 +146,7 @@ const lesson: Lesson = {
           [8, '`--optimize-autoloader` بيعمل classmap — autoload أسرع.', '`--optimize-autoloader` builds a classmap — faster autoloading.'],
           [12, 'الـ storage (logs، uploads محلية، cache files) متشارك بين الـ releases.', 'Storage (logs, local uploads, file cache) is shared across releases.'],
           [14, '`--force` لازم في production؛ والـ migration لازم تبقى backward-compatible.', '`--force` is required in production; the migration must stay backward-compatible.'],
-          [15, '`optimize` = config:cache + route:cache + view:cache + event:cache.', '`optimize` = config:cache + route:cache + view:cache + event:cache.'],
+          [15, 'الـ `optimize` بيعمل config:cache و route:cache و view:cache و event:cache مرة واحدة.', '`optimize` = config:cache + route:cache + view:cache + event:cache.'],
           [18, 'يمسح OPcache بـ graceful reload.', 'Clears OPcache via a graceful reload.'],
           [19, 'بيحط flag في الـ cache؛ كل worker يخلص الـ job الحالية ويخرج، وsupervisor يقومه بالكود الجديد.', 'Sets a cache flag; each worker finishes its current job and exits, and supervisor restarts it on new code.'],
         ],

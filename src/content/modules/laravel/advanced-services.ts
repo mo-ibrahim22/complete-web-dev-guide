@@ -668,5 +668,269 @@ it('alerts admins once per hour', function () {
   ],
 };
 
-const lessons: Lesson[] = [cacheRedisBroadcasting, notificationsMailStorage];
+const httpClientI18nLogging: Lesson = {
+  id: 'laravel-http-client-i18n-logging',
+  title: t("الـ HTTP Client وتكامل الـ APIs والـ Localization والـ Logging", "HTTP Client, API Integration, Localization and Logging"),
+  summary: t("تكلم APIs خارجية بـ `Http` facade بـ timeouts و retries و fakes، تدعم أكتر من لغة بـ `__()` و middleware للـ locale، وتكتب logs مفيدة بـ channels و context.", "Call external APIs with the `Http` facade using timeouts, retries and fakes, support several languages with `__()` and a locale middleware, and write useful logs with channels and context."),
+  difficulty: 'intermediate',
+  minutes: 21,
+  group: G,
+  prerequisites: ['laravel-service-container', 'laravel-controllers-middleware'],
+  objectives: [
+    t("تكتب integration مع API خارجي في service class بـ timeouts و retries", "Write an external API integration in a service class with timeouts and retries"),
+    t("تختبر الـ integrations بـ `Http::fake` و `Http::preventStrayRequests`", "Test integrations with `Http::fake` and `Http::preventStrayRequests`"),
+    t("تترجم رسايل الـ API وتختار اللغة من `Accept-Language`", "Translate API messages and pick the language from `Accept-Language`"),
+    t("تضبط الـ log channels وتضيف context لكل سطر log", "Configure log channels and add context to every log line"),
+  ],
+  sections: [
+    sec('http-client', t("الـ HTTP Client", "The HTTP client"), [
+      p("أي backend حقيقي بيكلم أنظمة تانية: payment gateway، شركة شحن، SMS provider. Laravel بيدي `Http` facade فوق Guzzle بـ API بسيط. القاعدة الذهبية: **أي call خارجي لازم يبقى ليه timeout** — من غيره، لو الـ provider علّق، الـ PHP-FPM workers بتاعتك هتعلق معاه وتقع الخدمة كلها.",
+        "Every real backend talks to other systems: a payment gateway, a shipping company, an SMS provider. Laravel offers the `Http` facade on top of Guzzle with a small API. The golden rule: **every external call must have a timeout** — without one, a hanging provider ties up your PHP-FPM workers and takes the whole service down."),
+      code('php', `
+        <?php
+        use Illuminate\\Support\\Facades\\Http;
+
+        $response = Http::withToken(config('services.shipper.token'))
+            ->acceptJson()
+            ->connectTimeout(3)
+            ->timeout(10)
+            ->retry(3, 200, throw: false)
+            ->post('https://api.shipper.test/v1/shipments', [
+                'reference' => $order->number,
+                'address'   => $order->address->toArray(),
+            ]);
+
+        if ($response->failed()) {
+            Log::warning('Shipment creation failed', ['status' => $response->status(), 'order' => $order->id]);
+            throw new ShipmentFailed($response->json('message'));
+        }
+
+        $trackingNo = $response->json('data.tracking_number');
+      `, {
+        notes: [
+          [6, "`connectTimeout` للـ TCP connect و `timeout` للـ request كله.", "`connectTimeout` covers the TCP connect, `timeout` the whole request."],
+          [8, "يعيد 3 مرات بفاصل 200ms. خلي بالك: الـ retry آمن بس للعمليات الـ idempotent أو مع idempotency key.", "Retries 3 times, 200ms apart. Careful: retries are only safe for idempotent operations or with an idempotency key."],
+          [19, "`json('data.tracking_number')` بيقرا nested key بـ dot notation.", "`json('data.tracking_number')` reads a nested key with dot notation."],
+        ],
+      }),
+      code('php', `
+        <?php
+        // run requests concurrently
+        [$rates, $stock] = Http::pool(fn ($pool) => [
+            $pool->timeout(5)->get('https://fx.test/rates'),
+            $pool->timeout(5)->get('https://erp.test/stock'),
+        ]);
+
+        // a reusable, pre-configured client (AppServiceProvider::boot)
+        Http::macro('shipper', fn () => Http::baseUrl(config('services.shipper.url'))
+            ->withToken(config('services.shipper.token'))
+            ->timeout(10)
+            ->acceptJson());
+
+        Http::shipper()->get("/shipments/{$id}");
+      `),
+    ]),
+    sec('integration', t("تكامل نضيف: service class و fakes", "Clean integration: a service class and fakes"), [
+      p("ما ترميش `Http::post` في الـ controllers. حط كل التعامل مع الـ provider في class واحد (Adapter) يرجع DTO بتاعك، فلو غيرت شركة الشحن هتغير class واحد بس. ده نفس الـ Adapter pattern من [[patterns]].",
+        "Do not scatter `Http::post` across controllers. Put all provider handling in one class (an adapter) that returns your own DTO, so switching shipping company changes one class. This is the Adapter pattern from [[patterns]]."),
+      code('php', `
+        <?php
+        namespace App\\Services\\Shipping;
+
+        final class ShipperClient implements ShippingGateway
+        {
+            public function createShipment(Order $order): Shipment
+            {
+                $res = Http::shipper()->post('/v1/shipments', [
+                    'reference' => $order->number,
+                    'address'   => $order->address->toArray(),
+                ])->throw();                       // RequestException on 4xx/5xx
+
+                return new Shipment(
+                    trackingNo: $res->json('data.tracking_number'),
+                    labelUrl:   $res->json('data.label_url'),
+                );
+            }
+        }
+
+        // AppServiceProvider::register
+        $this->app->bind(ShippingGateway::class, ShipperClient::class);
+      `),
+      code('php', `
+        <?php
+        it('creates a shipment', function () {
+            Http::preventStrayRequests();          // any un-faked call throws
+            Http::fake([
+                'api.shipper.test/v1/shipments' => Http::response(['data' => [
+                    'tracking_number' => 'EG1', 'label_url' => 'https://x/l.pdf',
+                ]], 201),
+            ]);
+
+            $shipment = app(ShippingGateway::class)->createShipment(Order::factory()->create());
+
+            expect($shipment->trackingNo)->toBe('EG1');
+            Http::assertSent(fn ($req) => $req->hasHeader('Authorization') && $req['reference'] !== null);
+        });
+      `, {
+        notes: [[3, "بيضمن إن الـ test suite عمره ما يكلم API حقيقي بالغلط.", "Guarantees the test suite never hits a real API by accident."]],
+      }),
+      best("للـ calls البطيئة أو الحرجة (دفع، شحن) خليها في queued job بـ `tries` و `backoff`، وسجل الـ request id بتاع الـ provider عشان الـ support.",
+        "Put slow or critical calls (payments, shipping) in a queued job with `tries` and `backoff`, and record the provider's request id for support."),
+    ]),
+    sec('localization', t("الـ Localization", "Localization"), [
+      p("لو الـ app بتاعك بيخدم عربي وإنجليزي، كل رسالة للمستخدم لازم تتترجم: رسايل الـ validation، الإيميلات، الـ errors. في Laravel 11+ فولدر `lang` مش موجود افتراضياً — بتعمله بـ `php artisan lang:publish`. فيه نوعين ملفات: PHP arrays بـ keys (`lang/ar/orders.php`) أو JSON بالجملة الإنجليزي نفسها كـ key (`lang/ar.json`).",
+        "If your app serves Arabic and English, every user-facing message must be translated: validation messages, emails, errors. Since Laravel 11 the `lang` folder is not present by default — create it with `php artisan lang:publish`. There are two file styles: PHP arrays with keys (`lang/ar/orders.php`) or JSON keyed by the English sentence itself (`lang/ar.json`)."),
+      code('php', `
+        <?php
+        // lang/ar/orders.php
+        return [
+            'shipped' => 'تم شحن الطلب رقم :number',
+            'items'   => '{0} لا توجد منتجات|{1} منتج واحد|[2,10] :count منتجات|[11,*] :count منتجًا',
+        ];
+
+        // usage
+        __('orders.shipped', ['number' => $order->number]);
+        trans_choice('orders.items', $count, ['count' => $count]);
+        __('Your password has been reset.');          // looked up in lang/ar.json
+      `, {
+        notes: [[5, "العربي ليه صيغ جمع كتير، و `trans_choice` بيختار حسب الرقم.", "Arabic has several plural forms; `trans_choice` picks one by number."]],
+      }),
+      code('php', `
+        <?php
+        // app/Http/Middleware/SetLocale.php — API reads Accept-Language
+        class SetLocale
+        {
+            public function handle(Request $request, Closure $next)
+            {
+                $locale = $request->getPreferredLanguage(['en', 'ar']) ?? 'en';
+                app()->setLocale($locale);
+                Number::useLocale($locale);
+
+                return $next($request)->header('Content-Language', $locale);
+            }
+        }
+
+        // bootstrap/app.php (Laravel 11+)
+        ->withMiddleware(fn (Middleware $m) => $m->api(append: [SetLocale::class]))
+      `, {
+        notes: [[7, "`getPreferredLanguage` بيقارن الـ header بالـ locales المدعومة.", "`getPreferredLanguage` matches the header against supported locales."]],
+      }),
+      tip("الـ notifications والـ mailables بتتبعت من الـ queue — الـ locale بتاع الـ request مش موجود هناك. استخدم `$user->notify((new OrderShipped($o))->locale($user->locale))` أو خلي الـ User يطبق `HasLocalePreference`.",
+        "Notifications and mailables are sent from the queue — the request locale is gone there. Use `$user->notify((new OrderShipped($o))->locale($user->locale))` or have the User implement `HasLocalePreference`."),
+    ]),
+    sec('logging', t("الـ Logging", "Logging"), [
+      p("الـ logs هي عينيك في الـ production. Laravel بيستخدم Monolog، والـ channels بتتعرف في `config/logging.php`: `single`، `daily` (ملف لكل يوم مع حذف القديم)، `stderr` (للـ Docker/Kubernetes)، `slack`، و `stack` اللي بيجمع أكتر من channel.",
+        "Logs are your eyes in production. Laravel uses Monolog, and channels are defined in `config/logging.php`: `single`, `daily` (one file per day with retention), `stderr` (for Docker/Kubernetes), `slack`, and `stack` which combines several."),
+      code('php', `
+        <?php
+        use Illuminate\\Support\\Facades\\Log;
+
+        Log::info('Order placed', ['order_id' => $order->id, 'total' => $order->total]);
+        Log::channel('payments')->error('Charge declined', ['order_id' => $order->id, 'code' => $e->code]);
+
+        // context added to every log line for the rest of the request
+        Log::withContext(['request_id' => $request->header('X-Request-Id') ?? (string) Str::uuid()]);
+
+        // Context facade (Laravel 11+): also propagates into queued jobs dispatched by this request
+        Context::add('trace_id', $traceId);
+      `, {
+        notes: [
+          [4, "message ثابت + context array: سهل تعمل search و aggregate في أدوات زي Loki أو Datadog.", "A constant message + context array: easy to search and aggregate in tools like Loki or Datadog."],
+          [10, "`Context` بيتنقل للـ jobs، فتقدر تتتبع request من أوله لآخره حتى في الـ worker.", "`Context` flows into jobs, letting you trace a request end to end, even in the worker."],
+        ],
+      }),
+      code('ini', `
+        # production (containers): structured logs to stderr, collected by the platform
+        LOG_CHANNEL=stderr
+        LOG_LEVEL=info
+        LOG_STDERR_FORMATTER=Monolog\\Formatter\\JsonFormatter
+      `),
+      table(
+        [t("المستوى", "Level"), t("استخدمه لـ", "Use for")],
+        ['debug', t("تفاصيل للتطوير بس، مقفول في الـ production", "Development detail; off in production")],
+        ['info', t("أحداث business مهمة (أوردر اتعمل)", "Important business events (order placed)")],
+        ['warning', t("حاجة غريبة بس الـ app كمل (retry نجح)", "Something odd but the app continued (a retry succeeded)")],
+        ['error', t("عملية فشلت ومحتاجة متابعة", "An operation failed and needs attention")],
+        ['critical / alert', t("الخدمة واقعة — لازم حد يصحى", "Service down — wake someone up")],
+      ),
+      mistake("تعمل log للـ request كله بـ `$request->all()` — كده بتكتب passwords وأرقام كروت و tokens في ملفات الـ log. اعمل log للـ ids بس، أو استخدم `$request->except(['password', 'card_number'])`.",
+        "Logging the whole request with `$request->all()` — that writes passwords, card numbers and tokens into log files. Log ids only, or use `$request->except(['password', 'card_number'])`."),
+      warn("بعد `php artisan config:cache` الدالة `env()` بترجع `null` برا ملفات `config/`. اقرا الإعدادات دايماً بـ `config('services.shipper.token')` مش `env(...)` في الكود.",
+        "After `php artisan config:cache`, `env()` returns `null` outside `config/` files. Always read settings with `config('services.shipper.token')`, never `env(...)` in code."),
+    ]),
+  ],
+  quiz: [
+    { q: t("إيه أخطر حاجة في `Http::post($url, $data)` من غير options؟", "What is the most dangerous thing about a bare `Http::post($url, $data)`?"),
+      options: [t("مش بيبعت JSON", "It does not send JSON"), t("الـ timeout الافتراضي طويل (30 ثانية) فالـ workers ممكن تعلق", "The default timeout is long (30s), so workers can hang"), t("مش بيدعم HTTPS", "No HTTPS support"), t("مفيش خطر", "No danger")],
+      answer: 1, explanation: t("حدد `timeout` و `connectTimeout` مناسبين لكل provider.", "Set appropriate `timeout` and `connectTimeout` per provider."), difficulty: 'intermediate' },
+    { q: t("`Http::preventStrayRequests()` بيعمل إيه في الـ tests؟", "What does `Http::preventStrayRequests()` do in tests?"),
+      options: [t("بيمنع الـ fakes", "Disables fakes"), t("بيرمي exception لأي request مالوش fake", "Throws for any request without a fake"), t("بيبطّأ الـ requests", "Slows requests"), t("بيعمل cache للـ responses", "Caches responses")],
+      answer: 1, explanation: t("بيضمن إن مفيش API حقيقي بيتنادى من الـ tests.", "It ensures no real API is called from tests."), difficulty: 'intermediate' },
+    { q: t("notification queued بيطلع بالإنجليزي مع إن الـ request كان عربي. ليه؟", "A queued notification is sent in English although the request was Arabic. Why?"),
+      options: [t("الـ queue مش بيدعم عربي", "Queues do not support Arabic"), t("الـ worker ما عندوش الـ locale بتاع الـ request؛ لازم `locale()` أو `HasLocalePreference`", "The worker lacks the request locale; use `locale()` or `HasLocalePreference`"), t("bug في Laravel", "A Laravel bug"), t("الـ JSON file غلط", "Wrong JSON file")],
+      answer: 1, explanation: t("الـ worker process منفصل وبيبدأ بالـ default locale.", "The worker is a separate process starting with the default locale."), difficulty: 'advanced' },
+    { q: t("ليه `env('API_KEY')` جوه controller خطر؟", "Why is `env('API_KEY')` inside a controller risky?"),
+      options: [t("بطيء", "It is slow"), t("بيرجع null بعد `config:cache`", "It returns null after `config:cache`"), t("deprecated", "Deprecated"), t("بيكشف المفتاح", "It leaks the key")],
+      answer: 1, explanation: t("مع الـ config cache الـ .env مش بيتقري خالص.", "With the config cache, .env is not loaded at all."), difficulty: 'intermediate' },
+  ],
+  exercises: [
+    {
+      title: t("Client لأسعار العملات", "An exchange-rate client"), difficulty: 'intermediate',
+      requirements: [
+        t("interface `ExchangeRates` بـ method `rate(string $from, string $to): float`", "An `ExchangeRates` interface with `rate(string $from, string $to): float`"),
+        t("implementation بـ `Http` بـ timeout 5 ثواني و retry مرتين، والنتيجة متخزنة في الـ cache 10 دقايق", "An `Http` implementation with a 5s timeout and 2 retries, result cached for 10 minutes"),
+        t("لو الـ API فشل والـ cache فاضي ارمي exception مترجمة", "If the API fails and the cache is empty, throw a translated exception"),
+        t("test بـ `Http::fake` يتأكد إن الـ request التاني ما بيكلمش الـ API", "A test with `Http::fake` asserting the second call does not hit the API"),
+      ],
+      solution: { lang: 'php', code: `<?php
+final class FxApiRates implements ExchangeRates
+{
+    public function rate(string $from, string $to): float
+    {
+        return Cache::remember("fx:{$from}:{$to}", now()->addMinutes(10), function () use ($from, $to) {
+            $res = Http::timeout(5)->retry(2, 300, throw: false)
+                ->get(config('services.fx.url').'/latest', ['base' => $from, 'symbols' => $to]);
+
+            if ($res->failed() || ! $res->json("rates.{$to}")) {
+                Log::warning('FX lookup failed', ['from' => $from, 'to' => $to, 'status' => $res->status()]);
+                throw new RuntimeException(__('fx.unavailable'));
+            }
+
+            return (float) $res->json("rates.{$to}");
+        });
+    }
+}
+
+it('caches the rate', function () {
+    Http::preventStrayRequests();
+    Http::fake(['*/latest*' => Http::response(['rates' => ['EGP' => 48.7]])]);
+    $fx = app(ExchangeRates::class);
+
+    expect($fx->rate('USD', 'EGP'))->toBe(48.7)
+        ->and($fx->rate('USD', 'EGP'))->toBe(48.7);
+
+    Http::assertSentCount(1);
+});` },
+      explanation: t("الـ interface بيعزل الـ provider، والـ cache بيقلل الـ calls، والـ exception بتستخدم `__()` فتطلع بلغة المستخدم. `assertSentCount(1)` بيثبت إن الـ cache شغال.", "The interface isolates the provider, the cache reduces calls, and the exception uses `__()` so it appears in the user's language. `assertSentCount(1)` proves the cache works."),
+    },
+  ],
+  interview: [
+    { q: t("إزاي تبني integration مع payment provider يكون resilient؟", "How do you build a resilient integration with a payment provider?"),
+      a: t("adapter class ورا interface؛ timeouts صريحة؛ retries بـ backoff بس مع idempotency key؛ الـ calls الطويلة في queued jobs؛ webhooks متحقق من الـ signature بتاعها كمصدر الحقيقة؛ logging بالـ provider request id؛ و `Http::fake` في الـ tests. ولو الـ provider بيفشل كتير: circuit breaker بسيط بالـ cache.",
+        "An adapter class behind an interface; explicit timeouts; retries with backoff only with an idempotency key; long calls in queued jobs; signature-verified webhooks as the source of truth; logging with the provider's request id; and `Http::fake` in tests. If the provider fails often: a simple cache-based circuit breaker."),
+      level: 'mid', kind: 'scenario' },
+    { q: t("إيه اللي بيخلي الـ logs مفيدة في الـ production؟", "What makes logs useful in production?"),
+      a: t("structured (JSON) بـ message ثابت و context، request/trace id في كل سطر (`Log::withContext` أو `Context`)، مستويات صح، رايحة لـ stderr أو أداة مركزية مش ملف على server واحد، ومن غير بيانات حساسة.",
+        "Structured (JSON) with a constant message and context, a request/trace id on every line (`Log::withContext` or `Context`), correct levels, shipped to stderr or a central tool rather than a file on one server, and free of sensitive data."),
+      level: 'mid', kind: 'concept' },
+  ],
+  related: ['laravel-notifications-mail-storage', 'laravel-queues-jobs', 'laravel-testing', 'laravel-deployment', 'patterns'],
+  realWorld: [
+    t("ربط متجر بشركة شحن وبوابة دفع", "Connecting a store to a shipping company and a payment gateway"),
+    t("API بيرجع رسايل الـ validation بالعربي أو الإنجليزي حسب الـ header", "An API returning validation messages in Arabic or English depending on the header"),
+    t("تتبع أوردر فاشل من الـ request للـ job عن طريق trace id", "Tracing a failed order from request to job via a trace id"),
+  ],
+};
+
+const lessons: Lesson[] = [cacheRedisBroadcasting, notificationsMailStorage, httpClientI18nLogging];
 export default lessons;

@@ -462,7 +462,7 @@ const lesson: Lesson = {
         notes: [
           [4, '`Bus::fake` بيسجل الـ dispatches من غير ما ينفذها.', '`Bus::fake` records dispatches without executing them.'],
           [9, '`assertAccepted` بتتأكد إن الرد 202.', '`assertAccepted` checks for 202.'],
-          [24, '2500 row ÷ 1000 = 3 chunks.', '2500 rows ÷ 1000 = 3 chunks.'],
+          [24, '2500 row ÷ 1000 = 3 chunks في الـ batch.', '2500 rows ÷ 1000 = 3 chunks.'],
           [36, 'تنفيذ الـ job مرتين = اختبار مباشر للـ idempotency.', 'Running the job twice is a direct idempotency test.'],
           [40, 'السطر 3 في الملف (بعد الـ header) هو الـ row الغلط، ومتسجل مرة واحدة بس.', 'Line 3 of the file (after the header) is the bad row, recorded only once.'],
         ],

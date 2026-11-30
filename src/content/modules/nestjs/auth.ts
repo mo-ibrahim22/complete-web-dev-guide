@@ -771,6 +771,274 @@ export class ProjectsRepository {
       t('أنظمة الـ ERP بتسمح للعميل يعرّف roles من admin panel — permission-based بالظبط.', 'ERP systems let customers define roles from an admin panel — exactly permission-based access.'),
     ],
   },
+  // ───────────────────────────────────────────────────────────── 3. Sessions, cookies, OAuth/OIDC
+  {
+    id: 'nestjs-auth-sessions-oauth',
+    title: t('Sessions و Cookies و OAuth 2.0 / OIDC', 'Sessions, Cookies and OAuth 2.0 / OIDC'),
+    summary: t(
+      'إمتى الـ server-side sessions أحسن من JWT، إزاي تعمل `express-session` مع Redis صح، وإزاي "Login with Google" بيشتغل فعلاً (Authorization Code + PKCE + OIDC) وتطبقه في Nest.',
+      'When server-side sessions beat JWTs, how to set up `express-session` with Redis correctly, and how "Login with Google" really works (Authorization Code + PKCE + OIDC) and how to implement it in Nest.',
+    ),
+    difficulty: 'advanced',
+    minutes: 22,
+    group: G,
+    prerequisites: ['nestjs-auth-jwt-refresh'],
+    objectives: [
+      t('تعمل session auth بـ Redis store وإعدادات cookies آمنة', 'Implement session auth with a Redis store and secure cookie settings'),
+      t('تفهم CSRF وإمتى تحتاج حماية منه', 'Understand CSRF and when you need protection'),
+      t('تشرح OAuth 2.0 Authorization Code + PKCE و OIDC ID token', 'Explain OAuth 2.0 Authorization Code + PKCE and the OIDC ID token'),
+      t('تعمل Google login بـ Passport وتربطه بحسابات موجودة', 'Implement Google login with Passport and link it to existing accounts'),
+    ],
+    sections: [
+      sec('sessions', t('Server-side sessions بـ Redis', 'Server-side sessions with Redis'), [
+        p(
+          "لو الـ frontend والـ API على نفس الـ site (مثلاً `app.example.com` و `api.example.com`)، الـ session cookie غالباً أبسط وأأمن من JWT: الـ browser بيبعتها لوحده، JS مش شايفها، والـ logout فوري. الـ session id عشوائي والـ data متخزنة في Redis، فأي instance من الـ API تقدر تقرأها (horizontal scaling).",
+          "If the frontend and API share a site (e.g. `app.example.com` and `api.example.com`), a session cookie is often simpler and safer than a JWT: the browser sends it automatically, JS cannot see it, and logout is instant. The session id is random and the data lives in Redis, so any API instance can read it (horizontal scaling).",
+        ),
+        code('typescript', `
+          // main.ts
+          import session from 'express-session';
+          import { RedisStore } from 'connect-redis';
+          import { createClient } from 'redis';
+
+          const redis = createClient({ url: process.env.REDIS_URL });
+          await redis.connect();
+
+          app.set('trust proxy', 1); // behind Nginx/ALB so "secure" cookies work
+          app.use(
+            session({
+              store: new RedisStore({ client: redis, prefix: 'sess:' }),
+              name: 'sid',
+              secret: config.getOrThrow('SESSION_SECRET'),
+              resave: false,
+              saveUninitialized: false,
+              rolling: true,
+              cookie: { httpOnly: true, secure: true, sameSite: 'lax', maxAge: 8 * 3600_000 },
+            }),
+          );
+
+          // auth.controller.ts
+          @Public()
+          @UseGuards(AuthGuard('local'))
+          @Post('login')
+          login(@Req() req: Request, @CurrentUser() user: User) {
+            return new Promise((resolve, reject) =>
+              req.session.regenerate((err) => {
+                if (err) return reject(err);
+                req.session.userId = user.id;
+                resolve({ id: user.id, email: user.email });
+              }),
+            );
+          }
+        `, {
+          notes: [
+            [9, 'من غير `trust proxy` الـ express هيشوف الـ request http فمش هيبعت cookie `secure`.', 'Without `trust proxy`, Express sees the request as http and will not send a `secure` cookie.'],
+            [16, '`saveUninitialized: false` يمنع إنشاء sessions لكل زائر/bot.', '`saveUninitialized: false` avoids creating sessions for every visitor/bot.'],
+            [17, '`rolling` بيجدد الـ expiry مع كل request (idle timeout).', '`rolling` renews the expiry on every request (idle timeout).'],
+            [29, '`regenerate` بعد الـ login بيمنع **session fixation**.', '`regenerate` after login prevents **session fixation**.'],
+          ],
+        }),
+        p(
+          "وبعدين guard بسيط: `return !!req.session.userId`. مع Fastify استخدم `@fastify/secure-session` أو `@fastify/session`.",
+          "Then a simple guard: `return !!req.session.userId`. With Fastify use `@fastify/secure-session` or `@fastify/session`.",
+        ),
+      ]),
+      sec('csrf', t('الـ Cookies و CSRF', 'Cookies and CSRF'), [
+        p(
+          "أي auth بيعتمد على cookie بيتبعت أوتوماتيك معرّض لـ **CSRF**: موقع شرير يعمل form بيعمل POST على الـ API بتاعك والـ browser يبعت الـ cookie معاه. الدفاعات: `SameSite=Lax/Strict` (بتمنع معظم الحالات cross-site)، check على `Origin` header، و CSRF token (double-submit) للـ forms. الـ Bearer token في header مش معرّض لـ CSRF لأن الـ browser مش بيبعته لوحده.",
+          "Any auth relying on an automatically sent cookie is exposed to **CSRF**: an evil site builds a form that POSTs to your API and the browser attaches the cookie. Defences: `SameSite=Lax/Strict` (blocks most cross-site cases), checking the `Origin` header, and a CSRF token (double-submit) for forms. A Bearer token in a header is not exposed to CSRF because the browser never sends it automatically.",
+        ),
+        table(
+          [t('Attribute', 'Attribute'), t('بيعمل إيه', 'What it does')],
+          ['HttpOnly', t('JS ميقدرش يقرا الـ cookie → حماية من سرقة بـ XSS', 'JS cannot read the cookie → protection from XSS theft')],
+          ['Secure', t('بتتبعت على HTTPS بس', 'Sent over HTTPS only')],
+          ['SameSite=Lax', t('مش بتتبعت مع cross-site POST/fetch، بتتبعت مع top-level GET navigation', 'Not sent on cross-site POST/fetch; sent on top-level GET navigation')],
+          ['SameSite=None', t('لازم مع Secure، ومعناها مفيش حماية CSRF من المتصفح', 'Requires Secure and means no browser CSRF protection')],
+          ['__Host- prefix', t('بتجبر Secure و Path=/ ومن غير Domain → مفيش subdomain يقدر يكتب فوقها', 'Forces Secure, Path=/ and no Domain → no subdomain can overwrite it')],
+        ),
+        code('typescript', `
+          @Injectable()
+          export class OriginGuard implements CanActivate {
+            private allowed = new Set(['https://app.example.com']);
+            canActivate(ctx: ExecutionContext) {
+              const req = ctx.switchToHttp().getRequest<Request>();
+              if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return true;
+              const origin = req.headers.origin;
+              if (!origin || !this.allowed.has(origin)) throw new ForbiddenException('Bad origin');
+              return true;
+            }
+          }
+        `, { notes: [[6, 'الـ safe methods مفروض متعملش side effects أصلاً.', 'Safe methods should never have side effects anyway.']] }),
+      ]),
+      sec('oauth', t('OAuth 2.0 و OIDC: إزاي "Login with Google" بيشتغل', 'OAuth 2.0 and OIDC: how "Login with Google" works'), [
+        p(
+          "**OAuth 2.0** بروتوكول **authorization**: بيدي تطبيقك access token يقدر يكلم بيه API بالنيابة عن الـ user (مثلاً يقرا Google Calendar). **OIDC** (OpenID Connect) طبقة فوقيه للـ **authentication**: بيضيف `id_token` (JWT) فيه مين الـ user (`sub`, `email`). الـ flow الصح للـ web والـ mobile: **Authorization Code + PKCE**. الـ Implicit flow قديم ومش recommended.",
+          "**OAuth 2.0** is an **authorization** protocol: it gives your app an access token to call an API on the user's behalf (e.g. read Google Calendar). **OIDC** (OpenID Connect) is a layer on top for **authentication**: it adds an `id_token` (JWT) stating who the user is (`sub`, `email`). The correct flow for web and mobile is **Authorization Code + PKCE**. The Implicit flow is legacy and not recommended.",
+        ),
+        diagram(`
+          sequenceDiagram
+            participant B as Browser
+            participant API as Nest API
+            participant G as Google
+            B->>API: GET /auth/google
+            API-->>B: 302 to Google with client_id, redirect_uri, state, code_challenge
+            B->>G: user logs in and consents
+            G-->>B: 302 to /auth/google/callback?code=XYZ&state=...
+            B->>API: GET callback with code
+            API->>G: POST /token code + code_verifier + client_secret
+            G-->>API: access_token + id_token
+            API->>API: verify id_token, find or create user
+            API-->>B: Set-Cookie session or app tokens, redirect to app
+        `, t('Authorization Code flow مع PKCE', 'Authorization Code flow with PKCE')),
+        ul(
+          ['`state`: قيمة عشوائية بتتحفظ وبتتأكد منها في الـ callback ضد CSRF في الـ login.', '`state`: a random value stored and checked in the callback to prevent login CSRF.'],
+          ['`code_verifier/code_challenge` (PKCE): بيضمن إن اللي بدّل الـ code هو نفس اللي بدأ الـ flow.', '`code_verifier/code_challenge` (PKCE): ensures whoever exchanges the code started the flow.'],
+          ['الـ code بيتبدل server-to-server، فالـ tokens عمرها ما بتعدي على الـ URL.', 'The code is exchanged server-to-server, so tokens never pass through the URL.'],
+        ),
+        code('typescript', `
+          import { Strategy, Profile } from 'passport-google-oauth20';
+
+          @Injectable()
+          export class GoogleStrategy extends PassportStrategy(Strategy, 'google') {
+            constructor(config: ConfigService, private auth: AuthService) {
+              super({
+                clientID: config.getOrThrow('GOOGLE_CLIENT_ID'),
+                clientSecret: config.getOrThrow('GOOGLE_CLIENT_SECRET'),
+                callbackURL: config.getOrThrow('GOOGLE_CALLBACK_URL'),
+                scope: ['openid', 'email', 'profile'],
+                state: true,
+                pkce: true,
+              });
+            }
+
+            async validate(_at: string, _rt: string, profile: Profile) {
+              const email = profile.emails?.find((e) => e.verified)?.value;
+              if (!email) throw new UnauthorizedException('Google email not verified');
+              return this.auth.findOrCreateFromProvider('google', profile.id, email, profile.displayName);
+            }
+          }
+
+          @Controller('auth/google')
+          export class GoogleAuthController {
+            constructor(private auth: AuthService) {}
+
+            @Public() @UseGuards(AuthGuard('google')) @Get()
+            start() { /* guard redirects to Google */ }
+
+            @Public() @UseGuards(AuthGuard('google')) @Get('callback')
+            async callback(@CurrentUser() user: User, @Res() res: Response) {
+              const { refreshToken } = await this.auth.issueTokens(user);
+              res.cookie('rt', refreshToken, { httpOnly: true, secure: true, sameSite: 'lax', path: '/auth' });
+              res.redirect('https://app.example.com/after-login');
+            }
+          }
+        `, {
+          notes: [
+            [11, '`state` و `pkce` محتاجين session store (passport بيحفظ الـ verifier فيه).', '`state` and `pkce` need a session store (passport saves the verifier there).'],
+            [18, 'لازم الإيميل يكون verified قبل ما تربطه بحساب موجود — وإلا account takeover.', 'The email must be verified before linking to an existing account — otherwise account takeover.'],
+            [19, 'جدول `user_identities(provider, provider_user_id, user_id)` بيسمح بأكتر من provider لنفس الـ user.', 'A `user_identities(provider, provider_user_id, user_id)` table allows several providers per user.'],
+            [33, '`sameSite: lax` هنا لأن الـ callback جاي من redirect cross-site.', '`sameSite: lax` here because the callback arrives via a cross-site redirect.'],
+          ],
+        }),
+        warn(
+          "متربطش حساب Google بحساب موجود بالإيميل بس لو الـ provider مش بيضمن إن الإيميل verified. ده سبب حالات account takeover حقيقية.",
+          "Do not link a Google identity to an existing account by email unless the provider guarantees the email is verified. This has caused real account takeovers.",
+        ),
+      ]),
+      sec('choose', t('تختار إيه؟ و best practices', 'What to choose, and best practices'), [
+        table(
+          [t('السيناريو', 'Scenario'), t('الاختيار', 'Choice')],
+          [t('Web app same-site (SSR أو SPA على نفس الـ domain)', 'Same-site web app (SSR or SPA on the same domain)'), t('Session cookie + Redis', 'Session cookie + Redis')],
+          [t('Mobile app + SPA على domains مختلفة', 'Mobile app + SPA on different domains'), t('Access JWT + refresh rotation', 'Access JWT + refresh rotation')],
+          [t('Social login', 'Social login'), t('OIDC Authorization Code + PKCE وبعدين session أو tokens بتوعك', 'OIDC Authorization Code + PKCE, then your own session or tokens')],
+          [t('Enterprise SSO / كذا تطبيق', 'Enterprise SSO / many apps'), t('Identity provider (Keycloak, Auth0, Cognito) والـ API بيعمل verify لـ JWTs بالـ JWKS', 'An identity provider (Keycloak, Auth0, Cognito); the API verifies JWTs via JWKS')],
+          [t('Service-to-service', 'Service-to-service'), t('Client credentials أو mTLS', 'Client credentials or mTLS')],
+        ),
+        best(
+          "متبنيش identity provider كامل بنفسك لو مش ده الـ core business. Keycloak أو Auth0 بيدوك MFA و password reset و SSO جاهزين، والـ Nest API يعمل verify بس للـ JWT بـ `jwks-rsa`.",
+          "Do not build a full identity provider yourself unless it is your core business. Keycloak or Auth0 give you MFA, password reset and SSO out of the box; the Nest API only verifies JWTs with `jwks-rsa`.",
+        ),
+        mistake(
+          "`SameSite=None` من غير سبب. ده بيلغي حماية الـ browser ضد CSRF؛ استخدمه بس لو الـ frontend على site تاني فعلاً ومعاه CSRF token.",
+          "Using `SameSite=None` without reason. It disables browser CSRF protection; use it only if the frontend truly lives on another site, together with a CSRF token.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('الفرق الأساسي بين OAuth 2.0 و OIDC؟', 'The key difference between OAuth 2.0 and OIDC?'),
+        options: [
+          t('مفيش فرق', 'No difference'),
+          t('OAuth للـ authorization (access لـ API)، و OIDC بيضيف authentication بـ id_token', 'OAuth is authorization (API access); OIDC adds authentication via an id_token'),
+          t('OIDC أقدم', 'OIDC is older'),
+          t('OAuth بيستخدم SAML', 'OAuth uses SAML'),
+        ],
+        answer: 1,
+        explanation: t('الـ id_token هو اللي بيقولك مين الـ user؛ الـ access token مش مضمون إنه بيوصف هوية.', 'The id_token tells you who the user is; an access token is not guaranteed to describe identity.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('ليه بنعمل `req.session.regenerate()` بعد الـ login؟', 'Why call `req.session.regenerate()` after login?'),
+        options: [t('عشان الأداء', 'Performance'), t('ضد session fixation', 'To prevent session fixation'), t('عشان نمسح الـ cookie', 'To delete the cookie'), t('مطلوب من Redis', 'Redis requires it')],
+        answer: 1,
+        explanation: t('لو attacker زرع session id قبل الـ login، الـ regenerate بيديك id جديد.', 'If an attacker planted a session id before login, regenerate issues a new one.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('PKCE بيحمي من إيه؟', 'What does PKCE protect against?'),
+        options: [t('XSS', 'XSS'), t('Authorization code interception', 'Authorization code interception'), t('SQL injection', 'SQL injection'), t('DDoS', 'DDoS')],
+        answer: 1,
+        explanation: t('من غير الـ code_verifier الأصلي، اللي اعترض الـ code ميقدرش يبدله بـ tokens.', 'Without the original code_verifier, whoever intercepted the code cannot exchange it for tokens.'),
+        difficulty: 'advanced',
+      },
+    ],
+    exercises: [
+      {
+        title: t('ربط أكتر من provider', 'Link multiple providers'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('جدول `user_identities` فيه unique على (provider, providerUserId)', 'A `user_identities` table with a unique (provider, providerUserId)'),
+          t('`findOrCreateFromProvider` يدور بالـ identity الأول، وبعدين بالإيميل الـ verified، وبعدين ينشئ user', '`findOrCreateFromProvider` looks up by identity first, then by verified email, then creates a user'),
+          t('كله في transaction', 'All inside a transaction'),
+        ],
+        solution: {
+          lang: 'typescript',
+          code: `async findOrCreateFromProvider(provider: string, providerUserId: string, email: string, name: string) {
+  return this.dataSource.transaction(async (em) => {
+    const identity = await em.findOne(UserIdentity, { where: { provider, providerUserId }, relations: { user: true } });
+    if (identity) return identity.user;
+
+    let user = await em.findOne(User, { where: { email } });
+    if (!user) user = await em.save(em.create(User, { email, name, emailVerified: true, passwordHash: null }));
+
+    await em.insert(UserIdentity, { provider, providerUserId, userId: user.id });
+    return user;
+  });
+}`,
+        },
+        explanation: t('الـ identity هي المفتاح الثابت (الإيميل ممكن يتغير عند الـ provider)، والإيميل بيستخدم مرة واحدة بس للربط.', 'The identity is the stable key (the email can change at the provider); the email is used only once for linking.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('Sessions ولا JWT لـ SPA؟', 'Sessions or JWT for an SPA?'),
+        a: t('لو same-site: session cookie (HttpOnly, SameSite) أبسط وأأمن وفيها logout فوري. لو cross-site أو mobile أو APIs كتير: access JWT قصير + refresh في HttpOnly cookie مع rotation. المهم مفيش tokens طويلة العمر في localStorage.', 'If same-site: a session cookie (HttpOnly, SameSite) is simpler, safer and supports instant logout. If cross-site, mobile or many APIs: a short access JWT plus a refresh token in an HttpOnly cookie with rotation. Crucially, no long-lived tokens in localStorage.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+      {
+        q: t('اشرح Authorization Code flow خطوة بخطوة.', 'Walk through the Authorization Code flow.'),
+        a: t('redirect للـ provider بـ client_id و redirect_uri و scope و state و code_challenge → الـ user يوافق → redirect بالـ code و state → الـ server يتأكد من الـ state ويبدل الـ code + code_verifier + secret بـ tokens عبر back channel → يعمل verify للـ id_token (signature, aud, iss, exp) → ينشئ session.', 'Redirect to the provider with client_id, redirect_uri, scope, state and code_challenge → user consents → redirect back with code and state → server checks state and exchanges code + code_verifier + secret for tokens over a back channel → verifies the id_token (signature, aud, iss, exp) → creates a session.'),
+        level: 'advanced',
+        kind: 'concept',
+      },
+    ],
+    related: ['nestjs-auth-jwt-refresh', 'nestjs-auth-rbac', 'nestjs-middleware', 'security', 'http'],
+    realWorld: [
+      t('Shopify و GitHub بيستخدموا session cookies للـ web و OAuth tokens للـ third-party apps.', 'Shopify and GitHub use session cookies for the web and OAuth tokens for third-party apps.'),
+      t('شركات كتير بتحط Keycloak قدام كل الـ services وكل Nest service بيعمل verify بالـ JWKS.', 'Many companies put Keycloak in front of all services and each Nest service verifies via JWKS.'),
+    ],
+  },
 ];
 
 export default lessons;

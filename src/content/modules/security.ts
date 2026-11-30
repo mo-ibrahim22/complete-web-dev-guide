@@ -12,9 +12,10 @@ import sqlInjection from './security/sql-injection';
 import xss from './security/xss';
 import csrfCors from './security/csrf-cors';
 import rateLimiting from './security/rate-limiting';
+import fileUploads from './security/file-uploads';
 
 const mod: ModuleContent = {
   id: 'security',
-  lessons: [authnAuthz, sessionsCookies, jwt, refreshRotation, passwordHashing, oauth2Pkce, oidc, rbacPermissions, encryption, sqlInjection, xss, csrfCors, rateLimiting],
+  lessons: [authnAuthz, sessionsCookies, jwt, refreshRotation, passwordHashing, oauth2Pkce, oidc, rbacPermissions, encryption, sqlInjection, xss, csrfCors, rateLimiting, fileUploads],
 };
 export default mod;

@@ -691,5 +691,351 @@ class DeviceController
   ],
 };
 
-const lessons: Lesson[] = [authentication, sanctumPassport];
+const authorization: Lesson = {
+  id: 'laravel-authorization',
+  title: t("الـ Authorization: Gates و Policies و Roles & Permissions", "Authorization: Gates, Policies, Roles and Permissions"),
+  summary: t("مين يقدر يعمل إيه: الـ Gates للقرارات العامة، الـ Policies للـ models، الـ `can` middleware و `@can`، وأنظمة الـ roles والـ permissions بـ spatie/laravel-permission.", "Who may do what: Gates for general decisions, Policies for models, the `can` middleware and `@can`, and role/permission systems with spatie/laravel-permission."),
+  difficulty: 'intermediate',
+  minutes: 23,
+  group: G,
+  prerequisites: ['laravel-authentication', 'laravel-eloquent-relationships'],
+  objectives: [
+    t("تكتب Gates و Policies وتستخدمها في الـ controllers والـ routes والـ Blade", "Write Gates and Policies and use them in controllers, routes and Blade"),
+    t("ترجع responses مفصلة بـ `Response::deny` و `denyAsNotFound`", "Return detailed responses with `Response::deny` and `denyAsNotFound`"),
+    t("تفرق بين ownership checks و role-based access", "Distinguish ownership checks from role-based access"),
+    t("تبني RBAC بـ spatie/laravel-permission وتربطه بالـ Policies", "Build RBAC with spatie/laravel-permission and connect it to Policies"),
+  ],
+  sections: [
+    sec('why', t("ليه الـ authorization مكانها مش في الـ if statements المتفرقة", "Why authorization must not be scattered if-statements"), [
+      p("بعد ما عرفنا الـ user مين ([[laravel-authentication]])، لازم نقرر هو مسموح له بإيه. الطريقة الساذجة: `if ($post->user_id !== auth()->id()) abort(403)` في كل controller. المشكلة إن القاعدة دي بتتكرر في الـ controller والـ Blade والـ API والـ jobs، ولما القاعدة تتغير (\"الـ editors كمان يقدروا يعدلوا\") هتنسى مكان. Laravel بيجمع القواعد دي في مكان واحد: **Gates** و **Policies**.",
+        "Once we know who the user is ([[laravel-authentication]]) we must decide what they may do. The naive way is `if ($post->user_id !== auth()->id()) abort(403)` in every controller. That rule then repeats across controllers, Blade, the API and jobs, and when it changes (\"editors may edit too\") you miss a spot. Laravel centralises these rules in **Gates** and **Policies**."),
+      p("أهم قاعدة أمنية في الـ APIs: **Broken Object Level Authorization (IDOR)** هي رقم 1 في OWASP API Top 10. يعني تغير `/orders/15` لـ `/orders/16` وتشوف order حد تاني. الـ Policies هي الحماية الأساسية من ده.",
+        "The top API security rule: **Broken Object Level Authorization (IDOR)** is number 1 in the OWASP API Top 10 — changing `/orders/15` to `/orders/16` and seeing someone else's order. Policies are the primary defence against it."),
+      diagram(`
+        flowchart LR
+          R["Request"] --> A["auth middleware: who?"]
+          A --> B["Gate::before: super admin?"]
+          B -->|null| P["Policy method: owner? role? state?"]
+          P -->|true| C["Controller action"]
+          P -->|false| D["403 or 404"]
+          B -->|true| C
+      `, t("مسار قرار الـ authorization", "The authorization decision path")),
+    ]),
+    sec('gates', t("الـ Gates", "Gates"), [
+      p("الـ Gate هو closure بيرجع true/false (أو `Response`)، مناسب للقرارات اللي مش مرتبطة بـ model معين: \"يقدر يدخل الـ admin panel؟\"، \"يقدر يشوف التقارير؟\".",
+        "A Gate is a closure returning true/false (or a `Response`), suited to decisions not tied to a specific model: \"may they enter the admin panel?\", \"may they view reports?\"."),
+      code('php', `
+        <?php
+        // app/Providers/AppServiceProvider.php
+        use Illuminate\\Auth\\Access\\Response;
+        use Illuminate\\Support\\Facades\\Gate;
+
+        public function boot(): void
+        {
+            Gate::define('view-reports', fn (User $user) => $user->is_admin || $user->department === 'finance');
+
+            Gate::define('publish-on-homepage', function (User $user) {
+                return $user->reputation >= 500
+                    ? Response::allow()
+                    : Response::deny('You need 500 reputation to feature posts.');
+            });
+
+            // runs before every gate/policy check
+            Gate::before(fn (User $user, string $ability) => $user->hasRole('super-admin') ? true : null);
+        }
+
+        // usage
+        Gate::allows('view-reports');            // bool
+        Gate::denies('view-reports');
+        Gate::authorize('view-reports');         // throws AuthorizationException → 403
+        $request->user()->can('view-reports');   // same, from the user
+        Gate::forUser($otherUser)->allows('view-reports');
+      `, {
+        notes: [
+          [8, "الـ Gate بياخد الـ user أوتوماتيك كأول argument. لو مفيش user (guest) بيرجع false إلا لو الـ type `?User`.", "The gate receives the user automatically as the first argument. For guests it returns false unless typed `?User`."],
+          [13, "`Response::deny` بيرجع رسالة واضحة تظهر في الـ 403 JSON.", "`Response::deny` carries a clear message into the 403 JSON."],
+          [17, "`before` بيرجع `null` عشان يكمل للـ check العادي؛ لو رجع `false` هيمنع كل حاجة.", "`before` returns `null` to fall through to normal checks; returning `false` would deny everything."],
+        ],
+      }),
+    ]),
+    sec('policies', t("الـ Policies", "Policies"), [
+      p("الـ Policy هي class بتجمع قواعد model واحد: `viewAny`, `view`, `create`, `update`, `delete`, `restore`, `forceDelete`. Laravel بيكتشفها أوتوماتيك لو اسمها `App\\Policies\\PostPolicy` للـ model `App\\Models\\Post`.",
+        "A Policy is a class grouping one model's rules: `viewAny`, `view`, `create`, `update`, `delete`, `restore`, `forceDelete`. Laravel auto-discovers it when named `App\\Policies\\PostPolicy` for the `App\\Models\\Post` model."),
+      code('bash', `
+        php artisan make:policy PostPolicy --model=Post
+      `),
+      code('php', `
+        <?php
+        namespace App\\Policies;
+
+        use App\\Models\\{Post, User};
+        use Illuminate\\Auth\\Access\\Response;
+
+        class PostPolicy
+        {
+            public function before(User $user, string $ability): ?bool
+            {
+                return $user->hasRole('admin') ? true : null;
+            }
+
+            public function viewAny(?User $user): bool
+            {
+                return true;                                 // guests may list published posts
+            }
+
+            public function view(?User $user, Post $post): Response
+            {
+                if ($post->published_at || $user?->id === $post->user_id) {
+                    return Response::allow();
+                }
+                return Response::denyAsNotFound();           // 404: hide drafts' existence
+            }
+
+            public function create(User $user): bool
+            {
+                return $user->hasVerifiedEmail();
+            }
+
+            public function update(User $user, Post $post): bool
+            {
+                return $user->id === $post->user_id
+                    || ($user->hasRole('editor') && $post->team_id === $user->team_id);
+            }
+
+            public function delete(User $user, Post $post): bool
+            {
+                return $user->id === $post->user_id && $post->comments_count === 0;
+            }
+        }
+      `, {
+        notes: [
+          [9, "`before` جوه الـ Policy بيطبق على الـ policy دي بس.", "A `before` inside the policy applies only to this policy."],
+          [14, "`?User` بيسمح للـ guests يوصلوا للـ method بدل ما يترفضوا أوتوماتيك.", "`?User` lets guests reach the method instead of being auto-denied."],
+          [24, "`denyAsNotFound` بيرجع 404 بدل 403 عشان ما تكشفش إن الـ draft موجود.", "`denyAsNotFound` returns 404 instead of 403 so you do not reveal the draft exists."],
+          [35, "قاعدة ownership + role + team في مكان واحد.", "Ownership + role + team rule in a single place."],
+        ],
+      }),
+      h("استخدام الـ Policy في كل مكان", "Using the policy everywhere"),
+      code('php', `
+        <?php
+        // 1) Controller (Laravel 11+ base controller has no authorize() trait by default)
+        public function update(UpdatePostRequest $request, Post $post)
+        {
+            Gate::authorize('update', $post);
+            $post->update($request->validated());
+            return new PostResource($post);
+        }
+
+        public function store(StorePostRequest $request)
+        {
+            Gate::authorize('create', Post::class);    // no instance yet → pass the class
+            // ...
+        }
+
+        // 2) Route middleware
+        Route::put('/posts/{post}', [PostController::class, 'update'])->can('update', 'post');
+
+        // 3) Form Request
+        public function authorize(): bool
+        {
+            return $this->user()->can('update', $this->route('post'));
+        }
+
+        // 4) Scoping queries — authorization for lists
+        $posts = Post::query()
+            ->when(! $request->user()?->hasRole('admin'), fn ($q) => $q->where('user_id', $request->user()->id))
+            ->paginate();
+      `, {
+        notes: [
+          [5, "`Gate::authorize` بيرمي `AuthorizationException` اللي بتتحول لـ 403 (أو 404 لو `denyAsNotFound`).", "`Gate::authorize` throws `AuthorizationException`, rendered as 403 (or 404 with `denyAsNotFound`)."],
+          [17, "`->can('update', 'post')` — التاني هو اسم الـ route parameter المربوط بالـ model.", "`->can('update', 'post')` — the second argument is the bound route parameter name."],
+          [27, "الـ Policies بتحمي record واحد؛ القوائم لازم تتفلتر في الـ query نفسها.", "Policies guard single records; lists must be filtered in the query itself."],
+        ],
+      }),
+      code('blade', `
+        @can('update', $post)
+            <a href="{{ route('posts.edit', $post) }}">Edit</a>
+        @endcan
+
+        @cannot('delete', $post)
+            <span class="muted">Posts with comments cannot be deleted</span>
+        @endcannot
+
+        @canany(['update', 'delete'], $post)
+            <x-post-actions :post="$post" />
+        @endcanany
+      `),
+      version("Laravel 11+: الـ `App\\Http\\Controllers\\Controller` بقى فاضي. عشان تستخدم `$this->authorize()` لازم تضيف `use AuthorizesRequests;` بنفسك — أو استخدم `Gate::authorize()` مباشرة.",
+        "Laravel 11+: `App\\Http\\Controllers\\Controller` is now empty. To call `$this->authorize()` you must add `use AuthorizesRequests;` yourself — or call `Gate::authorize()` directly."),
+      mistake("تخفي زرار \"Delete\" في الـ Blade وتفتكر إن ده authorization. الـ UI بيخفي بس؛ أي حد يقدر يبعت `DELETE` request بـ curl. الـ check لازم يكون على السيرفر.",
+        "Hiding the \"Delete\" button in Blade and thinking that is authorization. The UI only hides; anyone can send a `DELETE` with curl. The check must happen on the server."),
+    ]),
+    sec('rbac', t("Roles & Permissions بـ spatie/laravel-permission", "Roles and permissions with spatie/laravel-permission"), [
+      p("لما الـ app يكبر، بتحتاج **RBAC**: roles (admin، editor، support) كل واحد فيه permissions (`posts.publish`, `users.ban`). الأدمن يقدر يغير الصلاحيات من الـ dashboard من غير deploy. الـ package المعتمدة في الـ Laravel ecosystem هي **spatie/laravel-permission**.",
+        "As the app grows you need **RBAC**: roles (admin, editor, support) each holding permissions (`posts.publish`, `users.ban`). Admins can change permissions from a dashboard without a deploy. The de-facto package is **spatie/laravel-permission**."),
+      code('bash', `
+        composer require spatie/laravel-permission
+        php artisan vendor:publish --provider="Spatie\\Permission\\PermissionServiceProvider"
+        php artisan migrate
+      `),
+      code('php', `
+        <?php
+        use Spatie\\Permission\\Traits\\HasRoles;
+
+        class User extends Authenticatable { use HasRoles; }
+
+        // database/seeders/RolesSeeder.php
+        app()[\\Spatie\\Permission\\PermissionRegistrar::class]->forgetCachedPermissions();
+
+        foreach (['posts.create', 'posts.publish', 'posts.delete-any', 'users.ban'] as $name) {
+            Permission::findOrCreate($name);
+        }
+        Role::findOrCreate('editor')->syncPermissions(['posts.create', 'posts.publish']);
+        Role::findOrCreate('moderator')->syncPermissions(['posts.delete-any', 'users.ban']);
+        Role::findOrCreate('super-admin'); // gets everything via Gate::before
+
+        // assigning & checking
+        $user->assignRole('editor');
+        $user->givePermissionTo('users.ban');        // direct permission
+        $user->hasRole('editor');                    // true
+        $user->can('posts.publish');                 // true — permissions register as gates
+        $user->hasPermissionTo('posts.publish');     // explicit check
+      `, {
+        notes: [
+          [7, "الـ permissions متكيشة؛ امسح الـ cache قبل الـ seeding وبعد أي تعديل يدوي.", "Permissions are cached; clear the cache before seeding and after manual edits."],
+          [13, "`syncPermissions` idempotent — ينفع تشغل الـ seeder أكتر من مرة.", "`syncPermissions` is idempotent — the seeder is safe to rerun."],
+          [20, "spatie بيسجل كل permission كـ gate، فـ `can()` و `@can` بيشتغلوا عادي.", "spatie registers each permission as a gate, so `can()` and `@can` work as usual."],
+        ],
+      }),
+      code('php', `
+        <?php
+        // bootstrap/app.php — middleware aliases
+        $middleware->alias([
+            'role' => \\Spatie\\Permission\\Middleware\\RoleMiddleware::class,
+            'permission' => \\Spatie\\Permission\\Middleware\\PermissionMiddleware::class,
+            'role_or_permission' => \\Spatie\\Permission\\Middleware\\RoleOrPermissionMiddleware::class,
+        ]);
+
+        Route::middleware(['auth', 'role:moderator|super-admin'])->prefix('moderation')->group(/* ... */);
+        Route::post('/posts/{post}/publish', PublishPostController::class)->middleware('permission:posts.publish');
+
+        // Combine with policies: permissions for "kind of action", ownership for "this record"
+        public function delete(User $user, Post $post): bool
+        {
+            return $user->can('posts.delete-any') || $user->id === $post->user_id;
+        }
+      `, {
+        notes: [[13, "الـ Policy بتجمع الاتنين: permission عام أو ملكية الـ record.", "The policy combines both: a general permission or record ownership."]],
+      }),
+      best("اعمل checks على **permissions** مش roles في الكود (`can('posts.publish')` مش `hasRole('editor')`). الـ roles مجرد تجميعات بتتغير؛ لو الكود مربوط بأسماء roles هتحتاج deploy كل ما الـ business يغير مين يعمل إيه.",
+        "Check **permissions**, not roles, in code (`can('posts.publish')`, not `hasRole('editor')`). Roles are changeable groupings; coding against role names forces a deploy every time the business changes who does what."),
+      table(
+        [t("الأسلوب", "Approach"), t("مناسب لـ", "Fits"), t("مثال", "Example")],
+        ['Gate', t("قرار عام مش مربوط بـ model", "General decision not tied to a model"), '`view-reports`'],
+        ['Policy', t("قواعد record معين (ملكية، حالة)", "Rules about a specific record (ownership, state)"), '`update` a Post'],
+        ['Permission (spatie)', t("صلاحيات قابلة للتعديل من الأدمن", "Admin-editable capabilities"), '`posts.publish`'],
+        ['Query scoping', t("القوائم والبحث", "Lists and search"), "`where('team_id', ...)`"],
+      ),
+    ]),
+    sec('testing-authz', t("اختبار الـ authorization", "Testing authorization"), [
+      p("الـ authorization من أهم الحاجات اللي تتختبر لأن الغلط فيها ثغرة أمنية مش bug عادي. اكتب test لكل قاعدة \"مسموح\" و \"ممنوع\". (تفاصيل الـ testing في [[laravel-testing]].)",
+        "Authorization is among the most important things to test, because a mistake is a security hole, not an ordinary bug. Write a test for every \"allowed\" and \"denied\" rule. (Testing details in [[laravel-testing]].)"),
+      code('php', `
+        <?php
+        // tests/Feature/PostAuthorizationTest.php (Pest)
+        it('forbids updating another user\\'s post', function () {
+            $post = Post::factory()->create();
+            $intruder = User::factory()->create();
+
+            $this->actingAs($intruder)
+                ->putJson("/api/v1/posts/{$post->id}", ['title' => 'Hacked'])
+                ->assertForbidden();
+
+            expect($post->fresh()->title)->not->toBe('Hacked');
+        });
+
+        it('hides drafts from strangers with 404', function () {
+            $draft = Post::factory()->draft()->create();
+            $this->getJson("/api/v1/posts/{$draft->id}")->assertNotFound();
+        });
+
+        it('lets editors in the same team update', function () {
+            $post = Post::factory()->create();
+            $editor = User::factory()->create(['team_id' => $post->team_id])->assignRole('editor');
+            expect($editor->can('update', $post))->toBeTrue();
+        });
+      `, {
+        notes: [[3, "لاحظ `\\'` جوه الـ PHP string عشان الـ apostrophe.", "Note the escaped `\\'` inside the PHP string for the apostrophe."]],
+      }),
+    ]),
+  ],
+  quiz: [
+    { q: t("`Gate::before` رجع `false` لكل الناس. إيه اللي هيحصل؟", "`Gate::before` returns `false` for everyone. What happens?"),
+      options: [t("مفيش تأثير", "No effect"), t("كل الـ checks هترفض", "Every check is denied"), t("كل الـ checks هتعدي", "Every check passes"), t("Exception", "An exception")],
+      answer: 1, explanation: t("أي قيمة غير null من `before` بتبقى النتيجة النهائية. عشان كده نرجع `null` عشان نكمل.", "Any non-null value from `before` becomes the final result — that is why we return `null` to fall through."), difficulty: 'intermediate' },
+    { q: t("إمتى `denyAsNotFound` أحسن من `deny`؟", "When is `denyAsNotFound` better than `deny`?"),
+      options: [t("دايماً", "Always"), t("لما وجود الـ resource نفسه معلومة حساسة", "When the resource's very existence is sensitive"), t("للـ guests بس", "Only for guests"), t("في الـ Blade بس", "Only in Blade")],
+      answer: 1, explanation: t("الـ 403 بتأكد إن الـ id موجود؛ الـ 404 بتخفي ده.", "A 403 confirms the id exists; a 404 hides it."), difficulty: 'intermediate' },
+    { q: t("أحسن مكان تحمي بيه قائمة `GET /orders` من إن user يشوف orders غيره؟", "Best way to protect `GET /orders` from showing other users' orders?"),
+      options: [t("`@can` في الـ view", "`@can` in the view"), t("Policy `view` على كل order بعد الـ fetch", "A `view` policy on each order after fetching"), t("فلترة الـ query بالـ user_id", "Filter the query by user_id"), t("Rate limiting", "Rate limiting")],
+      answer: 2, explanation: t("الـ scoping في الـ query صح وأسرع ومش بيكسر الـ pagination.", "Scoping in the query is correct, faster and keeps pagination intact."), difficulty: 'intermediate' },
+  ],
+  exercises: [
+    {
+      title: t("Policy لنظام تذاكر دعم", "A support-ticket policy"), difficulty: 'intermediate',
+      requirements: [
+        t("العميل يشوف ويرد على تذاكره بس", "Customers see and reply to their own tickets only"),
+        t("الـ agent يشوف التذاكر المسندة له أو اللي مش مسندة لحد", "Agents see tickets assigned to them or unassigned"),
+        t("مفيش حد يرد على تذكرة `closed`، والـ permission `tickets.manage-all` تشوف كل حاجة", "Nobody replies to a `closed` ticket; the `tickets.manage-all` permission sees everything"),
+      ],
+      solution: { lang: 'php', code: `<?php
+class TicketPolicy
+{
+    public function before(User $user): ?bool
+    {
+        return $user->can('tickets.manage-all') ? true : null;
+    }
+
+    public function view(User $user, Ticket $ticket): Response
+    {
+        $allowed = $user->id === $ticket->customer_id
+            || ($user->hasRole('agent') && in_array($ticket->agent_id, [null, $user->id], true));
+
+        return $allowed ? Response::allow() : Response::denyAsNotFound();
+    }
+
+    public function reply(User $user, Ticket $ticket): Response
+    {
+        if ($ticket->status === TicketStatus::Closed) {
+            return Response::deny('This ticket is closed.');
+        }
+        return $this->view($user, $ticket);
+    }
+}` },
+      explanation: t("خلي بالك: الـ `before` بيعدي حتى الـ closed check، فلو عايز تمنع الرد على closed للكل لازم الـ check يبقى في الـ controller أو تشيل `reply` من الـ before (ترجع null لـ `$ability === 'reply'`).", "Note: `before` bypasses even the closed check; to forbid replies on closed tickets for everyone, put that check in the controller or skip `before` for `reply` (return null when `$ability === 'reply'`)."),
+    },
+  ],
+  interview: [
+    { q: t("إيه الفرق بين Gate و Policy؟", "What is the difference between a Gate and a Policy?"),
+      a: t("الاتنين نفس الـ engine. الـ Gate closure لقرار عام، الـ Policy class بتجمع قواعد model واحد وبتتكتشف أوتوماتيك ومنظمة أكتر. فعلياً `Gate::authorize('update', $post)` بيروح للـ PostPolicy.",
+        "Both use the same engine. A Gate is a closure for a general decision; a Policy is a class grouping one model's rules, auto-discovered and better organised. Indeed `Gate::authorize('update', $post)` dispatches to PostPolicy."),
+      level: 'junior', kind: 'concept' },
+    { q: t("صمم authorization لـ SaaS multi-tenant فيه teams و roles لكل team.", "Design authorization for a multi-tenant SaaS with per-team roles."),
+      a: t("كل query بتتفلتر بالـ `team_id` (global scope أو base query) عشان مفيش تسريب بين الـ tenants. الـ roles لكل team (spatie teams feature بـ `setPermissionsTeamId`). Policies بتشيك إن الـ record في نفس team الـ user الحالي + الـ permission. Tests لكل حالة cross-tenant.",
+        "Every query is scoped by `team_id` (a global scope or base query) so tenants never leak. Roles are per team (spatie's teams feature with `setPermissionsTeamId`). Policies check that the record belongs to the current team plus the permission. Tests cover every cross-tenant case."),
+      level: 'advanced', kind: 'system-design' },
+    { q: t("ليه نعمل check على permissions مش roles؟", "Why check permissions rather than roles?"),
+      a: t("الـ roles بتتغير حسب الـ business؛ الـ permission بيوصف قدرة ثابتة في الكود. كده الأدمن يعيد توزيع الصلاحيات من غير ما تغير كود.",
+        "Roles change with the business; a permission names a stable capability in code. Admins can then redistribute capabilities without code changes."),
+      level: 'mid', kind: 'concept' },
+  ],
+  related: ['laravel-authentication', 'laravel-sanctum-passport', 'laravel-security', 'laravel-project-roles-permissions', 'security'],
+  realWorld: [
+    t("CMS فيه authors و editors و admins", "A CMS with authors, editors and admins"),
+    t("منع IDOR في API طلبات متجر", "Preventing IDOR in a shop's orders API"),
+    t("لوحة أدمن بتعدل الصلاحيات من غير deploy", "An admin panel editing permissions without deploys"),
+  ],
+};
+
+const lessons: Lesson[] = [authentication, sanctumPassport, authorization];
 export default lessons;

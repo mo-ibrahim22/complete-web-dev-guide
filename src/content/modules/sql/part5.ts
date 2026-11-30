@@ -472,5 +472,314 @@ SELECT dept_id, name, salary FROM r WHERE dr = 2;`,
   ],
 };
 
-const lessons: Lesson[] = [ctesWindows];
+/* ------------------------------------------------------------------ */
+/* Lesson 12: MySQL vs PostgreSQL, and migrations                      */
+/* ------------------------------------------------------------------ */
+const mysqlVsPostgres: Lesson = {
+  id: 'sql-mysql-vs-postgresql',
+  title: t('MySQL مقابل PostgreSQL والـ Migrations', 'MySQL vs PostgreSQL and Migrations'),
+  summary: t(
+    'الفروق العملية بين MySQL و PostgreSQL (types، upserts، JSON، الـ indexes، الـ DDL)، إزاي تختار، وإزاي تدير تغييرات الـ schema بـ migrations في الـ version control.',
+    'Practical differences between MySQL and PostgreSQL (types, upserts, JSON, indexes, DDL), how to choose, and how to manage schema changes with version-controlled migrations.',
+  ),
+  difficulty: 'intermediate',
+  minutes: 20,
+  prerequisites: ['sql-ddl-constraints'],
+  objectives: [
+    t('تعرف الفروق اللي بتأثر على الكود اليومي بين MySQL و PostgreSQL', 'Know the differences between MySQL and PostgreSQL that affect everyday code'),
+    t('تترجم query من واحدة للتانية', 'Translate a query from one engine to the other'),
+    t('تختار الـ engine المناسب لمشروع', 'Choose the right engine for a project'),
+    t('تكتب migrations بـ up و down وتشغلها في الـ CI/CD', 'Write up/down migrations and run them in CI/CD'),
+  ],
+  sections: [
+    sec('two-giants', t('اتنين open source عمالقة', 'Two open-source giants'), [
+      p(
+        "الاتنين relational، الاتنين بيدعموا ACID و transactions و SQL القياسي، والاتنين بيشغلوا مواقع ضخمة. MySQL (ومعاه MariaDB) اتشهر مع PHP و WordPress و Laravel عشان سهل وسريع في الـ reads البسيطة. PostgreSQL اتشهر إنه \"الداتابيز اللي بتعمل كل حاجة\": types غنية، JSONB، extensions زي PostGIS و pgvector، و SQL قريب جداً من الـ standard.",
+        "Both are relational, both support ACID, transactions and standard SQL, and both power huge sites. MySQL (with MariaDB) became famous with PHP, WordPress and Laravel for being easy and fast at simple reads. PostgreSQL earned the reputation of \"the database that does everything\": rich types, JSONB, extensions such as PostGIS and pgvector, and SQL very close to the standard.",
+      ),
+      table(
+        [t('النقطة', 'Aspect'), 'MySQL 8 (InnoDB)', 'PostgreSQL 16+'],
+        [t('الـ default isolation', 'Default isolation'), 'REPEATABLE READ', 'READ COMMITTED'],
+        [t('الـ Auto increment', 'Auto increment'), 'AUTO_INCREMENT', 'GENERATED ALWAYS AS IDENTITY (or SERIAL, legacy)'],
+        [t('الـ Upsert', 'Upsert'), 'INSERT ... ON DUPLICATE KEY UPDATE', 'INSERT ... ON CONFLICT (col) DO UPDATE'],
+        [t('رجوع الصفوف بعد الكتابة', 'Returning written rows'), t('مش مدعوم (MariaDB بس)', 'Not supported (MariaDB only)'), 'RETURNING *'],
+        ['JSON', t('JSON + generated columns للـ index', 'JSON + generated columns for indexing'), t('JSONB مع GIN index', 'JSONB with GIN indexes')],
+        [t('الـ DDL جوه transaction', 'Transactional DDL'), t('لأ: كل DDL بيعمل implicit commit', 'No: each DDL implicitly commits'), t('أيوه: migration كاملة تتعمل rollback', 'Yes: a whole migration can roll back')],
+        [t('أنواع الـ Index', 'Index types'), 'B-tree, FULLTEXT, spatial', 'B-tree, Hash, GIN, GiST, BRIN, partial, expression'],
+        [t('الـ Clustered storage', 'Clustered storage'), t('الجدول مترتب بالـ PK', 'Table is clustered by PK'), t('Heap؛ الـ indexes بتشاور على الصفوف', 'Heap; indexes point to rows')],
+        [t('الـ Arrays و enums و ranges', 'Arrays, enums, ranges'), t('ENUM بس', 'ENUM only'), t('Arrays و enums و ranges و custom types', 'Arrays, enums, ranges and custom types')],
+        [t('الـ Case sensitivity في المقارنة', 'String comparison case'), t('غالباً case-insensitive (collation)', 'Usually case-insensitive (collation)'), t('case-sensitive؛ استخدم ILIKE أو citext', 'Case-sensitive; use ILIKE or citext')],
+      ),
+    ]),
+    sec('dialect', t('نفس الـ query بلهجتين', 'The same query in two dialects'), [
+      p(
+        "أغلب الـ SELECTs بتتنقل زي ما هي. الاختلاف بيظهر في الـ upsert والـ strings والتواريخ والـ identifiers. ده مثال \"زوّد كمية المنتج في السلة\" بالشكلين:",
+        "Most SELECTs port unchanged. Differences show up in upserts, strings, dates and identifiers. Here is \"increase a product quantity in the cart\" both ways:",
+      ),
+      code('sql', `
+        -- PostgreSQL
+        INSERT INTO cart_items (cart_id, product_id, quantity)
+        VALUES (7, 4, 1)
+        ON CONFLICT (cart_id, product_id)
+        DO UPDATE SET quantity = cart_items.quantity + EXCLUDED.quantity
+        RETURNING quantity;
+
+        -- MySQL 8.0.19+
+        INSERT INTO cart_items (cart_id, product_id, quantity)
+        VALUES (7, 4, 1) AS new
+        ON DUPLICATE KEY UPDATE quantity = cart_items.quantity + new.quantity;
+        SELECT quantity FROM cart_items WHERE cart_id = 7 AND product_id = 4;
+      `, {
+        title: t('Upsert في السلة', 'Cart upsert'),
+        notes: [
+          [4, 'PostgreSQL محتاج تحدد الـ unique constraint اللي بيعمل التعارض.', 'PostgreSQL requires naming the unique constraint that conflicts.'],
+          [6, '`RETURNING` بيوفر round trip تاني.', '`RETURNING` saves a second round trip.'],
+          [11, 'MySQL بيستخدم أي unique key بيتعارض، وده ممكن يفاجئك لو عندك أكتر من unique index.', 'MySQL reacts to any conflicting unique key, which can surprise you if the table has several.'],
+        ],
+      }),
+      table(
+        [t('المهمة', 'Task'), 'MySQL', 'PostgreSQL'],
+        [t('دمج نصوص', 'Concatenate'), "CONCAT(a, ' ', b)", "a || ' ' || b"],
+        [t('Identifier فيه مسافة', 'Quoted identifier'), '`order items`', '"order items"'],
+        [t('الوقت الحالي', 'Current time'), 'NOW()', 'now()'],
+        [t('إضافة 7 أيام', 'Add 7 days'), 'DATE_ADD(d, INTERVAL 7 DAY)', "d + INTERVAL '7 days'"],
+        [t('بداية الشهر', 'Month start'), "DATE_FORMAT(d, '%Y-%m-01')", "date_trunc('month', d)"],
+        [t('Boolean', 'Boolean'), 'TINYINT(1)', 'boolean'],
+        [t('بحث بدون حساسية للحروف', 'Case-insensitive search'), "name LIKE '%ahmed%'", "name ILIKE '%ahmed%'"],
+        [t('تجميع نصوص', 'String aggregation'), "GROUP_CONCAT(name SEPARATOR ', ')", "string_agg(name, ', ')"],
+      ),
+      warn(
+        "MySQL في الإصدارات القديمة أو مع `sql_mode` متساهل كان بيقبل داتا غلط بصمت: تاريخ `0000-00-00`، أو بيقص النص الطويل. اتأكد إن `STRICT_TRANS_TABLES` شغال (default في 8.0) عشان الأخطاء تطلع errors.",
+        "Old MySQL versions or a lax `sql_mode` silently accepted bad data: `0000-00-00` dates or truncated strings. Make sure `STRICT_TRANS_TABLES` is on (the default in 8.0) so mistakes become errors.",
+      ),
+      mistake(
+        "الاعتماد على `utf8` في MySQL. ده alias لـ `utf8mb3` اللي مش بيخزن emoji ولا بعض الحروف. استخدم دايماً `utf8mb4` (default في 8.0).",
+        "Relying on `utf8` in MySQL. It is an alias for `utf8mb3`, which cannot store emoji or some characters. Always use `utf8mb4` (the default in 8.0).",
+      ),
+    ]),
+    sec('internals', t('فروق جوه المحرك تفرق في الأداء', 'Engine internals that affect performance'), [
+      h('الـ Clustered index في InnoDB', 'InnoDB clustered index'),
+      p(
+        "في InnoDB الجدول نفسه هو B-tree مترتب بالـ primary key، وكل secondary index بيخزن قيمة الـ PK جواه. النتيجة: PK كبير (UUID نصي 36 حرف) بيكبّر كل index، و UUIDv4 العشوائي بيخلي الإدخال يكتب في أماكن عشوائية في الـ tree (page splits). استخدم `BIGINT` أو UUIDv7 المترتب زمنياً.",
+        "In InnoDB the table itself is a B-tree ordered by the primary key, and every secondary index stores the PK value. Consequence: a large PK (a 36-character text UUID) bloats every index, and random UUIDv4 inserts land in random places in the tree (page splits). Use `BIGINT` or time-ordered UUIDv7.",
+      ),
+      h('الـ MVCC و VACUUM في PostgreSQL', 'MVCC and VACUUM in PostgreSQL'),
+      p(
+        "PostgreSQL مش بيعدل الصف مكانه؛ الـ UPDATE بيكتب نسخة جديدة ويعلّم القديمة \"ميتة\". الـ `autovacuum` بيلم النسخ الميتة دي. جدول عليه updates كتير ومش متظبط له autovacuum بيحصله **bloat**: الحجم بيكبر والـ queries بتبطأ. InnoDB بيعمل حاجة شبه كده بالـ undo log.",
+        "PostgreSQL does not update a row in place; UPDATE writes a new version and marks the old one dead. `autovacuum` reclaims dead versions. A heavily updated table without tuned autovacuum suffers **bloat**: size grows and queries slow down. InnoDB achieves something similar with its undo log.",
+      ),
+      code('sql', `
+        -- PostgreSQL: which tables have many dead tuples?
+        SELECT relname, n_live_tup, n_dead_tup, last_autovacuum
+        FROM pg_stat_user_tables
+        ORDER BY n_dead_tup DESC
+        LIMIT 5;
+      `, {
+        output: `
+          relname     | n_live_tup | n_dead_tup | last_autovacuum
+          ------------+------------+------------+------------------------
+          cart_items  |      81234 |     402118 | 2026-11-28 03:12:44+00
+          sessions    |     120554 |      95021 | 2026-11-30 01:02:10+00
+        `,
+        notes: [[3, 'جدول السلة بيتعدل كل ثانية، فالـ dead tuples أكتر من الحية 5 مرات. وقتها بتظبط `autovacuum_vacuum_scale_factor` للجدول ده.', 'The cart table is updated every second, so dead tuples outnumber live ones 5 to 1. Time to tune `autovacuum_vacuum_scale_factor` for it.']],
+      }),
+      info(
+        "PostgreSQL بيعمل process لكل connection (تقيلة نسبياً)، فمع Node.js أو serverless غالباً هتحتاج pooler زي PgBouncer. MySQL بيستخدم thread لكل connection فأخف شوية. التفاصيل في [[db-design]].",
+        "PostgreSQL spawns a process per connection (relatively heavy), so with Node.js or serverless you usually need a pooler such as PgBouncer. MySQL uses a thread per connection, which is lighter. Details in [[db-design]].",
+      ),
+    ]),
+    sec('choosing', t('تختار إزاي؟', 'How to choose'), [
+      ul(
+        ["**PostgreSQL** لو: داتا معقدة وعلاقات كتير، reports و window functions تقيلة، محتاج JSONB أو full-text أو geo (PostGIS) أو vectors (pgvector)، أو عايز transactional DDL في الـ migrations.", "**PostgreSQL** if: complex data and many relations, heavy reporting and window functions, you need JSONB, full-text, geo (PostGIS) or vectors (pgvector), or you want transactional DDL in migrations."],
+        ["**MySQL** لو: الفريق والـ hosting متعودين عليه (shared hosting و WordPress و Laravel القديمة)، workload أغلبه reads بسيطة بالـ PK، أو بتستخدم ecosystem زي Vitess و PlanetScale للـ sharding.", "**MySQL** if: the team and hosting already know it (shared hosting, WordPress, older Laravel apps), the workload is mostly simple PK reads, or you use an ecosystem like Vitess or PlanetScale for sharding."],
+        ["الاتنين مُدارين في كل cloud (RDS و Cloud SQL و Azure). الفرق في الأداء للتطبيق العادي أصغر بكتير من فرق الـ schema والـ indexes الكويسة.", "Both are managed on every cloud (RDS, Cloud SQL, Azure). For a typical app the performance gap is far smaller than the gap between a good and a bad schema and indexes."],
+      ),
+      best(
+        "للمشاريع الجديدة من غير قيود، PostgreSQL اختيار default آمن في 2026. بس الأهم إنك تتعلم SQL القياسي كويس؛ الانتقال بعدها مسألة لهجة.",
+        "For new projects without constraints, PostgreSQL is a safe default in 2026. More importantly, learn standard SQL well; switching later is a matter of dialect.",
+      ),
+    ]),
+    sec('migrations', t('الـ Migrations: تاريخ الـ schema في Git', 'Migrations: schema history in Git'), [
+      p(
+        "الـ migration هي ملف بيوصف تغيير واحد في الـ schema (ضيف عمود، اعمل index). بتتحفظ في Git جنب الكود وبتتنفذ بالترتيب. الداتابيز فيها جدول (زي `migrations` في Laravel أو `_prisma_migrations`) بيسجل اللي اتنفذ. كده كل developer وكل بيئة (dev, staging, production) بتوصل لنفس الـ schema بالظبط، بدل \"ابعتلي الـ SQL اللي عملته على السيرفر\".",
+        "A migration is a file describing one schema change (add a column, create an index). It lives in Git next to the code and runs in order. The database keeps a table (such as Laravel's `migrations` or `_prisma_migrations`) recording what has run. Every developer and environment (dev, staging, production) thus reaches exactly the same schema, instead of \"send me the SQL you ran on the server\".",
+      ),
+      diagram(`
+        flowchart LR
+          A["Developer writes 2026_11_30_add_phone_to_customers"] --> B["git push / PR review"]
+          B --> C["CI: run migrations on a fresh DB + tests"]
+          C --> D["Deploy: migrate on production"]
+          D --> E["migrations table records the file as applied"]
+      `),
+      code('sql', `
+        -- migrations/20261130_101500_add_phone_to_customers.up.sql
+        ALTER TABLE customers ADD COLUMN phone varchar(20);
+        CREATE INDEX idx_customers_phone ON customers (phone);
+
+        -- migrations/20261130_101500_add_phone_to_customers.down.sql
+        DROP INDEX idx_customers_phone;
+        ALTER TABLE customers DROP COLUMN phone;
+      `, {
+        title: t('Migration بـ SQL خام (زي golang-migrate أو dbmate)', 'A raw SQL migration (golang-migrate or dbmate style)'),
+        notes: [
+          [1, 'الـ timestamp في الاسم بيضمن الترتيب حتى لو اتنين developers عملوا migrations في نفس اليوم.', 'The timestamp prefix guarantees ordering even if two developers create migrations the same day.'],
+          ['5-7', 'الـ down بيعمل العكس بالترتيب المعكوس عشان تقدر ترجع لو حاجة باظت.', 'The down file reverses the changes in reverse order so you can roll back.'],
+        ],
+      }),
+      code('php', `
+        // Laravel: database/migrations/2026_11_30_101500_add_phone_to_customers.php
+        return new class extends Migration {
+            public function up(): void
+            {
+                Schema::table('customers', function (Blueprint $table) {
+                    $table->string('phone', 20)->nullable()->index();
+                });
+            }
+
+            public function down(): void
+            {
+                Schema::table('customers', function (Blueprint $table) {
+                    $table->dropIndex(['phone']);
+                    $table->dropColumn('phone');
+                });
+            }
+        };
+      `, {
+        notes: [[6, '`nullable()` مهم: إضافة عمود NOT NULL من غير default على جدول فيه داتا هتفشل.', '`nullable()` matters: adding a NOT NULL column without a default to a populated table fails.']],
+      }),
+      table(
+        [t('الأداة', 'Tool'), t('الـ Ecosystem', 'Ecosystem'), t('الأسلوب', 'Style')],
+        ['Laravel migrations', 'PHP', t('PHP Schema builder، up/down', 'PHP schema builder, up/down')],
+        ['Prisma Migrate', 'Node/TS', t('بيولّد SQL من الـ schema.prisma', 'Generates SQL from schema.prisma')],
+        ['TypeORM / Sequelize / Knex', 'Node', t('كود TS/JS بـ up/down', 'TS/JS code with up/down')],
+        ['Flyway / Liquibase', 'Java/any', t('SQL files مترقمة', 'Versioned SQL files')],
+        ['golang-migrate / dbmate', t('أي لغة', 'Any'), t('SQL خام up/down', 'Raw SQL up/down')],
+      ),
+      h('قواعد الـ migrations في الفرق المحترمة', 'Migration rules in mature teams'),
+      ul(
+        ["**متعدلش migration اتعملها merge**. اعمل migration جديدة تصلح. الـ production شاف القديمة خلاص.", "**Never edit a merged migration**. Write a new one that fixes it. Production has already run the old one."],
+        ["**migration صغيرة لكل تغيير**: أسهل في المراجعة والـ rollback.", "**One small migration per change**: easier to review and roll back."],
+        ["**افصل الـ schema عن الـ data backfill**: تحديث ملايين الصفوف يتعمل على batches في job، مش جوه الـ migration.", "**Separate schema from data backfills**: updating millions of rows runs in batches in a job, not inside the migration."],
+        ["**الكود لازم يشتغل مع الـ schema القديم والجديد** وقت الـ deploy (expand then contract). التفاصيل في [[db-design]].", "**Code must work with both old and new schema** during deploys (expand then contract). Details in [[db-design]]."],
+      ),
+      warn(
+        "في MySQL كل `ALTER TABLE` بيعمل commit لوحده، فلو migration فيها 3 خطوات والتالتة فشلت، الأولتين اتنفذوا فعلاً وهتفضل في نص الطريق. في PostgreSQL تقدر تلف الـ migration كلها في transaction (إلا `CREATE INDEX CONCURRENTLY`).",
+        "In MySQL each `ALTER TABLE` commits on its own, so if a 3-step migration fails at step three, the first two already happened and you are stuck halfway. In PostgreSQL the whole migration can be wrapped in a transaction (except `CREATE INDEX CONCURRENTLY`).",
+      ),
+      version(
+        "MySQL 8.0 بيدعم `ALGORITHM=INSTANT` لإضافة عمود في آخر الجدول (و 8.0.29+ في أي مكان) من غير ما يعيد بناء الجدول. PostgreSQL 11+ بيضيف عمود بـ default ثابت فوراً من غير rewrite.",
+        "MySQL 8.0 supports `ALGORITHM=INSTANT` to add a column at the end of a table (anywhere since 8.0.29) without rebuilding it. PostgreSQL 11+ adds a column with a constant default instantly, without a rewrite.",
+      ),
+    ]),
+  ],
+  quiz: [
+    {
+      q: t('إيه المقابل في PostgreSQL لـ `ON DUPLICATE KEY UPDATE`؟', 'What is the PostgreSQL equivalent of `ON DUPLICATE KEY UPDATE`?'),
+      options: ['MERGE ONLY', 'ON CONFLICT (...) DO UPDATE', 'UPSERT INTO', 'REPLACE INTO'],
+      answer: 1,
+      explanation: t('`ON CONFLICT` مع تحديد الـ constraint، و `EXCLUDED` بيشاور على القيم الجديدة.', '`ON CONFLICT` with the target constraint; `EXCLUDED` refers to the proposed values.'),
+      difficulty: 'beginner',
+    },
+    {
+      q: t('ليه UUIDv4 كـ PK ممكن يبطأ الإدخال في InnoDB؟', 'Why can a UUIDv4 primary key slow inserts in InnoDB?'),
+      options: [t('مش مدعوم', 'Unsupported'), t('الجدول مترتب بالـ PK فالقيم العشوائية بتسبب page splits', 'The table is clustered by PK, so random values cause page splits'), t('بيقفل الجدول', 'It locks the table'), t('مش unique', 'It is not unique')],
+      answer: 1,
+      explanation: t('استخدم BIGINT أو UUIDv7 المترتب، وخزنه BINARY(16) مش نص.', 'Use BIGINT or ordered UUIDv7, stored as BINARY(16) rather than text.'),
+      difficulty: 'advanced',
+    },
+    {
+      q: t('migration اتعملها merge واتنفذت على production وفيها غلطة. تعمل إيه؟', 'A merged migration already ran in production and has a mistake. What do you do?'),
+      options: [t('تعدل الملف', 'Edit the file'), t('تمسحه', 'Delete it'), t('تكتب migration جديدة تصلح', 'Write a new corrective migration'), t('تعدل الـ production بإيدك', 'Fix production by hand')],
+      answer: 2,
+      explanation: t('الـ migrations تاريخ؛ أي بيئة نفذت القديمة مش هتنفذها تاني.', 'Migrations are history; environments that ran the old one will not rerun it.'),
+      difficulty: 'intermediate',
+    },
+    {
+      q: t('الـ default isolation level في PostgreSQL؟', 'What is PostgreSQL\'s default isolation level?'),
+      options: ['READ UNCOMMITTED', 'READ COMMITTED', 'REPEATABLE READ', 'SERIALIZABLE'],
+      answer: 1,
+      explanation: t('في MySQL InnoDB الـ default هو REPEATABLE READ.', 'MySQL InnoDB defaults to REPEATABLE READ.'),
+      difficulty: 'intermediate',
+    },
+  ],
+  exercises: [
+    {
+      title: t('ترجم report من MySQL لـ PostgreSQL', 'Port a report from MySQL to PostgreSQL'),
+      difficulty: 'intermediate',
+      requirements: [
+        t('حوّل الـ query دي لـ PostgreSQL: `SELECT DATE_FORMAT(order_date, \'%Y-%m\') m, GROUP_CONCAT(DISTINCT status) s, COUNT(*) FROM orders WHERE order_date >= DATE_SUB(NOW(), INTERVAL 90 DAY) GROUP BY m;`', 'Port this query to PostgreSQL: `SELECT DATE_FORMAT(order_date, \'%Y-%m\') m, GROUP_CONCAT(DISTINCT status) s, COUNT(*) FROM orders WHERE order_date >= DATE_SUB(NOW(), INTERVAL 90 DAY) GROUP BY m;`'),
+      ],
+      solution: {
+        lang: 'sql',
+        code: `SELECT to_char(order_date, 'YYYY-MM')        AS m,
+       string_agg(DISTINCT status, ',')       AS s,
+       COUNT(*)
+FROM orders
+WHERE order_date >= now() - INTERVAL '90 days'
+GROUP BY m
+ORDER BY m;`,
+      },
+      explanation: t(
+        '`DATE_FORMAT` بقت `to_char` بـ format مختلف، `GROUP_CONCAT` بقت `string_agg`، و `DATE_SUB` بقت طرح interval. ضفنا ORDER BY لأن GROUP BY مش بيضمن ترتيب في أي engine.',
+        '`DATE_FORMAT` becomes `to_char` with a different format string, `GROUP_CONCAT` becomes `string_agg`, and `DATE_SUB` becomes interval subtraction. ORDER BY was added because GROUP BY guarantees no order in any engine.',
+      ),
+    },
+    {
+      title: t('Migration آمنة لعمود NOT NULL', 'A safe migration for a NOT NULL column'),
+      difficulty: 'advanced',
+      requirements: [
+        t('عايز تضيف `customers.country_code` NOT NULL لجدول فيه مليون صف من غير ما توقف الموقع. اكتب الخطوات كـ migrations منفصلة.', 'Add a NOT NULL `customers.country_code` to a million-row table without downtime. Write the steps as separate migrations.'),
+      ],
+      solution: {
+        lang: 'sql',
+        code: `-- M1: add nullable column (instant)
+ALTER TABLE customers ADD COLUMN country_code char(2);
+
+-- Deploy app code that writes country_code for new/updated customers.
+
+-- Backfill job (not a migration), in batches:
+UPDATE customers SET country_code = 'EG'
+WHERE id IN (SELECT id FROM customers WHERE country_code IS NULL LIMIT 5000);
+-- repeat until 0 rows
+
+-- M2 (PostgreSQL): add constraint without a long lock, then validate
+ALTER TABLE customers ADD CONSTRAINT customers_cc_nn CHECK (country_code IS NOT NULL) NOT VALID;
+ALTER TABLE customers VALIDATE CONSTRAINT customers_cc_nn;
+ALTER TABLE customers ALTER COLUMN country_code SET NOT NULL;  -- PG 12+ uses the valid CHECK, no full scan`,
+      },
+      explanation: t(
+        'إضافة NOT NULL مرة واحدة بتعمل scan للجدول كله وهو مقفول. بنقسمها: عمود nullable، كود بيكتبه، backfill على دفعات، وبعدين constraint بـ NOT VALID و VALIDATE اللي بياخد lock خفيف.',
+        'Adding NOT NULL in one shot scans the whole table under a lock. We split it: a nullable column, code that writes it, a batched backfill, then a NOT VALID constraint plus VALIDATE, which takes a light lock.',
+      ),
+    },
+  ],
+  interview: [
+    {
+      q: t('قارن MySQL و PostgreSQL ولمشروع جديد هتختار إيه؟', 'Compare MySQL and PostgreSQL. Which would you pick for a new project?'),
+      a: t(
+        'الاتنين ACID و mature. PostgreSQL أغنى: JSONB و GIN، partial و expression indexes، transactional DDL، RETURNING، و extensions. MySQL أبسط في التشغيل، thread لكل connection، clustered PK، و ecosystem قوي للـ sharding (Vitess). لمشروع جديد من غير قيود هختار PostgreSQL، إلا لو الفريق أو الـ hosting أو أدوات الـ scaling متمحورة حوالين MySQL.',
+        'Both are ACID and mature. PostgreSQL is richer: JSONB with GIN, partial and expression indexes, transactional DDL, RETURNING and extensions. MySQL is simpler to operate, uses a thread per connection and a clustered PK, and has a strong sharding ecosystem (Vitess). For an unconstrained new project I would pick PostgreSQL, unless the team, hosting or scaling tooling is built around MySQL.',
+      ),
+      level: 'mid',
+      kind: 'concept',
+      followUps: [t('إيه هو الـ bloat في PostgreSQL؟', 'What is bloat in PostgreSQL?')],
+    },
+    {
+      q: t('إزاي بتدير تغييرات الـ schema في فريق من 10 developers؟', 'How do you manage schema changes in a team of 10 developers?'),
+      a: t(
+        'Migrations في Git بـ timestamps، كل PR فيه الـ migration بتاعته وبتتراجع في الـ code review، الـ CI بيشغل كل الـ migrations على داتابيز فاضية ويشغل الـ tests، والـ deploy بيشغل `migrate` قبل أو مع نسخة الكود الجديدة. مفيش تعديل يدوي على production، ومفيش تعديل لـ migration بعد الـ merge. التغييرات الخطيرة بتتعمل expand/contract على أكتر من release.',
+        'Timestamped migrations in Git; each PR carries its migration, which is reviewed. CI runs all migrations on an empty database plus the tests, and deployment runs `migrate` before or alongside the new code. No manual production changes and no editing migrations after merge. Risky changes use expand/contract across several releases.',
+      ),
+      level: 'mid',
+      kind: 'scenario',
+    },
+  ],
+  related: ['sql-ddl-constraints', 'sql-transactions-isolation', 'db-design-zero-downtime-migrations', 'db-design-choosing-database'],
+  realWorld: [
+    t('GitHub و Shopify شغالين على MySQL على نطاق ضخم (مع Vitess في حالات)، و Instagram و Notion على PostgreSQL.', 'GitHub and Shopify run MySQL at massive scale (with Vitess in places); Instagram and Notion run PostgreSQL.'),
+    t('Supabase و Neon بنوا منتجاتهم كلها على PostgreSQL، و PlanetScale بدأ على MySQL و Vitess.', 'Supabase and Neon built their products entirely on PostgreSQL; PlanetScale started on MySQL and Vitess.'),
+  ],
+};
+
+const lessons: Lesson[] = [ctesWindows, mysqlVsPostgres];
 export default lessons;

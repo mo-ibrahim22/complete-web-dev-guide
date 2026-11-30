@@ -1,5 +1,5 @@
 import type { Lesson } from '../../types';
-// PENDING (not written yet): ./lessons/state-management
+import stateManagement from './lessons/state-management';
 // PENDING (not written yet): ./lessons/ssr
 // PENDING (not written yet): ./lessons/performance
 // PENDING (not written yet): ./lessons/i18n
@@ -7,4 +7,5 @@ import type { Lesson } from '../../types';
 // PENDING (not written yet): ./lessons/architecture
 
 export const platformLessons: Lesson[] = [
+  stateManagement,
 ];

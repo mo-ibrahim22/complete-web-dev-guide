@@ -919,6 +919,324 @@ for ($i = 1; $i <= 15; $i++) {
       t('الـ `do-while` مع `random_int` شائع لتوليد codes فريدة مع retry.', '`do-while` with `random_int` is common for generating unique codes with retries.'),
     ],
   },
+  // ─────────────────────────────────────────────── php-functions
+  {
+    id: 'php-functions',
+    title: t('الـ Functions والـ Closures والـ Scope', 'Functions, Closures and Scope'),
+    summary: t(
+      'تعريف functions بـ types، الـ defaults و named arguments و variadics، الـ anonymous functions والـ closures بـ `use`، الـ arrow functions، الـ first-class callables، وقواعد الـ scope والـ superglobals.',
+      'Typed functions, defaults, named arguments and variadics, anonymous functions and closures with `use`, arrow functions, first-class callables, and the rules of scope and superglobals.',
+    ),
+    difficulty: 'beginner',
+    minutes: 20,
+    group: basics,
+    prerequisites: ['php-control-flow'],
+    objectives: [
+      t('تكتب functions بـ parameter و return types كاملة', 'Write functions with full parameter and return types'),
+      t('تستخدم named arguments و variadics و spread', 'Use named arguments, variadics and spread'),
+      t('تفرق بين closure بـ `use` و arrow function', 'Distinguish a closure with `use` from an arrow function'),
+      t('تفهم الـ function scope و `static` والـ superglobals', 'Understand function scope, `static` and superglobals'),
+    ],
+    sections: [
+      sec('declare', t('تعريف function بـ types', 'Declaring typed functions'), [
+        code('php', `
+          <?php
+          declare(strict_types=1);
+
+          function formatPrice(int $cents, string $currency = 'EGP', ?string $locale = null): string
+          {
+              $amount = number_format($cents / 100, 2);
+              return $locale === 'ar' ? "{$amount} ج.م" : "{$amount} {$currency}";
+          }
+
+          function findUser(int|string $idOrEmail): ?array { return null; }
+          function logOnly(string $msg): void { error_log($msg); }
+          function fail(string $msg): never { throw new RuntimeException($msg); }
+
+          echo formatPrice(1999), PHP_EOL;
+          echo formatPrice(1999, locale: 'ar'), PHP_EOL;
+          echo formatPrice(currency: 'USD', cents: 500), PHP_EOL;
+        `, {
+          notes: [
+            [4, 'default value، و `?string` يعني string أو null (nullable).', 'A default value, and `?string` means string or null (nullable).'],
+            [10, 'union type (8.0) والـ return ممكن يبقى null.', 'A union type (8.0) and a nullable return.'],
+            [11, '`void` مابيرجعش قيمة.', '`void` returns nothing.'],
+            [12, '`never` (8.1): الـ function يا إما ترمي يا إما `exit` — مابترجعش أبدا.', '`never` (8.1): the function throws or exits — it never returns.'],
+            [15, 'named arguments (8.0): نعدّي الـ `currency` ونحدد `locale` بالاسم.', 'Named arguments (8.0): skip `currency` and pass `locale` by name.'],
+            [16, 'بالأسماء الترتيب مش مهم.', 'With names, order does not matter.'],
+          ],
+          output: `
+            19.99 EGP
+            19.99 ج.م
+            5.00 USD
+          `,
+        }),
+        tip(
+          "الـ named arguments بتخلي الـ calls اللي فيها booleans مقروءة: `createUser($data, sendWelcome: false)` أوضح بكتير من `createUser($data, false)`. بس خلي بالك: تغيير اسم parameter بقى breaking change للي بينادوا بالاسم.",
+          'Named arguments make boolean-heavy calls readable: `createUser($data, sendWelcome: false)` beats `createUser($data, false)`. Note that renaming a parameter is now a breaking change for callers using names.',
+        ),
+      ]),
+      sec('variadics', t('Variadics والـ spread والـ by-reference', 'Variadics, spread and by-reference'), [
+        code('php', `
+          <?php
+          function sum(int ...$numbers): int
+          {
+              return array_sum($numbers);
+          }
+
+          echo sum(1, 2, 3), PHP_EOL;
+          $prices = [100, 250, 50];
+          echo sum(...$prices), PHP_EOL;
+
+          function addTag(array &$tags, string $tag): void
+          {
+              $tags[] = $tag;
+          }
+          $tags = ['php'];
+          addTag($tags, 'backend');
+          print_r($tags);
+        `, {
+          notes: [
+            [2, '`...$numbers` بيجمع أي عدد arguments في array.', '`...$numbers` collects any number of arguments into an array.'],
+            [9, 'الـ spread بيفك الـ array لـ arguments.', 'Spread unpacks the array into arguments.'],
+            [11, '`&` بيبعت الـ variable نفسه مش نسخة. استخدمه نادر — الأفضل ترجع قيمة جديدة.', '`&` passes the variable itself, not a copy. Use it sparingly — returning a new value is cleaner.'],
+          ],
+          output: `
+            6
+            400
+            Array
+            (
+                [0] => php
+                [1] => backend
+            )
+          `,
+        }),
+        info(
+          "الـ arrays في PHP بتتبعت **by value** (copy-on-write: النسخة بتتعمل بس لو عدلت). الـ objects بتتبعت كـ handle، فتعديل properties جوه الـ function بيظهر بره.",
+          'Arrays are passed **by value** (copy-on-write: the copy happens only if you modify it). Objects are passed as handles, so modifying properties inside a function is visible outside.',
+        ),
+      ]),
+      sec('closures', t('الـ Anonymous functions والـ Closures', 'Anonymous functions and closures'), [
+        p(
+          "الـ anonymous function هي function من غير اسم، بتتخزن في variable أو تتبعت كـ argument (callback). عكس JavaScript، الـ function في PHP **مابتشوفش** الـ variables اللي براها تلقائيا — لازم تحددها بـ `use`. الـ arrow function (`fn`) بتعمل capture أوتوماتيك بس **by value**.",
+          'An anonymous function has no name and is stored in a variable or passed as an argument (a callback). Unlike JavaScript, a PHP function does **not** see outer variables automatically — you list them with `use`. Arrow functions (`fn`) capture automatically, but **by value**.',
+        ),
+        code('php', `
+          <?php
+          $vat = 0.14;
+
+          $withVat = function (float $price) use ($vat): float {
+              return $price * (1 + $vat);
+          };
+
+          $withVatArrow = fn(float $price): float => $price * (1 + $vat);
+
+          echo $withVat(100), ' ', $withVatArrow(100), PHP_EOL;
+
+          $count = 0;
+          $inc = function () use (&$count) { $count++; };
+          $inc(); $inc();
+          echo "count = {$count}", PHP_EOL;
+
+          $tryArrow = fn() => $count++;
+          $tryArrow();
+          echo "still {$count}", PHP_EOL;
+
+          function makeCounter(): Closure
+          {
+              $n = 0;
+              return function () use (&$n): int { return ++$n; };
+          }
+          $next = makeCounter();
+          echo $next(), $next(), $next(), PHP_EOL;
+        `, {
+          notes: [
+            [4, '`use ($vat)` بياخد نسخة من قيمة `$vat` وقت تعريف الـ closure.', '`use ($vat)` copies the value of `$vat` at definition time.'],
+            [8, 'الـ arrow function: expression واحد، و capture تلقائي by value.', 'Arrow function: a single expression, automatic by-value capture.'],
+            [13, '`use (&$count)` بالـ reference عشان نعدّل الأصلي.', '`use (&$count)` by reference so we modify the original.'],
+            [17, 'الـ arrow function بتعدّل نسختها هي، الأصل مابيتغيرش.', 'The arrow function increments its own copy; the original is unchanged.'],
+            [24, 'نفس فكرة الـ closure في JavaScript: الـ state عايش جوه الـ closure.', 'Same idea as a JavaScript closure: state lives inside the closure.'],
+          ],
+          output: `
+            114 114
+            count = 2
+            still 2
+            123
+          `,
+        }),
+        code('php', `
+          <?php
+          // callbacks with array functions
+          $names = ['  mona ', 'ALI', 'sara'];
+          $clean = array_map(fn(string $n) => ucfirst(strtolower(trim($n))), $names);
+
+          // first-class callable syntax (8.1)
+          $upper = strtoupper(...);
+          $lengths = array_map(strlen(...), $clean);
+
+          echo implode(', ', $clean), ' | ', $upper('ok'), ' | ', implode(',', $lengths), PHP_EOL;
+        `, {
+          notes: [
+            [7, '`strtoupper(...)` بيعمل `Closure` من أي function أو method — أوضح من الـ string `\'strtoupper\'`.', '`strtoupper(...)` creates a `Closure` from any function or method — clearer than the string `\'strtoupper\'`.'],
+          ],
+          output: 'Mona, Ali, Sara | OK | 4,3,4',
+        }),
+        table(
+          ['', 'function () use (...)', 'fn() =>'],
+          [t('الـ body', 'Body'), t('أي عدد statements', 'Any number of statements'), t('expression واحد', 'One expression')],
+          ['Capture', t('صريح بـ `use`، by value أو `&`', 'Explicit via `use`, by value or `&`'), t('تلقائي by value بس', 'Automatic, by value only')],
+          [t('تعدّل variable بره', 'Modify outer variable'), t('أيوه بـ `use (&$x)`', 'Yes with `use (&$x)`'), t('لأ', 'No')],
+          [t('الإصدار', 'Since'), '5.3', '7.4'],
+        ),
+      ]),
+      sec('scope', t('الـ Scope والـ superglobals', 'Scope and superglobals'), [
+        p(
+          "الـ function في PHP ليها scope معزول تماما: مابتشوفش الـ global variables إلا لو استخدمت `global` (ماتعملش كده). الـ `static` variable جوه function بيحتفظ بقيمته بين الـ calls في نفس الـ request. أما الـ **superglobals** فمتاحة في كل مكان.",
+          'A PHP function has a fully isolated scope: it cannot see global variables unless you use `global` (don\'t). A `static` variable inside a function keeps its value between calls within the same request. **Superglobals** are available everywhere.',
+        ),
+        code('php', `
+          <?php
+          $appName = 'Shop';
+
+          function title(): string
+          {
+              return $appName ?? 'undefined here';
+          }
+
+          function nextId(): int
+          {
+              static $id = 0;
+              return ++$id;
+          }
+
+          echo title(), PHP_EOL;
+          echo nextId(), nextId(), nextId(), PHP_EOL;
+        `, {
+          notes: [
+            [6, '`$appName` مش موجود جوه الـ function — الـ scope معزول.', '`$appName` does not exist inside the function — scope is isolated.'],
+            [11, '`static` بيتعمل initialize مرة واحدة ويفضل لحد آخر الـ request.', '`static` initialises once and persists until the request ends.'],
+          ],
+          output: `
+            undefined here
+            123
+          `,
+        }),
+        table(
+          ['Superglobal', t('فيه إيه', 'Contains')],
+          ['`$_GET`', t('الـ query string', 'Query string parameters')],
+          ['`$_POST`', t('بيانات form (urlencoded أو multipart)', 'Form data (urlencoded or multipart)')],
+          ['`$_FILES`', t('الملفات المرفوعة', 'Uploaded files')],
+          ['`$_COOKIE`', t('الـ cookies', 'Cookies')],
+          ['`$_SESSION`', t('بيانات الـ session (بعد `session_start`)', 'Session data (after `session_start`)')],
+          ['`$_SERVER`', t('الـ method، الـ URI، الـ headers، الـ IP', 'Method, URI, headers, IP')],
+          ['`$_ENV`', t('environment variables (حسب `variables_order`)', 'Environment variables (depending on `variables_order`)')],
+          ['`$GLOBALS`', t('كل الـ globals — تجنبه', 'All globals — avoid')],
+        ),
+        mistake(
+          "إنك تعتمد على `global $db;` جوه functions. ده hidden dependency بيصعب الـ testing. ابعت الـ dependency كـ parameter (ودي بداية الـ dependency injection في [[php-oop]]).",
+          'Relying on `global $db;` inside functions. It is a hidden dependency that hurts testing. Pass the dependency as a parameter (the seed of dependency injection in [[php-oop]]).',
+        ),
+        best(
+          "كل function: types كاملة للـ params والـ return، أقل من ~20 سطر، اسم فعل واضح (`calculateTotal`)، ومفيش side effects مخفية.",
+          'Every function: full param and return types, under ~20 lines, a clear verb name (`calculateTotal`), and no hidden side effects.',
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('الـ arrow function `fn() => $x++` بتعدّل `$x` الخارجي؟', 'Does the arrow function `fn() => $x++` modify the outer `$x`?'),
+        options: [t('أيوه', 'Yes'), t('لأ، بتاخد نسخة by value', 'No, it captures by value'), t('error', 'Error'), t('حسب الـ strict_types', 'Depends on strict_types')],
+        answer: 1,
+        explanation: t('الـ arrow functions بتعمل capture by value بس.', 'Arrow functions capture by value only.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('إزاي closure عادي يوصل لـ `$rate` المعرف بره؟', 'How does a regular closure access `$rate` defined outside?'),
+        options: ['`global $rate`', '`use ($rate)`', t('تلقائي', 'Automatically'), '`$this->rate`'],
+        answer: 1,
+        explanation: t('PHP بتطلب capture صريح بـ `use`.', 'PHP requires explicit capture with `use`.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('return type `never` معناه إيه؟', 'What does the `never` return type mean?'),
+        options: [t('بترجع null', 'Returns null'), t('مابترجعش أبدا (throw أو exit)', 'Never returns (throws or exits)'), t('زي void', 'Same as void'), t('بترجع أي حاجة', 'Returns anything')],
+        answer: 1,
+        explanation: t('`void` بترجع من غير قيمة؛ `never` مابترجعش خالص.', '`void` returns without a value; `never` does not return at all.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('`static $n = 0;` جوه function بيفضل لحد إمتى؟', 'How long does `static $n = 0;` inside a function persist?'),
+        options: [t('للأبد', 'Forever'), t('لحد آخر الـ request', 'Until the end of the request'), t('call واحد', 'One call'), t('لحد ما السيرفر يقفل', 'Until the server stops')],
+        answer: 1,
+        explanation: t('shared-nothing: كل حاجة بتتمسح بعد الـ request.', 'Shared-nothing: everything is wiped after the request.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Pipeline للأسعار', 'A price pipeline'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('function `pipe(callable ...$fns): Closure` بترجع closure بتطبق الـ functions بالترتيب', 'A function `pipe(callable ...$fns): Closure` returning a closure that applies the functions in order'),
+          t('استخدمها تعمل: خصم 10% ← إضافة VAT 14% ← تقريب لرقمين', 'Use it to: apply a 10% discount → add 14% VAT → round to 2 decimals'),
+        ],
+        hints: [t('`array_reduce` على الـ `$fns` بقيمة ابتدائية', '`array_reduce` over `$fns` with an initial value')],
+        expected: t('`$price(1000)` → `1026`', '`$price(1000)` → `1026`'),
+        solution: {
+          lang: 'php',
+          code: `<?php
+declare(strict_types=1);
+
+function pipe(callable ...$fns): Closure
+{
+    return fn(mixed $input): mixed => array_reduce(
+        $fns,
+        fn(mixed $carry, callable $fn): mixed => $fn($carry),
+        $input,
+    );
+}
+
+$price = pipe(
+    fn(float $p) => $p * 0.9,
+    fn(float $p) => $p * 1.14,
+    fn(float $p) => round($p, 2),
+);
+
+echo $price(1000.0); // 1026`,
+        },
+        explanation: t(
+          'الـ `pipe` بترجع closure بتفتكر `$fns` (capture تلقائي للـ arrow function). `array_reduce` بيعدّي الناتج من function للي بعدها. PHP 8.5 فيها `|>` بيعمل نفس الفكرة في الـ syntax.',
+          '`pipe` returns a closure that remembers `$fns` (automatic arrow-function capture). `array_reduce` passes each result to the next function. PHP 8.5\'s `|>` operator expresses the same idea in syntax.',
+        ),
+      },
+    ],
+    interview: [
+      {
+        q: t('إيه الفرق بين closures في PHP و JavaScript؟', 'How do PHP closures differ from JavaScript closures?'),
+        a: t(
+          'في JS أي function بتشوف الـ lexical scope بتاعها تلقائيا وبالـ reference. في PHP الـ anonymous function لازم تحدد `use ($x)` وبيتاخد by value وقت التعريف، إلا لو `use (&$x)`. الـ arrow functions في PHP بتعمل capture تلقائي بس by value. والـ closures في PHP objects من class `Closure` وتقدر تعمل لها `bind` على object.',
+          'In JS every function sees its lexical scope automatically, by reference. In PHP an anonymous function must declare `use ($x)`, captured by value at definition time unless `use (&$x)`. PHP arrow functions capture automatically but by value. PHP closures are objects of class `Closure` and can be bound to an object with `bind`.',
+        ),
+        level: 'mid',
+        kind: 'concept',
+        followUps: [t('إيه هو `Closure::fromCallable` والـ `strlen(...)`؟', 'What are `Closure::fromCallable` and `strlen(...)`?')],
+      },
+      {
+        q: t('ليه الـ global state وحش في PHP رغم إن كل request بيبدأ من الصفر؟', 'Why is global state bad in PHP even though every request starts fresh?'),
+        a: t(
+          'جوه الـ request الواحد الـ globals بتعمل hidden coupling: أي function ممكن تغيرها، فالـ testing والـ reasoning بيصعبوا. ومع runtimes زي Octane أو FrankenPHP worker mode الـ app بيفضل في الـ memory، فالـ global/static state بيتسرب بين الـ requests ويسبب bugs أمنية.',
+          'Within a request globals create hidden coupling: any function can change them, making testing and reasoning hard. And with Octane or FrankenPHP worker mode the app stays in memory, so global/static state leaks between requests and causes security bugs.',
+        ),
+        level: 'mid',
+        kind: 'scenario',
+      },
+    ],
+    related: ['php-control-flow', 'php-arrays', 'js-advanced'],
+    realWorld: [
+      t('Laravel collections قايمة على closures: `$users->filter(fn($u) => $u->active)`.', 'Laravel collections are built on closures: `$users->filter(fn($u) => $u->active)`.'),
+      t('الـ routes في Slim و Laravel ممكن تبقى closures: `Route::get(\'/\', fn() => view(\'home\'))`.', 'Routes in Slim and Laravel can be closures: `Route::get(\'/\', fn() => view(\'home\'))`.'),
+    ],
+  },
 ];
 
 export default lessons;

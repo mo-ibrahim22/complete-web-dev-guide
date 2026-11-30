@@ -298,6 +298,338 @@ echo match ($lang) {
       t('شركات كتير في مصر والخليج بتبني ERPs و e-commerce بـ Laravel على Nginx + PHP-FPM.', 'Many companies in Egypt and the Gulf build ERPs and e-commerce on Laravel with Nginx + PHP-FPM.'),
     ],
   },
+  // ─────────────────────────────────────────────── php-syntax-types
+  {
+    id: 'php-syntax-types',
+    title: t('الـ Syntax والـ Variables والـ Types والـ Operators', 'Syntax, Variables, Types and Operators'),
+    summary: t(
+      'المتغيرات بـ `$`، الـ constants، الـ 10 types في PHP، الـ type juggling والـ casting، `strict_types`، والـ operators المهمة زي `===` و `??` و `<=>`.',
+      'Variables with `$`, constants, PHP\'s types, type juggling and casting, `strict_types`, and key operators such as `===`, `??` and `<=>`.',
+    ),
+    difficulty: 'beginner',
+    minutes: 18,
+    group: basics,
+    prerequisites: ['php-intro'],
+    objectives: [
+      t('تكتب variables و constants صح', 'Write variables and constants correctly'),
+      t('تعرف الـ scalar والـ compound والـ special types', 'Know the scalar, compound and special types'),
+      t('تفهم الـ type juggling وتتحكم فيه بالـ casting و `strict_types`', 'Understand type juggling and control it with casting and `strict_types`'),
+      t('تستخدم `===` و `??` و `?->` و `<=>` في مكانها', 'Use `===`, `??`, `?->` and `<=>` appropriately'),
+    ],
+    sections: [
+      sec('syntax', t('قواعد الـ syntax', 'Syntax rules'), [
+        ul(
+          ["كل statement بيخلص بـ `;`.", 'Every statement ends with `;`.'],
+          ["الـ variables بتبدأ بـ `$` وهي case-sensitive (`$name` غير `$Name`)، بس أسماء الـ functions والـ classes لأ.", 'Variables start with `$` and are case-sensitive (`$name` differs from `$Name`); function and class names are not.'],
+          ["الـ comments: `//` و `#` لسطر واحد، و `/* */` لأكتر، و `/** */` للـ PHPDoc.", 'Comments: `//` and `#` for one line, `/* */` for blocks, `/** */` for PHPDoc.'],
+          ["الـ strings بـ `'...'` حرفية، وبـ `\"...\"` بتعمل interpolation للـ variables.", "Strings in `'...'` are literal; in `\"...\"` variables are interpolated."],
+        ),
+        code('php', `
+          <?php
+          declare(strict_types=1);
+
+          $productName = 'Laptop';          // string
+          $price = 24999.99;                // float
+          $qty = 3;                         // int
+          $inStock = true;                  // bool
+
+          $total = $price * $qty;
+          echo "Total for {$qty} x {$productName}: {$total}\\n";
+          echo 'Single quotes: {$total}' . "\\n";
+          var_dump($total);
+        `, {
+          notes: [
+            [10, 'جوه `"` الـ `{$var}` بيتبدل بالقيمة.', 'Inside `"`, `{$var}` is replaced by its value.'],
+            [11, 'جوه `\'` مفيش interpolation، والـ `.` هو الـ concatenation operator.', 'No interpolation inside `\'`; `.` is the concatenation operator.'],
+            [12, '`var_dump` بيطبع النوع والقيمة — أهم أداة debugging.', '`var_dump` prints type and value — the go-to debugging tool.'],
+          ],
+          output: `
+            Total for 3 x Laptop: 74999.97
+            Single quotes: {$total}
+            float(74999.97)
+          `,
+        }),
+      ]),
+      sec('constants', t('الـ Constants', 'Constants'), [
+        p(
+          "الـ constant قيمة مابتتغيرش، ومن غير `$`. فيه طريقتين: `const` (وقت الـ compile، ينفع جوه classes و namespaces) و `define()` (وقت الـ runtime، ينفع جوه if). استخدم `const` في الغالب.",
+          'A constant is a value that never changes and has no `$`. Two ways: `const` (compile time, works in classes and namespaces) and `define()` (runtime, works inside an if). Prefer `const`.',
+        ),
+        code('php', `
+          <?php
+          const VAT_RATE = 0.14;
+          define('APP_ENV', getenv('APP_ENV') ?: 'local');
+
+          final class Shipping
+          {
+              public const float FREE_ABOVE = 1000.0;   // typed class constant (8.3)
+          }
+
+          echo VAT_RATE, ' ', APP_ENV, ' ', Shipping::FREE_ABOVE, "\\n";
+          echo PHP_VERSION, ' ', PHP_INT_MAX, ' ', PHP_EOL;
+        `, {
+          notes: [
+            [3, '`define` ينفع بقيمة محسوبة وقت التشغيل.', '`define` accepts a value computed at runtime.'],
+            [7, 'الـ typed class constants جت في PHP 8.3.', 'Typed class constants arrived in PHP 8.3.'],
+            [11, 'constants جاهزة: `PHP_VERSION`، `PHP_INT_MAX`، `PHP_EOL`.', 'Built-in constants: `PHP_VERSION`, `PHP_INT_MAX`, `PHP_EOL`.'],
+          ],
+          output: `
+            0.14 local 1000
+            8.4.1 9223372036854775807
+          `,
+        }),
+      ]),
+      sec('types', t('الـ Types', 'Types'), [
+        table(
+          [t('الفئة', 'Category'), 'Types', t('مثال', 'Example')],
+          ['Scalar', '`int`, `float`, `string`, `bool`', '`42`, `3.14`, `\'hi\'`, `true`'],
+          ['Compound', '`array`, `object`, `callable`, `iterable`', '`[1, 2]`, `new User()`, `fn() => 1`'],
+          ['Special', '`null`, `resource`', '`null`, `fopen(...)`'],
+          [t('في الـ declarations بس', 'Declarations only'), '`mixed`, `void`, `never`, `?int`, `int|string`, `self`, `static`', t('return types و params', 'Return types and params')],
+        ),
+        code('php', `
+          <?php
+          $values = [42, 3.14, 'php', true, null, [1, 2], new stdClass()];
+          foreach ($values as $v) {
+              echo str_pad(get_debug_type($v), 10), json_encode($v), PHP_EOL;
+          }
+
+          var_dump(is_int(42), is_numeric('42'), is_numeric('42abc'));
+          var_dump(PHP_INT_MAX + 1);       // overflow becomes float
+          var_dump(0.1 + 0.2 == 0.3);      // floating point!
+        `, {
+          notes: [
+            [4, '`get_debug_type` (8.0) بيرجع اسم النوع بشكل واضح (`int` مش `integer`).', '`get_debug_type` (8.0) returns a clean type name (`int`, not `integer`).'],
+            [8, 'الـ int لما يعدي الحد بيتحول float وتخسر دقة.', 'An int beyond the limit silently becomes a float and loses precision.'],
+            [9, 'زي JavaScript بالظبط — ماتقارنش floats بـ `==`؛ للفلوس استخدم integers (قروش) أو `bcmath`.', 'Exactly like JavaScript — never compare floats with `==`; for money use integers (minor units) or `bcmath`.'],
+          ],
+          output: `
+            int       42
+            float     3.14
+            string    "php"
+            bool      true
+            null      null
+            array     [1,2]
+            stdClass  {}
+            bool(true)
+            bool(true)
+            bool(false)
+            float(9.2233720368547758E+18)
+            bool(false)
+          `,
+        }),
+      ]),
+      sec('juggling', t('الـ Type juggling والـ casting و strict_types', 'Type juggling, casting and strict_types'), [
+        p(
+          "PHP لغة dynamically typed، وبتحوّل الأنواع لوحدها حسب السياق (*type juggling*): `'5' + 3` بيدي `8`. ده مريح بس مصدر bugs. عندك أداتين للتحكم: الـ **casting** الصريح، و `declare(strict_types=1)` اللي بيمنع التحويل التلقائي لما تنادي functions ليها types.",
+          'PHP is dynamically typed and converts types by context (*type juggling*): `\'5\' + 3` gives `8`. Convenient, but a source of bugs. Two tools give you control: explicit **casting**, and `declare(strict_types=1)`, which forbids automatic coercion when calling typed functions.',
+        ),
+        code('php', `
+          <?php
+          var_dump('5' + 3);            // int(8)
+          var_dump('5' . 3);            // string(2) "53"
+          var_dump((int) '12abc');      // int(12)
+          var_dump((int) 'abc');        // int(0)
+          var_dump((bool) '0');         // bool(false)  <- surprise
+          var_dump((bool) '0.0');       // bool(true)
+          var_dump((string) 3.0);       // string(1) "3"
+          var_dump(intval('0x1A', 16)); // int(26)
+          var_dump(filter_var('42', FILTER_VALIDATE_INT));   // int(42)
+          var_dump(filter_var('4x2', FILTER_VALIDATE_INT));  // bool(false)
+        `, {
+          notes: [
+            [6, "القيم الـ falsy: `false`، `0`، `0.0`، `''`، `'0'`، `[]`، `null`. خلي بالك من `'0'`.", "Falsy values: `false`, `0`, `0.0`, `''`, `'0'`, `[]`, `null`. Watch out for `'0'`."],
+            [10, '`filter_var` أأمن من الـ cast للـ input: بيرجع `false` بدل ما يخمن.', '`filter_var` is safer than casting for input: it returns `false` instead of guessing.'],
+          ],
+        }),
+        code('php', `
+          <?php
+          declare(strict_types=1);
+
+          function addVat(float $amount): float
+          {
+              return $amount * 1.14;
+          }
+
+          echo addVat(100), PHP_EOL;     // int -> float widening is allowed
+          echo addVat('100'), PHP_EOL;   // TypeError in strict mode
+        `, {
+          notes: [
+            [2, 'لازم يكون أول statement في الملف، وبيأثر على الـ calls اللي في الملف ده بس.', 'Must be the first statement; it affects calls made from this file only.'],
+            [9, 'الاستثناء الوحيد: `int` ينفع يتبعت لـ `float`.', 'The only exception: `int` may be passed where `float` is expected.'],
+          ],
+          output: `
+            114
+            PHP Fatal error:  Uncaught TypeError: addVat(): Argument #1 ($amount) must be of type float, string given
+          `,
+        }),
+        warn(
+          "من غير `strict_types` الـ `addVat('100')` كانت هتشتغل بهدوء، و `addVat('abc')` كانت هترمي TypeError. خلي الـ strict mode default في كل ملف عشان الأخطاء تظهر بدري.",
+          'Without `strict_types`, `addVat(\'100\')` would silently work while `addVat(\'abc\')` throws. Make strict mode the default in every file so errors surface early.',
+        ),
+      ]),
+      sec('operators', t('الـ Operators', 'Operators'), [
+        table(
+          [t('النوع', 'Kind'), 'Operators', t('ملاحظة', 'Note')],
+          [t('حسابية', 'Arithmetic'), '`+ - * / % **`', t('`intdiv(7, 2)` للقسمة الصحيحة', '`intdiv(7, 2)` for integer division')],
+          [t('مقارنة', 'Comparison'), '`== === != !== < > <= >= <=>`', t('`<=>` بيرجع -1 أو 0 أو 1', '`<=>` returns -1, 0 or 1')],
+          [t('منطقية', 'Logical'), '`&& || ! and or xor`', t('`and`/`or` precedence أقل من `=` — تجنبهم', '`and`/`or` bind weaker than `=` — avoid them')],
+          ['Null', '`?? ??= ?->`', t('default، تعيين لو null، nullsafe', 'Default, assign-if-null, nullsafe')],
+          ['String', '`. .=`', t('concatenation', 'Concatenation')],
+          [t('تعيين', 'Assignment'), '`= += -= *= /= %=`', ''],
+        ),
+        code('php', `
+          <?php
+          var_dump(0 == 'a');        // PHP 8: false (PHP 7 said true!)
+          var_dump('1' == '01');     // true  - numeric strings compared as numbers
+          var_dump('1' === '01');    // false
+          var_dump(null == false);   // true
+          var_dump(null === false);  // false
+
+          $config = ['timeout' => 0];
+          $timeout = $config['timeout'] ?? 30;   // 0 - only null/missing falls back
+          $retries = $config['retries'] ?? 3;    // 3
+          $config['cache'] ??= 'redis';
+
+          $city = $user?->getAddress()?->city ?? 'Unknown';
+
+          $sorted = [5, 1, 3];
+          usort($sorted, fn($a, $b) => $b <=> $a);
+          echo implode(',', $sorted), PHP_EOL;
+          echo 2 ** 10, ' ', 7 % 3, ' ', intdiv(7, 2), PHP_EOL;
+        `, {
+          notes: [
+            [2, 'PHP 8 غيّرت مقارنة الأرقام بالـ strings: لو الـ string مش رقم، المقارنة بتبقى string.', 'PHP 8 changed number-to-string comparison: non-numeric strings are compared as strings.'],
+            [9, '`??` بيبص على `null` أو مش موجود بس — عكس `?:` اللي بيعامل `0` كـ false.', '`??` only checks null/missing — unlike `?:`, which treats `0` as false.'],
+            [13, '`?->` (8.0) بيوقف السلسلة ويرجع null لو أي حلقة null.', '`?->` (8.0) short-circuits to null if any link is null.'],
+            [16, 'الـ spaceship مثالي للـ sort comparators.', 'The spaceship operator is ideal for sort comparators.'],
+          ],
+          output: `
+            bool(false)
+            bool(true)
+            bool(false)
+            bool(true)
+            bool(false)
+            5,3,1
+            1024 1 3
+          `,
+        }),
+        mistake(
+          "استخدام `==` للمقارنة مع input المستخدم أو الـ tokens. `'1e3' == '1000'` بـ true! استخدم `===` دايما، ولمقارنة الـ secrets استخدم `hash_equals()` عشان timing attacks.",
+          "Using `==` to compare user input or tokens. `'1e3' == '1000'` is true! Always use `===`, and compare secrets with `hash_equals()` to avoid timing attacks.",
+        ),
+        best(
+          "`strict_types=1` + `===` + type declarations في كل مكان + أداة static analysis زي PHPStan أو Psalm = أغلب bugs الـ types بتتمسك قبل الـ runtime.",
+          '`strict_types=1` + `===` + type declarations everywhere + a static analyser like PHPStan or Psalm = most type bugs are caught before runtime.',
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('إيه ناتج `var_dump((bool) \'0\');`؟', 'What does `var_dump((bool) \'0\');` print?'),
+        options: ['bool(true)', 'bool(false)', 'int(0)', 'TypeError'],
+        answer: 1,
+        explanation: t("الـ string `'0'` من القيم الـ falsy في PHP.", "The string `'0'` is falsy in PHP."),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('`$x = 0; $y = $x ?? 10;` قيمة `$y`؟', '`$x = 0; $y = $x ?? 10;` What is `$y`?'),
+        options: ['0', '10', 'null', 'false'],
+        answer: 0,
+        explanation: t('`??` بيرجع للـ default لو null أو مش موجود بس.', '`??` falls back only for null or undefined.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('`declare(strict_types=1)` بيأثر على إيه؟', 'What does `declare(strict_types=1)` affect?'),
+        options: [
+          t('كل المشروع', 'The whole project'),
+          t('الـ function calls اللي بتتعمل من الملف ده', 'Function calls made from this file'),
+          t('الـ functions المعرفة في الملف بس', 'Only functions defined in this file'),
+          t('الـ database', 'The database'),
+        ],
+        answer: 1,
+        explanation: t('الـ strictness بتتحدد من الملف اللي فيه الـ call.', 'Strictness is determined by the calling file.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('`usort($a, fn($x, $y) => $x <=> $y)` بيرتب إزاي؟', 'How does `usort($a, fn($x, $y) => $x <=> $y)` sort?'),
+        options: [t('تصاعدي', 'Ascending'), t('تنازلي', 'Descending'), t('عشوائي', 'Random'), t('مابيرتبش', 'Does not sort')],
+        answer: 0,
+        explanation: t('`$x <=> $y` تصاعدي؛ اعكسهم للتنازلي.', '`$x <=> $y` is ascending; swap them for descending.'),
+        difficulty: 'beginner',
+      },
+    ],
+    exercises: [
+      {
+        title: t('حاسبة فاتورة آمنة', 'A safe invoice calculator'),
+        difficulty: 'beginner',
+        requirements: [
+          t('function `invoiceTotal(int $priceCents, int $qty, float $vat = 0.14): int` بترجع الإجمالي بالقروش', 'A function `invoiceTotal(int $priceCents, int $qty, float $vat = 0.14): int` returning the total in cents'),
+          t('استخدم strict_types وقرّب لأقرب قرش', 'Use strict_types and round to the nearest cent'),
+          t('اقرا الـ qty من `$_GET` بـ `filter_var` وارفض أي قيمة مش رقم موجب', 'Read qty from `$_GET` with `filter_var` and reject anything that is not a positive integer'),
+        ],
+        hints: [t('`FILTER_VALIDATE_INT` بياخد `options => [min_range => 1]`', '`FILTER_VALIDATE_INT` accepts `options => [min_range => 1]`')],
+        solution: {
+          lang: 'php',
+          code: `<?php
+declare(strict_types=1);
+
+function invoiceTotal(int $priceCents, int $qty, float $vat = 0.14): int
+{
+    return (int) round($priceCents * $qty * (1 + $vat));
+}
+
+$qty = filter_var($_GET['qty'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+if ($qty === false || $qty === null) {
+    http_response_code(400);
+    exit('qty must be a positive integer');
+}
+
+$cents = invoiceTotal(2_499_999, $qty);
+echo number_format($cents / 100, 2), ' EGP';`,
+        },
+        explanation: t(
+          'الفلوس بتتحسب integers بالقروش عشان نتجنب أخطاء الـ float، والتقريب بيحصل مرة واحدة في الآخر. `2_499_999` الـ underscores بتسهل القراءة (7.4+).',
+          'Money is computed as integer cents to avoid float errors, rounding once at the end. The underscores in `2_499_999` aid readability (7.4+).',
+        ),
+      },
+    ],
+    interview: [
+      {
+        q: t('إيه الفرق بين `==` و `===` في PHP، وإيه اللي اتغير في PHP 8؟', 'What is the difference between `==` and `===` in PHP, and what changed in PHP 8?'),
+        a: t(
+          '`==` بيقارن بعد type juggling، و `===` بيقارن النوع والقيمة. في PHP 8 مقارنة رقم بـ string مش رقمي بقت بتحول الرقم لـ string بدل العكس، فـ `0 == \'a\'` بقت false بعد ما كانت true. لسه فيه مفاجآت زي `\'1e3\' == \'1000\'`، فاستخدم `===`.',
+          '`==` compares after type juggling; `===` compares type and value. PHP 8 changed number vs non-numeric-string comparison to cast the number to a string instead, so `0 == \'a\'` became false (it was true). Surprises remain, like `\'1e3\' == \'1000\'`, so use `===`.',
+        ),
+        level: 'junior',
+        kind: 'concept',
+        mistakes: [t('إنك تقول إن `==` بيقارن القيمة بس من غير ما تذكر الـ juggling', 'Saying `==` "compares only the value" without mentioning juggling')],
+      },
+      {
+        q: t('ليه `0.1 + 0.2 == 0.3` بـ false، وإزاي تتعامل مع الفلوس؟', 'Why is `0.1 + 0.2 == 0.3` false, and how should you handle money?'),
+        a: t(
+          'الـ float بيتخزن binary (IEEE 754) فـ 0.1 مالهاش تمثيل دقيق. للفلوس خزّن integers بأصغر وحدة (قروش) أو استخدم `bcmath` / `brick/money`. ولو لازم تقارن floats قارن الفرق بـ epsilon.',
+          'Floats are binary (IEEE 754) so 0.1 has no exact representation. For money store integers in minor units (cents) or use `bcmath` / `brick/money`. If you must compare floats, compare the difference against an epsilon.',
+        ),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('إيه الفرق بين `??` و `?:`؟', 'What is the difference between `??` and `?:`?'),
+        a: t(
+          '`$a ?? $b` بيرجع `$a` لو موجود ومش null، ومابيطلعش warning لو الـ key مش موجود. `$a ?: $b` بيرجع `$a` لو truthy، فـ `0` و `\'\'` و `\'0\'` بيروحوا للـ default، وبيطلع warning لو الـ variable مش معرف.',
+          '`$a ?? $b` returns `$a` if it is set and not null, with no warning for a missing key. `$a ?: $b` returns `$a` if truthy, so `0`, `\'\'` and `\'0\'` fall back, and it warns on undefined variables.',
+        ),
+        level: 'junior',
+        kind: 'concept',
+      },
+    ],
+    related: ['php-intro', 'php-control-flow', 'typescript'],
+    realWorld: [
+      t('أغلب ثغرات \"magic hash\" القديمة كانت بسبب `==` مع hashes بتبدأ بـ `0e`.', 'Most old "magic hash" vulnerabilities came from `==` on hashes starting with `0e`.'),
+      t('Laravel و Symfony بيستخدموا `strict_types` و PHPStan level عالي في الـ core.', 'Laravel and Symfony use `strict_types` and high PHPStan levels in their core.'),
+    ],
+  },
 ];
 
 export default lessons;

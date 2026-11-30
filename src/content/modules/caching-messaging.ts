@@ -7,10 +7,11 @@ import invalidation from './caching-messaging/invalidation';
 import stampede from './caching-messaging/stampede';
 import httpCdn from './caching-messaging/http-cdn';
 import brokers from './caching-messaging/brokers';
+import backgroundJobs from './caching-messaging/background-jobs';
 
 const mod: ModuleContent = {
   id: 'caching-messaging',
   // Sub-files export either one Lesson or Lesson[]; flatten both shapes.
-  lessons: [cachingFundamentals, redis, cacheAside, writeStrategies, invalidation, stampede, httpCdn, brokers].flat(),
+  lessons: [cachingFundamentals, redis, cacheAside, writeStrategies, invalidation, stampede, httpCdn, brokers, backgroundJobs].flat(),
 };
 export default mod;

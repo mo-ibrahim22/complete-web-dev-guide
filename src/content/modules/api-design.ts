@@ -12,6 +12,7 @@ import fileUploads from './api-design/file-uploads';
 import websocketsRealtime from './api-design/websockets-realtime';
 import angularExpressNestjs from './api-design/angular-express-nestjs';
 import reactLaravel from './api-design/react-laravel';
+import nextjsIntegration from './api-design/nextjs-integration';
 const mod: ModuleContent = {
   id: 'api-design',
   lessons: [
@@ -27,6 +28,7 @@ const mod: ModuleContent = {
     websocketsRealtime,
     angularExpressNestjs,
     reactLaravel,
+    nextjsIntegration,
   ],
 };
 export default mod;

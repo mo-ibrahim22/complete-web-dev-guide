@@ -365,7 +365,7 @@ const lesson: Lesson = {
       `, {
         notes: [
           [10, '`throttle:login` بيستخدم الـ limiter اللي عرفناه بالاسم.', '`throttle:login` uses the named limiter we defined.'],
-          [13, '`signed` بيرفض أي URL اتعدل أو انتهت صلاحيته.', '`signed` rejects any tampered or expired URL.'],
+          [14, '`signed` بيرفض أي URL اتعدل أو انتهت صلاحيته.', '`signed` rejects any tampered or expired URL.'],
           [14, 'الاسم `verification.verify` هو اللي الـ notification الجاهزة بتبني بيه اللينك.', 'The name `verification.verify` is what the built-in notification uses to build the link.'],
         ],
       }),
@@ -494,10 +494,10 @@ const lesson: Lesson = {
       `, {
         notes: [
           [8, '`Notification::fake()` بيمنع إرسال حقيقي ويسجل اللي اتبعت.', '`Notification::fake()` prevents real sending and records what was sent.'],
-          [28, '`assertJsonValidationErrors` بيتأكد من شكل الـ 422.', '`assertJsonValidationErrors` asserts the 422 shape.'],
-          [38, 'المحاولة السادسة = 429.', 'The sixth attempt returns 429.'],
+          [27, '`assertJsonValidationErrors` بيتأكد من شكل الـ 422.', '`assertJsonValidationErrors` asserts the 422 shape.'],
+          [37, 'المحاولة السادسة = 429.', 'The sixth attempt returns 429.'],
           [45, '`withToken` بيبعت `Authorization: Bearer` حقيقي، عشان نختبر الـ token نفسه.', '`withToken` sends a real `Authorization: Bearer` header so we test the token itself.'],
-          [52, '`Sanctum::actingAs` أسرع لما مش محتاج تختبر الـ token نفسه.', '`Sanctum::actingAs` is faster when the token itself is not under test.'],
+          [54, '`Sanctum::actingAs` أسرع لما مش محتاج تختبر الـ token نفسه.', '`Sanctum::actingAs` is faster when the token itself is not under test.'],
         ],
         output: `PASS  Tests\\Feature\\AuthTest
 ✓ it registers a user and sends verification email

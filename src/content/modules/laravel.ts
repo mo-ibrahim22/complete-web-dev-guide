@@ -13,6 +13,7 @@ import security from './laravel/security';
 import performance from './laravel/performance';
 import deployment from './laravel/deployment';
 import projectAuthApi from './laravel/project-auth-api';
+import projectEcommerce from './laravel/project-ecommerce';
 
 const mod: ModuleContent = {
   id: 'laravel',
@@ -31,6 +32,7 @@ const mod: ModuleContent = {
     ...performance,
     ...deployment,
     ...projectAuthApi,
+    ...projectEcommerce,
   ],
 };
 export default mod;

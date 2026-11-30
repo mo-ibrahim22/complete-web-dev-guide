@@ -555,7 +555,7 @@ export function LikeButton({ postId, initialLikes }: { postId: number; initialLi
         ),
       ]),
       sec('strategies', t('استراتيجيات الـ Rendering', 'Rendering strategies'), [
-        h('SSG — Static Site Generation', 'SSG — Static Site Generation'),
+        h('الـ SSG — Static Site Generation', 'SSG — Static Site Generation'),
         p(
           "الـ HTML بيتعمل مرة وقت الـ build ويتخدم من الـ CDN لكل الناس. أسرع حاجة ممكنة وأرخص حاجة. مناسب لصفحات About، الـ docs، المقالات. للـ dynamic routes استخدم `generateStaticParams` عشان تقول لـ Next.js أنهي slugs يبنيها.",
           "HTML is built once at build time and served from a CDN to everyone. The fastest and cheapest option. Ideal for About pages, docs and articles. For dynamic routes, use `generateStaticParams` to tell Next.js which slugs to build.",
@@ -584,7 +584,7 @@ export function LikeButton({ postId, initialLikes }: { postId: number; initialLi
             [10, '`true` (الافتراضي): slug جديد مش في القايمة بيتعمله render أول مرة ويتحفظ. `false`: يرجع 404.', '`true` (default): an unknown slug is rendered on first request and cached. `false`: returns 404.'],
           ],
         }),
-        h('ISR — Incremental Static Regeneration', 'ISR — Incremental Static Regeneration'),
+        h('الـ ISR — Incremental Static Regeneration', 'ISR — Incremental Static Regeneration'),
         p(
           "Static بس بيتجدد. بتحدد `revalidate`: بعد المدة دي، أول زائر بياخد النسخة القديمة (stale) فورا، و Next.js بيعيد البناء في الخلفية، والزوار اللي بعده ياخدوا الجديدة. ده نمط **stale-while-revalidate**. ممكن كمان تجدد on-demand بـ `revalidatePath` / `revalidateTag` (الدرس الجاي).",
           "Static, but refreshed. You set `revalidate`: after that window, the first visitor instantly gets the stale copy while Next.js rebuilds in the background, and later visitors get the fresh one. This is **stale-while-revalidate**. You can also refresh on demand with `revalidatePath` / `revalidateTag` (next lesson).",
@@ -600,7 +600,7 @@ export function LikeButton({ postId, initialLikes }: { postId: number; initialLi
         `, {
           notes: [[2, 'route segment config: أقصى عمر للصفحة 60 ثانية. ممكن بدلها `fetch(url, { next: { revalidate: 60 } })` على مستوى الطلب.', 'Route segment config: the page lives at most 60 seconds. Alternatively `fetch(url, { next: { revalidate: 60 } })` per request.']],
         }),
-        h('SSR — Server-Side Rendering (dynamic)', 'SSR — Server-Side Rendering (dynamic)'),
+        h('الـ SSR — Server-Side Rendering (dynamic)', 'SSR — Server-Side Rendering (dynamic)'),
         p(
           "الصفحة بتتعمل من الأول مع كل request. لازم لما المحتوى خاص بالمستخدم (dashboard، سلة)، أو بيعتمد على الـ query string (نتايج بحث)، أو لازم يبقى live. التكلفة: كل request بيستهلك CPU على السيرفر، والـ TTFB بيعتمد على أبطأ داتا — وده اللي الـ streaming بيحله.",
           "The page is rendered fresh for every request. Required when content is user-specific (dashboard, cart), depends on the query string (search results) or must be live. The cost: every request uses server CPU, and TTFB depends on the slowest data — which streaming solves.",
@@ -616,7 +616,7 @@ export function LikeButton({ postId, initialLikes }: { postId: number; initialLi
             return <OrdersTable orders={orders} />;
           }
         `, { notes: [[6, '`cookies()` Dynamic API، فالـ route بقى `ƒ` تلقائيا.', '`cookies()` is a Dynamic API, so the route automatically becomes `ƒ`.']] }),
-        h('CSR — Client-Side Rendering', 'CSR — Client-Side Rendering'),
+        h('الـ CSR — Client-Side Rendering', 'CSR — Client-Side Rendering'),
         p(
           "الداتا بتتجاب في الـ browser بعد الـ hydration (SWR، TanStack Query). في Next.js بنستخدمه بس للحاجات اللي بتتغير بتفاعل المستخدم أو محتاجة polling (إشعارات، حالة توصيل الأوردر live)، أو داتا مش مهمة للـ SEO. مش للمحتوى الأساسي للصفحة.",
           "Data is fetched in the browser after hydration (SWR, TanStack Query). In Next.js we use it only for things that change with user interaction or need polling (notifications, live delivery status), or data irrelevant to SEO — not for a page's main content.",

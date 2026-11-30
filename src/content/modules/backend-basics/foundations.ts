@@ -141,7 +141,7 @@ export const lessons: Lesson[] = [
           title: t('Express (Node.js)', 'Express (Node.js)'),
           notes: [
             [4, 'middleware بيحول الـ JSON body لـ `req.body`.', 'Middleware that parses JSON bodies into `req.body`.'],
-            [6, 'route: method + path + handler.', 'A route: method + path + handler.'],
+            [6, 'ده route: method + path + handler.', 'A route: method + path + handler.'],
             [10, 'الـ Node process نفسه هو الـ HTTP server ومستني على port 3000.', 'The Node process itself is the HTTP server, listening on port 3000.'],
           ],
           output: '$ curl localhost:3000/api/health\n{"status":"ok","time":"2026-11-29T10:00:00.000Z"}',

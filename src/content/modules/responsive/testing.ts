@@ -111,7 +111,7 @@ const lesson: Lesson = {
       ),
     ]),
     sec('testing', t('خطة الاختبار', 'The testing plan'), [
-      h('1. DevTools device mode', '1. DevTools device mode'),
+      h('1. الـ DevTools device mode', '1. DevTools device mode'),
       ul(
         ['اسحب الـ viewport ببطء من 320px لـ 1920px بدل ما تختار 3 أجهزة بس — الـ bugs بتستخبى بين الـ breakpoints.', 'Drag the viewport slowly from 320px to 1920px instead of picking three presets — bugs hide between breakpoints.'],
         ['فعّل CPU throttling (4x) و network throttling (Slow 4G).', 'Enable CPU throttling (4x) and network throttling (Slow 4G).'],
@@ -137,7 +137,7 @@ const lesson: Lesson = {
         "لو ماعندكش أجهزة كفاية، خدمات زي BrowserStack أو LambdaTest بتديك أجهزة حقيقية في الـ cloud. والـ Xcode Simulator (iOS Safari حقيقي) و Android Emulator مجانيين.",
         'If you lack devices, services like BrowserStack or LambdaTest provide real cloud devices. The Xcode Simulator (real iOS Safari) and Android Emulator are free.',
       ),
-      h('3. Automated visual regression', '3. Automated visual regression'),
+      h('3. اختبارات visual regression أوتوماتيك', '3. Automated visual regression'),
       code('typescript', `
         // playwright.config.ts — run every test on several viewports/engines
         import { defineConfig, devices } from '@playwright/test';

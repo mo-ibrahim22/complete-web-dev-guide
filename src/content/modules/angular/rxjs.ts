@@ -1,6 +1,6 @@
 import type { Lesson } from '../../types';
 import rxjsObservables from './lessons/rxjs-observables';
-// PENDING (not written yet): ./lessons/rxjs-subjects
+import rxjsSubjects from './lessons/rxjs-subjects';
 // PENDING (not written yet): ./lessons/rxjs-operators
 // PENDING (not written yet): ./lessons/rxjs-flattening
 // PENDING (not written yet): ./lessons/rxjs-subscriptions
@@ -8,4 +8,5 @@ import rxjsObservables from './lessons/rxjs-observables';
 
 export const rxjsLessons: Lesson[] = [
   rxjsObservables,
+  rxjsSubjects,
 ];

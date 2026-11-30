@@ -1466,7 +1466,7 @@ export async function POST(req: Request) {
             if (!order || order.userId !== session.userId) {      // 3. authorization (ownership)
               throw new Error('Not found');
             }
-            if (order.status !== 'PENDING') return { error: 'Order already prepared' }; // 4. business rule
+            if (order.status !== 'pending') return { error: 'Order already prepared' }; // 4. business rule
             await db.order.update({ where: { id: orderId }, data: { status: 'CANCELLED' } });
             return { ok: true };
           }

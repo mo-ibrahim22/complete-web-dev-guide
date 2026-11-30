@@ -27,7 +27,7 @@ const lesson: Lesson = {
       ol(
         ["**صلّح الـ queries**: indexes، N+1، `SELECT *`، pagination. غالباً 10x بدون أي infra ([[db-design]]).", "**Fix the queries**: indexes, N+1, `SELECT *`, pagination. Often 10× with zero infrastructure ([[db-design]])."],
         ["**Vertical scaling**: RAM أكتر = working set أكبر في الـ memory.", "**Vertical scaling**: more RAM = larger working set in memory."],
-        ["**Connection pooling**: PgBouncer / RDS Proxy.", "**Connection pooling**: PgBouncer / RDS Proxy."],
+        ["**Connection pooling**: استخدم PgBouncer أو RDS Proxy عشان تقلل الـ connections.", "**Connection pooling**: PgBouncer / RDS Proxy."],
         ["**Caching**: Redis قدام القراءات المتكررة ([[caching-messaging]]).", "**Caching**: Redis in front of repeated reads ([[caching-messaging]])."],
         ["**Read replicas**: وزّع القراءات.", "**Read replicas**: spread reads."],
         ["**Partitioning**: قسّم جدول ضخم جوه نفس الـ server.", "**Partitioning**: split a huge table within the same server."],
@@ -156,8 +156,8 @@ const lesson: Lesson = {
         [t('Directory / lookup', 'Directory / lookup'), t('جدول بيقول كل tenant فين', 'A table mapping each tenant to a shard'), t('مرونة كاملة، نقل tenant لوحده', 'Full flexibility, move one tenant'), t('الـ lookup نفسه لازم يبقى سريع و HA', 'The lookup must itself be fast and HA')],
       ),
       p(
-        "تمن الـ sharding: الـ joins بين shards مستحيلة تقريباً، الـ transactions عبر shards محتاجة 2PC أو saga ([[distributed-transactions]])، الـ unique constraints العامة صعبة، والـ resharding مشروع لوحده. التفاصيل (consistent hashing، اختيار الـ shard key) في [[distributed]].",
-        "The price of sharding: cross-shard joins are nearly impossible, cross-shard transactions need 2PC or sagas ([[distributed-transactions]]), global unique constraints are hard, and resharding is a project of its own. Details (consistent hashing, choosing the shard key) are in [[distributed]].",
+        "تمن الـ sharding: الـ joins بين shards مستحيلة تقريباً، الـ transactions عبر shards محتاجة 2PC أو saga ([[distributed]])، الـ unique constraints العامة صعبة، والـ resharding مشروع لوحده. التفاصيل (consistent hashing، اختيار الـ shard key) في [[distributed]].",
+        "The price of sharding: cross-shard joins are nearly impossible, cross-shard transactions need 2PC or sagas ([[distributed]]), global unique constraints are hard, and resharding is a project of its own. Details (consistent hashing, choosing the shard key) are in [[distributed]].",
       ),
     ]),
     sec('pitfalls', t('أخطاء شائعة وأفضل ممارسات', 'Common mistakes and best practices'), [
@@ -236,7 +236,7 @@ Only if writes later exceed one server: shard by hotel_id (directory-based).`,
       kind: 'system-design',
     },
   ],
-  related: ['scalability-scaling', 'sql', 'db-design', 'distributed-replication', 'caching-messaging'],
+  related: ['scalability-scaling', 'sql', 'db-design', 'distributed', 'caching-messaging'],
   realWorld: [
     t('GitHub شغال على MySQL بـ read replicas كتير و functional partitioning قبل ما يحتاج sharding بـ Vitess.', 'GitHub ran MySQL with many read replicas and functional partitioning before needing Vitess sharding.'),
     t('Instagram عمل sharding لـ PostgreSQL بآلاف الـ logical shards على عدد قليل من الـ physical servers عشان الـ resharding يبقى نقل shards مش إعادة توزيع صفوف.', 'Instagram sharded PostgreSQL into thousands of logical shards on few physical servers so resharding means moving shards, not rows.'),

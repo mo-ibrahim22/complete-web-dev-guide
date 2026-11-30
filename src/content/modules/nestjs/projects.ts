@@ -498,6 +498,339 @@ async revokeSession(@CurrentUser('id') userId: string, @Param('familyId', ParseU
       t('شاشة "الأجهزة المتصلة" في أي app بنكي بتتبني على جدول refresh tokens زي ده.', 'The "logged-in devices" screen in banking apps is built on a refresh-token table like this.'),
     ],
   },
+  // ───────────────────────────────────────────────────────────── 2. Task Management API
+  {
+    id: 'nestjs-project-tasks',
+    title: t('مشروع: Task Management API (زي Trello/Jira مصغّر)', 'Project: Task Management API (a mini Trello/Jira)'),
+    summary: t(
+      'API لإدارة workspaces و projects و tasks: صلاحيات على مستوى الـ resource، cursor pagination و filtering، optimistic locking، soft delete، و activity log بالـ events.',
+      'An API for workspaces, projects and tasks: resource-level authorization, cursor pagination and filtering, optimistic locking, soft delete and an event-driven activity log.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 24,
+    group: G,
+    prerequisites: ['nestjs-project-auth-api', 'nestjs-typeorm', 'nestjs-validation-advanced'],
+    objectives: [
+      t('تصمم DB schema لـ multi-tenant workspaces', 'Design a DB schema for multi-tenant workspaces'),
+      t('تطبّق resource-based authorization بـ guard يقرأ الـ membership', 'Implement resource-based authorization with a membership-reading guard'),
+      t('تبني cursor pagination و filters مع DTOs متحققة', 'Build cursor pagination and validated filter DTOs'),
+      t('تمنع lost updates بـ optimistic locking', 'Prevent lost updates with optimistic locking'),
+    ],
+    sections: [
+      sec('requirements', t('الـ Requirements', 'Requirements'), [
+        p(
+          "تخيل شركة صغيرة في المعادي فيها 3 فرق، كل فريق عنده workspace، وجواه projects، وجوه كل project tasks بتتنقل بين `todo` و `in_progress` و `done`. الـ user ممكن يبقى member في أكتر من workspace بـ role مختلف في كل واحد.",
+          "Picture a small company with three teams; each team has a workspace, containing projects, each with tasks moving between `todo`, `in_progress` and `done`. A user can belong to several workspaces with a different role in each.",
+        ),
+        ul(
+          ["Roles لكل workspace: `owner` و `admin` و `member` و `viewer`.", "Per-workspace roles: `owner`, `admin`, `member`, `viewer`."],
+          ["الـ viewer يقرا بس؛ الـ member يعمل ويعدّل tasks؛ الـ admin يدير projects؛ الـ owner يدير الأعضاء.", "Viewers read only; members create and edit tasks; admins manage projects; owners manage members."],
+          ["`GET /projects/:id/tasks?status=todo&assignee=me&cursor=...&limit=20` مع sort بالـ position.", "`GET /projects/:id/tasks?status=todo&assignee=me&cursor=...&limit=20` sorted by position."],
+          ["لو اتنين عدّلوا نفس الـ task في نفس الوقت — التاني ياخد `409 Conflict` مش يمسح شغل الأول.", "If two people edit the same task concurrently, the second gets `409 Conflict` instead of overwriting the first."],
+          ["كل تغيير يتسجل في activity log، والـ delete يبقى soft مع restore.", "Every change goes to an activity log; delete is soft with restore."],
+        ),
+      ]),
+      sec('schema', t('الـ DB schema', 'DB schema'), [
+        diagram(`
+          erDiagram
+            USER ||--o{ MEMBERSHIP : has
+            WORKSPACE ||--o{ MEMBERSHIP : has
+            WORKSPACE ||--o{ PROJECT : contains
+            PROJECT ||--o{ TASK : contains
+            USER ||--o{ TASK : "assigned to"
+            TASK ||--o{ ACTIVITY : logs
+            MEMBERSHIP {
+              uuid userId
+              uuid workspaceId
+              string role
+            }
+            TASK {
+              uuid id
+              uuid projectId
+              string status
+              float position
+              int version
+              timestamptz deletedAt
+            }
+        `),
+        code('typescript', `
+          @Entity('tasks')
+          @Index(['projectId', 'status', 'position'])
+          export class Task {
+            @PrimaryGeneratedColumn('uuid') id: string;
+            @Column('uuid') projectId: string;
+            @ManyToOne(() => Project, { onDelete: 'CASCADE' }) project: Project;
+
+            @Column({ length: 200 }) title: string;
+            @Column({ type: 'text', nullable: true }) description: string | null;
+
+            @Column({ type: 'enum', enum: TaskStatus, default: TaskStatus.Todo })
+            status: TaskStatus;
+
+            @Column('double precision') position: number;
+            @Column({ type: 'uuid', nullable: true }) assigneeId: string | null;
+            @Column({ type: 'date', nullable: true }) dueDate: string | null;
+
+            @VersionColumn() version: number;
+            @CreateDateColumn() createdAt: Date;
+            @UpdateDateColumn() updatedAt: Date;
+            @DeleteDateColumn() deletedAt: Date | null;
+          }
+        `, {
+          notes: [
+            [2, 'الـ composite index مطابق للـ query الأساسية: tasks في project بـ status مترتبة بالـ position.', 'The composite index matches the main query: tasks in a project by status ordered by position.'],
+            [14, 'الـ position رقم عشري: عشان تحط task بين 1 و 2 تديها 1.5 من غير ما تعدّل باقي الـ rows (fractional indexing).', 'Position is a float: to drop a task between 1 and 2, give it 1.5 without renumbering other rows (fractional indexing).'],
+            [18, '`@VersionColumn` بيزيد مع كل `save` — أساس الـ optimistic locking.', '`@VersionColumn` increments on every `save` — the basis for optimistic locking.'],
+            [21, '`@DeleteDateColumn` بيخلي `softDelete()` و `restore()` يشتغلوا، والـ `find` العادي بيستبعد المحذوف تلقائياً.', '`@DeleteDateColumn` enables `softDelete()` and `restore()`, and normal `find` excludes deleted rows automatically.'],
+          ],
+        }),
+      ]),
+      sec('authz', t('Resource-based authorization', 'Resource-based authorization'), [
+        p(
+          "الـ RBAC العادي (`@Roles('admin')`) مش كفاية هنا، لأن الـ role بتاعك بيعتمد على الـ workspace. فالـ guard لازم: يجيب الـ resource من الـ URL، يعرف هو تبع أنهي workspace، يجيب الـ membership، ويقارن الـ role بالـ minimum المطلوب.",
+          "Plain RBAC (`@Roles('admin')`) is not enough here because your role depends on the workspace. So the guard must: read the resource from the URL, find its workspace, load the membership, and compare the role to the required minimum.",
+        ),
+        code('typescript', `
+          const RANK = { viewer: 0, member: 1, admin: 2, owner: 3 } as const;
+          export type WsRole = keyof typeof RANK;
+
+          export const RequireWsRole = (role: WsRole, from: 'project' | 'task' | 'workspace') =>
+            applyDecorators(SetMetadata('wsRole', { role, from }), UseGuards(WorkspaceRoleGuard));
+
+          @Injectable()
+          export class WorkspaceRoleGuard implements CanActivate {
+            constructor(private readonly reflector: Reflector, private readonly access: AccessService) {}
+
+            async canActivate(ctx: ExecutionContext) {
+              const meta = this.reflector.get<{ role: WsRole; from: string }>('wsRole', ctx.getHandler());
+              const req = ctx.switchToHttp().getRequest();
+              const id = req.params.id;
+
+              const workspaceId = await this.access.workspaceIdOf(meta.from, id);
+              if (!workspaceId) throw new NotFoundException();
+
+              const role = await this.access.roleOf(req.user.id, workspaceId);
+              if (!role) throw new NotFoundException();
+              if (RANK[role] < RANK[meta.role]) throw new ForbiddenException();
+
+              req.workspaceId = workspaceId;
+              return true;
+            }
+          }
+
+          // usage
+          @Patch('tasks/:id')
+          @RequireWsRole('member', 'task')
+          update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateTaskDto, @CurrentUser() u: AuthUser) {
+            return this.tasks.update(id, dto, u.id);
+          }
+        `, {
+          notes: [
+            [4, '`applyDecorators` بيجمع الـ metadata والـ guard في decorator واحد — مستحيل تنسى واحد منهم.', '`applyDecorators` bundles metadata and guard into one decorator — you cannot forget either.'],
+            [20, 'لو مش member نرجع 404 مش 403: منكشفش إن الـ resource موجود أصلاً.', 'Non-members get 404, not 403: do not reveal that the resource exists.'],
+            [23, 'بنحط الـ workspaceId على الـ request فالـ service مش محتاجة تجيبه تاني.', 'Store workspaceId on the request so the service need not fetch it again.'],
+          ],
+        }),
+        tip(
+          "الـ `AccessService.roleOf` بيتنادى في كل request — اعمله cache قصير (30 ثانية) في Redis أو `CacheModule`، وامسح الـ cache key لما الـ membership تتغير.",
+          "`AccessService.roleOf` is called on every request — cache it briefly (30 seconds) in Redis or `CacheModule`, and evict the key when membership changes.",
+        ),
+      ]),
+      sec('pagination', t('Filtering و Cursor pagination', 'Filtering and cursor pagination'), [
+        code('typescript', `
+          export class ListTasksQuery {
+            @IsOptional() @IsEnum(TaskStatus) status?: TaskStatus;
+
+            @IsOptional() @Transform(({ value }) => (value === 'me' ? value : value))
+            @Matches(/^(me|[0-9a-f-]{36})$/) assignee?: string;
+
+            @IsOptional() @IsString() cursor?: string;
+
+            @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100)
+            limit: number = 20;
+          }
+
+          async list(projectId: string, q: ListTasksQuery, userId: string) {
+            const qb = this.repo.createQueryBuilder('t')
+              .where('t.projectId = :projectId', { projectId })
+              .orderBy('t.position', 'ASC').addOrderBy('t.id', 'ASC')
+              .take(q.limit + 1);
+
+            if (q.status) qb.andWhere('t.status = :status', { status: q.status });
+            if (q.assignee) qb.andWhere('t.assigneeId = :a', { a: q.assignee === 'me' ? userId : q.assignee });
+
+            if (q.cursor) {
+              const { pos, id } = JSON.parse(Buffer.from(q.cursor, 'base64url').toString());
+              qb.andWhere('(t.position, t.id) > (:pos, :id)', { pos, id });
+            }
+
+            const rows = await qb.getMany();
+            const hasMore = rows.length > q.limit;
+            const items = hasMore ? rows.slice(0, -1) : rows;
+            const last = items.at(-1);
+            const nextCursor = hasMore && last
+              ? Buffer.from(JSON.stringify({ pos: last.position, id: last.id })).toString('base64url')
+              : null;
+            return { items, nextCursor };
+          }
+        `, {
+          notes: [
+            [9, '`@Type(() => Number)` لازم لأن الـ query string دايماً string.', '`@Type(() => Number)` is needed because query strings are always strings.'],
+            [17, 'بنجيب `limit + 1` عشان نعرف فيه صفحة كمان من غير `COUNT(*)`.', 'Fetch `limit + 1` to know whether another page exists without `COUNT(*)`.'],
+            [24, 'الـ row comparison `(a, b) > (x, y)` بيستخدم الـ index ومستقر حتى لو فيه positions متساوية.', 'The row comparison `(a, b) > (x, y)` uses the index and stays stable even with equal positions.'],
+          ],
+          output: `
+            GET /projects/9c1.../tasks?status=todo&limit=2
+            { "items": [ { "id": "a1", "title": "Design login", "position": 1 },
+                         { "id": "b7", "title": "API spec",     "position": 2 } ],
+              "nextCursor": "eyJwb3MiOjIsImlkIjoiYjcifQ" }
+          `,
+        }),
+        table(
+          [t('الأسلوب', 'Approach'), t('الميزة', 'Pro'), t('العيب', 'Con')],
+          ['OFFSET/LIMIT', t('بسيط، تقدر تقفز لصفحة 7', 'Simple, can jump to page 7'), t('بطيء مع offsets كبيرة، وبيكرر/يفوّت rows لو البيانات اتغيرت', 'Slow at large offsets; duplicates/skips rows when data changes')],
+          ['Cursor (keyset)', t('سريع وثابت في أي صفحة، مناسب لـ infinite scroll', 'Fast and stable at any depth; fits infinite scroll'), t('مفيش قفز لصفحة معينة', 'No jumping to an arbitrary page')],
+        ),
+      ]),
+      sec('locking', t('Optimistic locking و Activity log', 'Optimistic locking and activity log'), [
+        code('typescript', `
+          export class UpdateTaskDto extends PartialType(OmitType(CreateTaskDto, ['projectId'] as const)) {
+            @IsInt() @Min(1)
+            version: number;                 // the version the client last saw
+          }
+
+          async update(id: string, dto: UpdateTaskDto, actorId: string) {
+            const { version, ...changes } = dto;
+            const res = await this.repo.createQueryBuilder()
+              .update(Task)
+              .set({ ...changes, version: () => 'version + 1' })
+              .where('id = :id AND version = :version', { id, version })
+              .returning('*')
+              .execute();
+
+            if (res.affected === 0) {
+              const exists = await this.repo.exist({ where: { id } });
+              throw exists ? new ConflictException('Task was modified by someone else') : new NotFoundException();
+            }
+            const task = res.raw[0] as Task;
+            this.events.emit('task.updated', { taskId: id, actorId, changes });
+            return task;
+          }
+        `, {
+          notes: [
+            [11, 'الـ `WHERE version = :version` هو القفل: لو حد عدّل قبلك، الـ version اتغير والـ update مش هيلمس ولا row.', 'The `WHERE version = :version` is the lock: if someone saved first, the version changed and the update matches zero rows.'],
+            [20, 'الـ event بيتبعت بعد النجاح بس، والـ listener بيكتب الـ activity log.', 'The event is emitted only on success; a listener writes the activity log.'],
+          ],
+          output: `
+            PATCH /tasks/a1  { "title": "New", "version": 3 }   -> 200 { ..., "version": 4 }
+            PATCH /tasks/a1  { "status": "done", "version": 3 } -> 409 Task was modified by someone else
+          `,
+        }),
+        code('typescript', `
+          @Injectable()
+          export class ActivityListener {
+            constructor(@InjectRepository(Activity) private readonly repo: Repository<Activity>) {}
+
+            @OnEvent('task.*', { async: true })
+            async record(payload: { taskId: string; actorId: string; changes?: object }, ) {
+              await this.repo.insert({ taskId: payload.taskId, actorId: payload.actorId, data: payload.changes ?? {} });
+            }
+          }
+        `, { title: t('Activity log بـ @nestjs/event-emitter', 'Activity log with @nestjs/event-emitter') }),
+        warn(
+          "الـ in-process events بتضيع لو الـ process وقع بعد الـ update وقبل الـ listener. لو الـ audit log ده قانوني (compliance)، اكتبه في نفس الـ transaction، أو استخدم outbox pattern + BullMQ زي ما في [[nestjs-queues-reliability]].",
+          "In-process events are lost if the process dies after the update but before the listener runs. If the audit log is a compliance requirement, write it in the same transaction, or use the outbox pattern + BullMQ as in [[nestjs-queues-reliability]].",
+        ),
+      ]),
+      sec('testing-deploy', t('الـ Testing والـ Security والـ Deployment', 'Testing, security and deployment'), [
+        ul(
+          ["Unit: `WorkspaceRoleGuard` بـ fake `ExecutionContext` لكل role × كل required role (16 حالة بـ `it.each`).", "Unit: `WorkspaceRoleGuard` with a fake `ExecutionContext` for every role × required role (16 cases via `it.each`)."],
+          ["Integration: الـ cursor pagination على Postgres حقيقي — 55 task، 3 صفحات، مفيش تكرار.", "Integration: cursor pagination on real Postgres — 55 tasks, 3 pages, no duplicates."],
+          ["E2E: viewer بيحاول `PATCH` ← 403؛ user من workspace تاني ← 404؛ تعديلين بنفس الـ version ← 200 ثم 409.", "E2E: a viewer trying `PATCH` → 403; a user from another workspace → 404; two edits with the same version → 200 then 409."],
+        ),
+        best(
+          "أي query على tasks لازم تتفلتر بالـ projectId اللي اتحقق منه الـ guard. ابحث في الـ code review عن أي `findOneBy({ id })` لوحده — ده IDOR محتمل.",
+          "Every task query must be filtered by the projectId the guard verified. In code review, look for any bare `findOneBy({ id })` — that is a potential IDOR.",
+        ),
+        p(
+          "الـ deployment زي [[nestjs-project-auth-api]]: image واحدة، migrations قبل الـ rollout، و `GET /health` بـ Terminus بيتحقق من الـ DB.",
+          "Deployment mirrors [[nestjs-project-auth-api]]: one image, migrations before rollout, and `GET /health` via Terminus checking the DB.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('ليه بنرجع 404 مش 403 لـ user مش member في الـ workspace؟', 'Why return 404 rather than 403 to a non-member of the workspace?'),
+        options: [t('أسرع', 'It is faster'), t('عشان منكشفش وجود الـ resource', 'To avoid revealing that the resource exists'), t('الـ HTTP spec بيمنع 403', 'HTTP forbids 403'), t('عشان الـ caching', 'For caching')],
+        answer: 1,
+        explanation: t('403 بيقول "موجود بس مش ليك" — معلومة ممكن تتستغل في enumeration.', '403 says "it exists but not for you" — information usable for enumeration.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('الـ optimistic locking بيمنع إيه؟', 'What does optimistic locking prevent?'),
+        options: [t('Deadlocks', 'Deadlocks'), t('Lost updates لما اتنين يعدّلوا نفس الـ row', 'Lost updates when two people edit the same row'), t('SQL injection', 'SQL injection'), t('Slow queries', 'Slow queries')],
+        answer: 1,
+        explanation: t('التعديل التاني بيفشل لأن الـ version اتغير، بدل ما يمسح التعديل الأول بصمت.', 'The second edit fails because the version changed, instead of silently overwriting the first.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('ليه الـ cursor فيه `position` و `id` الاتنين؟', 'Why does the cursor contain both `position` and `id`?'),
+        options: [t('للأمان', 'Security'), t('عشان الترتيب يبقى deterministic حتى لو فيه positions متساوية', 'To make ordering deterministic even when positions tie'), t('للـ caching', 'Caching'), t('مش لازم', 'It is not needed')],
+        answer: 1,
+        explanation: t('من غير tie-breaker فريد ممكن rows تتكرر أو تتفوّت بين الصفحات.', 'Without a unique tie-breaker, rows can repeat or be skipped across pages.'),
+        difficulty: 'advanced',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Move task endpoint', 'Move task endpoint'),
+        difficulty: 'advanced',
+        requirements: [
+          t('`POST /tasks/:id/move` بياخد `status` و `beforeId?` و `afterId?`', '`POST /tasks/:id/move` takes `status`, `beforeId?` and `afterId?`'),
+          t('احسب الـ position الجديدة كمتوسط الجيران (fractional indexing)', 'Compute the new position as the average of its neighbours (fractional indexing)'),
+          t('اتحقق إن الجيران في نفس الـ project', 'Verify the neighbours belong to the same project'),
+        ],
+        solution: {
+          lang: 'typescript',
+          code: `async move(id: string, dto: MoveTaskDto) {
+  const task = await this.repo.findOneByOrFail({ id });
+  const near = async (nid?: string) =>
+    nid ? this.repo.findOneByOrFail({ id: nid, projectId: task.projectId }) : null;
+  const [before, after] = await Promise.all([near(dto.beforeId), near(dto.afterId)]);
+
+  let position: number;
+  if (before && after) position = (before.position + after.position) / 2;
+  else if (before) position = before.position + 1;
+  else if (after) position = after.position - 1;
+  else position = 1;
+
+  await this.repo.update(id, { status: dto.status, position });
+  return { id, status: dto.status, position };
+}`,
+        },
+        explanation: t('Update لـ row واحد بس بدل إعادة ترقيم العمود كله. لما الأرقام العشرية تقرب من بعض جداً، اعمل rebalance في background job.', 'Only one row is updated instead of renumbering the whole column. When floats get too close, rebalance in a background job.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('إزاي تطبّق صلاحيات بتعتمد على الـ resource (مش role عام) في Nest؟', 'How do you implement authorization that depends on the resource (not a global role) in Nest?'),
+        a: t('Guard بيقرا metadata (الـ role المطلوب ونوع الـ resource)، يجيب الـ resource من `req.params`، يحدد الـ tenant/owner بتاعه، ويجيب صلاحية الـ user على الـ tenant ده (مع cache). البديل CASL بـ abilities. المهم إن الـ service برضه تفلتر بالـ tenant كـ defense-in-depth.', 'A guard reads metadata (required role and resource type), loads the resource from `req.params`, determines its tenant/owner, and fetches the user\'s permission on that tenant (cached). An alternative is CASL abilities. Crucially, services also filter by tenant as defense-in-depth.'),
+        level: 'mid',
+        kind: 'scenario',
+      },
+      {
+        q: t('Offset vs cursor pagination — امتى تختار إيه؟', 'Offset vs cursor pagination — when do you pick which?'),
+        a: t('Offset لجداول admin صغيرة محتاجة "صفحة 7 من 20". Cursor للـ feeds والـ infinite scroll والجداول الكبيرة: أداء ثابت لأنه بيستخدم الـ index بـ `WHERE (k) > cursor` بدل ما يعدّي على N row، ومش بيكرر rows لما بيانات جديدة تتضاف.', 'Offset for small admin tables needing "page 7 of 20". Cursor for feeds, infinite scroll and large tables: constant performance because it uses the index with `WHERE (k) > cursor` instead of scanning N rows, and no duplicates when new rows arrive.'),
+        level: 'junior',
+        kind: 'concept',
+      },
+    ],
+    related: ['nestjs-project-auth-api', 'nestjs-guards', 'nestjs-typeorm', 'nestjs-project-rbac', 'databases'],
+    realWorld: [
+      t('Linear و Jira بيستخدموا fractional indexing للـ drag-and-drop في الـ boards.', 'Linear and Jira use fractional indexing for board drag-and-drop.'),
+      t('الـ 409 Conflict مع version هو نفس فكرة الـ `ETag` / `If-Match` في HTTP.', 'A 409 with a version is the same idea as HTTP `ETag` / `If-Match`.'),
+    ],
+  },
 ];
 
 export default lessons;

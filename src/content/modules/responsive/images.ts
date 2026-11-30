@@ -305,7 +305,7 @@ const lesson: Lesson = {
       kind: 'scenario',
     },
   ],
-  related: ['responsive-fundamentals', 'responsive-layouts', 'html', 'performance'],
+  related: ['responsive-fundamentals', 'responsive-layouts', 'html', 'fe-arch'],
   realWorld: [
     t('مواقع التجارة الإلكترونية زي Amazon و Noon بتقدم كل صورة منتج بـ 5–8 مقاسات وصيغ حديثة من CDN.', 'E-commerce sites like Amazon and Noon serve every product image at 5–8 sizes in modern formats from a CDN.'),
     t('الـ hero images في الـ landing pages بتستخدم `<picture>` لـ crop عمودي على الموبايل وعريض على الـ desktop.', 'Landing-page hero images use `<picture>` for a portrait crop on mobile and a wide crop on desktop.'),

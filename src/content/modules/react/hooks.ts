@@ -839,5 +839,354 @@ function Greeting() {
       t('Wizard متعدد الخطوات بـ reducer لكل transitions (next، back، reset).', 'A multi-step wizard with a reducer handling transitions (next, back, reset).'),
     ],
   },
+  // ───────────────────────────────────────────── 8. react-custom-hooks
+  {
+    id: 'react-custom-hooks',
+    title: t('الـ Rules of Hooks والـ Custom Hooks', 'Rules of Hooks and Custom Hooks'),
+    summary: t(
+      'ليه الـ hooks ليها قواعد (ترتيب النداء)، وإزاي تستخرج logic متكرر في custom hooks زي `useDebounce` و `useLocalStorage` و `useMediaQuery`، ومقارنتها بالـ HOCs والـ render props.',
+      'Why hooks have rules (call order), how to extract repeated logic into custom hooks such as `useDebounce`, `useLocalStorage` and `useMediaQuery`, and how they compare with HOCs and render props.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 20,
+    group,
+    prerequisites: ['react-effects-refs', 'react-context-reducer'],
+    objectives: [
+      t('تشرح الـ Rules of Hooks وليه React معتمدة على ترتيب النداء', 'Explain the Rules of Hooks and why React relies on call order'),
+      t('تستخرج logic من components لـ custom hooks typed', 'Extract component logic into typed custom hooks'),
+      t('تفهم إن الـ custom hooks بتشارك **logic** مش **state**', 'Understand that custom hooks share **logic**, not **state**'),
+      t('تستخدم `useSyncExternalStore` للاشتراك في مصادر خارجية', 'Use `useSyncExternalStore` to subscribe to external sources'),
+    ],
+    sections: [
+      sec('rules', t('الـ Rules of Hooks ومن جوه', 'The Rules of Hooks, from the inside'), [
+        p(
+          "قاعدتين بس: (1) نادي الـ hooks في **top level** للـ component أو custom hook — مش جوه `if` أو loop أو callback أو بعد `return` مشروط. (2) نادِيها من function components أو custom hooks بس — مش من functions عادية.",
+          "Just two rules: (1) call hooks at the **top level** of a component or custom hook — never inside `if`, loops, callbacks or after a conditional `return`. (2) Call them only from function components or custom hooks — not from regular functions.",
+        ),
+        p(
+          "ليه؟ React مش بتعرف الـ hooks بالاسم. كل component عنده **list** من الـ hook slots، و React بتربط كل نداء بالـ slot بتاعه **بالترتيب**: أول `useState` = slot 0، تاني hook = slot 1... لو hook اتنده في render ومتندهش في التاني، كل الـ slots اللي بعده هتتزحزح وكل hook هياخد state غيره.",
+          "Why? React does not identify hooks by name. Each component has a **list** of hook slots and React matches each call to its slot **by order**: the first `useState` is slot 0, the next hook slot 1, and so on. If a hook is called in one render but skipped in the next, every later slot shifts and each hook receives another hook's state.",
+        ),
+        diagram(t(`
+          flowchart LR
+            subgraph R1["Render 1: isAdmin = true"]
+              a1["slot 0: useState name"] --> b1["slot 1: useState role - جوه if"] --> c1["slot 2: useEffect"]
+            end
+            subgraph R2["Render 2: isAdmin = false"]
+              a2["slot 0: useState name"] --> c2["slot 1: useEffect ✗ بياخد state الـ role"]
+            end
+        `, `
+          flowchart LR
+            subgraph R1["Render 1: isAdmin = true"]
+              a1["slot 0: useState name"] --> b1["slot 1: useState role - inside if"] --> c1["slot 2: useEffect"]
+            end
+            subgraph R2["Render 2: isAdmin = false"]
+              a2["slot 0: useState name"] --> c2["slot 1: useEffect ✗ receives role state"]
+            end
+        `), t('hook جوه شرط بيزحزح كل الـ slots اللي بعده.', 'A conditional hook shifts every slot after it.')),
+        code('tsx', `
+          // ✗ Breaks the rules
+          function Profile({ isAdmin }: { isAdmin: boolean }) {
+            const [name, setName] = useState('');
+            if (isAdmin) {
+              const [role, setRole] = useState('admin'); // conditional hook
+            }
+            useEffect(() => { document.title = name; }, [name]);
+          }
+
+          // ✓ Always call the hook; branch on the value
+          function ProfileFixed({ isAdmin }: { isAdmin: boolean }) {
+            const [name, setName] = useState('');
+            const [role, setRole] = useState(isAdmin ? 'admin' : 'user');
+            useEffect(() => { document.title = name; }, [name]);
+          }
+        `),
+        info(
+          "الاستثناء الوحيد: `use()` في React 19 — ينفع تناديه جوه `if` أو loop لأنه مش بيحجز slot بنفس الطريقة. بس برضه مينفعش جوه try/catch.",
+          "The single exception: React 19's `use()` may be called inside `if` or loops because it does not occupy a slot the same way. It still cannot be called inside try/catch.",
+        ),
+        best(
+          "فعّل `eslint-plugin-react-hooks` (`rules-of-hooks` و `exhaustive-deps`). ده بيمسك الغلطتين دول قبل ما يوصلوا للـ runtime، وهو أساسي لو هتستخدم React Compiler.",
+          "Enable `eslint-plugin-react-hooks` (`rules-of-hooks` and `exhaustive-deps`). It catches both mistakes before runtime and is essential if you adopt the React Compiler.",
+        ),
+      ]),
+      sec('extracting', t('استخراج custom hook', 'Extracting a custom hook'), [
+        p(
+          "الـ custom hook مجرد function اسمها بيبدأ بـ `use` وبتنادي hooks تانية. لما تلاقي نفس الـ `useState` + `useEffect` متكررين في 3 components، استخرجهم. الاسم `use` مهم: هو اللي بيخلي الـ linter يطبّق القواعد جوه الـ function.",
+          "A custom hook is simply a function whose name starts with `use` and which calls other hooks. When the same `useState` + `useEffect` pair appears in three components, extract it. The `use` prefix matters: it makes the linter enforce the rules inside the function.",
+        ),
+        code('tsx', `
+          import { useEffect, useState } from 'react';
+
+          export function useDebounce<T>(value: T, delay = 300): T {
+            const [debounced, setDebounced] = useState(value);
+
+            useEffect(() => {
+              const id = setTimeout(() => setDebounced(value), delay);
+              return () => clearTimeout(id);
+            }, [value, delay]);
+
+            return debounced;
+          }
+
+          // Usage
+          function SearchPage() {
+            const [query, setQuery] = useState('');
+            const debouncedQuery = useDebounce(query, 400);
+            const results = useProductSearch(debouncedQuery);
+            return <input value={query} onChange={(e) => setQuery(e.target.value)} />;
+          }
+        `, {
+          title: t('useDebounce generic', 'A generic useDebounce'),
+          notes: [
+            [3, 'generic `<T>` (من [[typescript-generics]]) بيخلي الـ hook يشتغل مع أي type.', 'A generic `<T>` (from [[typescript-generics]]) makes it work with any type.'],
+            [8, 'كل تغيير في `value` بيلغي الـ timer القديم — ده الـ debounce.', 'Each change to `value` cancels the previous timer — that is the debounce.'],
+            [17, 'الـ input بيتحدث فوراً، والـ search بيستنى 400ms من آخر حرف.', 'The input updates instantly; the search waits 400ms after the last keystroke.'],
+          ],
+        }),
+        warn(
+          "الـ custom hooks بتشارك **الـ logic** مش **الـ state**. لو componentين نادوا `useDebounce`، كل واحد عنده state مستقل تماماً. لو عايز state مشترك فعلاً، محتاج context أو store.",
+          "Custom hooks share **logic**, not **state**. If two components call `useDebounce`, each has completely independent state. For truly shared state you need context or a store.",
+        ),
+        mistake(
+          "تسمي function عادية `useSomething` وهي مش بتنادي أي hook — أو العكس، function بتنادي hooks واسمها `getSomething`. الأولى بتقيّد استخدامها من غير سبب، والتانية بتخبّي الـ hooks عن الـ linter.",
+          "Naming a plain function `useSomething` when it calls no hooks — or the reverse, a function that calls hooks named `getSomething`. The first restricts usage for no reason; the second hides hooks from the linter.",
+        ),
+      ]),
+      sec('examples', t('Custom hooks عملية', 'Practical custom hooks'), [
+        h('useLocalStorage', 'useLocalStorage'),
+        code('tsx', `
+          export function useLocalStorage<T>(key: string, initial: T) {
+            const [value, setValue] = useState<T>(() => {
+              try {
+                const raw = localStorage.getItem(key);
+                return raw !== null ? (JSON.parse(raw) as T) : initial;
+              } catch {
+                return initial;
+              }
+            });
+
+            useEffect(() => {
+              try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* quota or private mode */ }
+            }, [key, value]);
+
+            return [value, setValue] as const;
+          }
+
+          // const [lang, setLang] = useLocalStorage<'ar' | 'en'>('lang', 'ar');
+        `, {
+          notes: [
+            [2, 'lazy initializer: بيقرا الـ localStorage مرة واحدة بس في أول render.', 'Lazy initializer: reads localStorage only on the first render.'],
+            [11, 'كل ما القيمة تتغير بنحفظها — ده تزامن مع نظام خارجي فمكانه effect.', 'Persist on every change — syncing with an external system, so an effect fits.'],
+            [15, '`as const` بيخلي الـ return tuple زي `useState` بالظبط.', '`as const` makes the return a tuple, exactly like `useState`.'],
+          ],
+        }),
+        h('useMediaQuery بـ useSyncExternalStore', 'useMediaQuery with useSyncExternalStore'),
+        p(
+          "لما تشترك في مصدر خارجي (media query، online status، store)، الطريقة الصح هي `useSyncExternalStore` مش `useState` + `useEffect`. بيمنع الـ \"tearing\" في الـ concurrent rendering (جزء من الـ UI يشوف قيمة وجزء يشوف قيمة تانية) وبيدعم SSR.",
+          "To subscribe to an external source (media query, online status, a store), the correct tool is `useSyncExternalStore`, not `useState` + `useEffect`. It prevents \"tearing\" under concurrent rendering (parts of the UI seeing different values) and supports SSR.",
+        ),
+        code('tsx', `
+          import { useSyncExternalStore } from 'react';
+
+          export function useMediaQuery(query: string): boolean {
+            return useSyncExternalStore(
+              (onChange) => {
+                const mql = window.matchMedia(query);
+                mql.addEventListener('change', onChange);
+                return () => mql.removeEventListener('change', onChange);
+              },
+              () => window.matchMedia(query).matches,
+              () => false,
+            );
+          }
+
+          export function useOnlineStatus(): boolean {
+            return useSyncExternalStore(
+              (cb) => {
+                window.addEventListener('online', cb);
+                window.addEventListener('offline', cb);
+                return () => { window.removeEventListener('online', cb); window.removeEventListener('offline', cb); };
+              },
+              () => navigator.onLine,
+              () => true,
+            );
+          }
+
+          function Layout() {
+            const isMobile = useMediaQuery('(max-width: 768px)');
+            const online = useOnlineStatus();
+            return <>{!online && <Banner text="You are offline" />}{isMobile ? <MobileNav /> : <SideNav />}</>;
+          }
+        `, {
+          notes: [
+            ['5-9', '`subscribe`: بيسجل listener ويرجّع function للإلغاء.', '`subscribe`: registers a listener and returns an unsubscribe function.'],
+            [10, '`getSnapshot`: بيرجّع القيمة الحالية — لازم يرجّع نفس القيمة لو مفيش تغيير.', '`getSnapshot`: returns the current value — must return the same value if nothing changed.'],
+            [11, '`getServerSnapshot`: القيمة وقت الـ SSR.', '`getServerSnapshot`: the value during SSR.'],
+          ],
+        }),
+        h('hook بيرجّع actions', 'A hook returning actions'),
+        code('tsx', `
+          export function useToggle(initial = false) {
+            const [on, setOn] = useState(initial);
+            const toggle = useCallback(() => setOn((v) => !v), []);
+            const setTrue = useCallback(() => setOn(true), []);
+            const setFalse = useCallback(() => setOn(false), []);
+            return { on, toggle, setTrue, setFalse };
+          }
+
+          // const modal = useToggle();
+          // <button onClick={modal.setTrue}>Open</button>
+          // {modal.on && <Dialog onClose={modal.setFalse} />}
+        `, {
+          notes: [[3, 'الـ `useCallback` بيخلي الـ functions ثابتة لو هتتبعت لـ memoized children — تفاصيله في [[react-performance]].', '`useCallback` keeps functions stable for memoized children — see [[react-performance]].']],
+        }),
+      ]),
+      sec('design', t('تصميم hook كويس', 'Designing a good hook'), [
+        ul(
+          ["**اسم بيوصف الغرض** مش الـ implementation: `useOnlineStatus` أحسن من `useWindowEventListener`.", "**Name by purpose**, not implementation: `useOnlineStatus` beats `useWindowEventListener`."],
+          ["**API صغير**: رجّع tuple لو حاجتين (زي `useState`)، و object لو أكتر.", "**Small API**: return a tuple for two things (like `useState`), an object for more."],
+          ["**متخفيش effects مفاجئة**: hook اسمه `useUser` مش متوقع إنه يبعت analytics.", "**No surprising effects**: a hook named `useUser` should not send analytics."],
+          ["**متعملش `useMount` / `useUpdateEffect`**: hooks بتقلّد الـ lifecycle بتشجع تكدب على الـ deps. اكتب hook بيوصف التزامن الحقيقي.", "**Avoid `useMount` / `useUpdateEffect`**: lifecycle-mimicking hooks encourage lying about deps. Write hooks that describe the real synchronization."],
+          ["**قابل للاختبار**: اختبره بـ `renderHook` من Testing Library ([[react-testing]]).", "**Testable**: test it with Testing Library's `renderHook` ([[react-testing]])."],
+        ),
+        code('tsx', `
+          import { renderHook, act } from '@testing-library/react';
+          import { vi, test, expect } from 'vitest';
+
+          test('useDebounce emits only after the delay', () => {
+            vi.useFakeTimers();
+            const { result, rerender } = renderHook(({ v }) => useDebounce(v, 300), {
+              initialProps: { v: 'a' },
+            });
+            rerender({ v: 'ab' });
+            expect(result.current).toBe('a');
+            act(() => { vi.advanceTimersByTime(300); });
+            expect(result.current).toBe('ab');
+          });
+        `),
+      ]),
+      sec('patterns-comparison', t('الـ hooks مقابل HOCs و render props', 'Hooks versus HOCs and render props'), [
+        p(
+          "قبل الـ hooks (React 16.8)، مشاركة الـ logic كانت بـ **Higher-Order Components** (`withAuth(Component)`) أو **render props** (`<Mouse render={(pos) => ...} />`). الاتنين لسه موجودين في libraries قديمة، بس الـ hooks حلّت مشاكلهم.",
+          "Before hooks (React 16.8), logic sharing used **Higher-Order Components** (`withAuth(Component)`) or **render props** (`<Mouse render={(pos) => ...} />`). Both survive in older libraries, but hooks solved their problems.",
+        ),
+        table(
+          [t('', ''), 'HOC', 'Render props', 'Custom hook'],
+          [t('الشكل', 'Shape'), '`withX(Comp)`', '`<X>{(v) => ...}</X>`', '`const v = useX()`'],
+          [t('Wrapper hell', 'Wrapper hell'), t('أيوه، طبقات كتير في DevTools', 'Yes, many layers in DevTools'), t('nesting في الـ JSX', 'JSX nesting'), t('لأ', 'No')],
+          [t('تضارب أسماء الـ props', 'Prop name collisions'), t('ممكن', 'Possible'), t('لأ', 'No'), t('لأ', 'No')],
+          [t('TypeScript', 'TypeScript'), t('صعب', 'Awkward'), t('معقول', 'OK'), t('سهل جداً', 'Easy')],
+          [t('لسه مفيد في', 'Still useful for'), t('تغليف components من library', 'Wrapping library components'), t('components بتتحكم في الـ rendering (virtual lists)', 'Components controlling rendering (virtual lists)'), t('معظم الحالات', 'Most cases')],
+        ),
+        p(
+          "في [[angular]]، أقرب حاجة للـ custom hook هي function بتستخدم `inject()` و signals — زي `injectQuery()` أو function بترجّع signal من `toSignal`. نفس الفكرة: logic قابل لإعادة الاستخدام مربوط بالـ context بتاع الـ component.",
+          "In [[angular]] the closest equivalent is a function using `inject()` and signals — such as `injectQuery()` or a function returning a signal from `toSignal`. Same idea: reusable logic bound to the component's context.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('ليه مينفعش تنادي `useState` جوه `if`؟', 'Why can\'t you call `useState` inside an `if`?'),
+        options: [t('عشان أبطأ', 'It is slower'), t('React بتربط الـ hooks بالترتيب، والشرط بيزحزح الترتيب', 'React matches hooks by call order, and a condition shifts it'), t('TypeScript بيمنع', 'TypeScript forbids it'), t('ينفع عادي', 'It is fine')],
+        answer: 1,
+        explanation: t('الـ state متخزن في slots مرتبة، ولازم الترتيب يبقى ثابت في كل render.', 'State lives in ordered slots, so order must be identical every render.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('componentين بينادوا `useLocalStorage("cart", [])`. هل بيشاركوا نفس الـ state؟', 'Two components call `useLocalStorage("cart", [])`. Do they share state?'),
+        options: [t('أيوه دايماً', 'Yes, always'), t('لأ — كل واحد عنده state مستقل', 'No — each has independent state'), t('بس لو نفس الـ key', 'Only with the same key'), t('بس في الـ production', 'Only in production')],
+        answer: 1,
+        explanation: t('الـ hooks بتشارك logic. الاتنين بيقروا نفس الـ storage في البداية بس الـ React state منفصل.', 'Hooks share logic. Both read the same storage initially, but their React state is separate.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('إيه الـ hook المناسب للاشتراك في `matchMedia`؟', 'Which hook fits subscribing to `matchMedia`?'),
+        options: ['`useMemo`', '`useSyncExternalStore`', '`useReducer`', '`useId`'],
+        answer: 1,
+        explanation: t('مصمم للاشتراك في مصادر خارجية بشكل آمن مع الـ concurrent rendering.', 'It is designed for safe external subscriptions under concurrent rendering.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('useFetch مبسّط', 'A simplified useFetch'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('`useFetch<T>(url)` بيرجّع `{ data, error, loading }`', '`useFetch<T>(url)` returns `{ data, error, loading }`'),
+          t('بيلغي الـ request لما الـ url يتغير أو الـ component يتشال', 'Aborts when the url changes or the component unmounts'),
+          t('لو `url` بـ `null` ميعملش fetch', 'Skips fetching when `url` is `null`'),
+        ],
+        hints: [t('استخدم state واحد بـ discriminated union أو 3 states.', 'Use one discriminated-union state or three states.')],
+        solution: {
+          lang: 'tsx',
+          code: `type FetchState<T> =
+  | { loading: true; data: null; error: null }
+  | { loading: false; data: T; error: null }
+  | { loading: false; data: null; error: Error };
+
+export function useFetch<T>(url: string | null) {
+  const [state, setState] = useState<FetchState<T> | null>(null);
+
+  useEffect(() => {
+    if (!url) { setState(null); return; }
+    const controller = new AbortController();
+    setState({ loading: true, data: null, error: null });
+
+    fetch(url, { signal: controller.signal })
+      .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json() as Promise<T>; })
+      .then((data) => setState({ loading: false, data, error: null }))
+      .catch((error: Error) => {
+        if (error.name !== 'AbortError') setState({ loading: false, data: null, error });
+      });
+
+    return () => controller.abort();
+  }, [url]);
+
+  return state ?? { loading: false, data: null, error: null };
+}`,
+        },
+        explanation: t(
+          "الـ hook بيجمع الـ effect والـ abort والـ states في مكان واحد، فأي component يستخدمه في سطر. ده تمرين للفهم — في الـ production TanStack Query بيدّيك caching و retries و dedup فوق كل ده.",
+          "The hook bundles the effect, abort handling and states in one place so any component uses it in one line. This is a learning exercise — in production TanStack Query adds caching, retries and deduplication on top.",
+        ),
+      },
+    ],
+    interview: [
+      {
+        q: t('اشرح الـ Rules of Hooks وليه موجودة.', 'Explain the Rules of Hooks and why they exist.'),
+        a: t(
+          "الـ hooks لازم تتنده في الـ top level ومن components أو custom hooks بس. React بتخزن state كل hook في list مربوطة بالـ fiber، وبتطابق النداءات بالترتيب. لو الترتيب اتغير بين renders (شرط أو loop)، كل hook هياخد state hook تاني. `use()` هو الاستثناء.",
+          "Hooks must be called at the top level and only from components or custom hooks. React stores each hook's state in a list attached to the fiber and matches calls by order. If order changes between renders (a condition or loop), hooks receive each other's state. `use()` is the exception.",
+        ),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('إيه الفرق بين custom hook و component؟', 'What is the difference between a custom hook and a component?'),
+        a: t(
+          "الـ component بيرجّع UI (JSX) وReact بتعمله mount في الشجرة. الـ custom hook بيرجّع داتا أو functions، وبيشتغل جوه الـ component اللي ناداه كأن الكود اتكتب هناك — مالوش fiber خاص بيه، وكل نداء ليه state مستقل.",
+          "A component returns UI (JSX) and React mounts it in the tree. A custom hook returns data or functions and runs inside its calling component as if the code were inlined — it has no fiber of its own, and each call has independent state.",
+        ),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('ليه `useSyncExternalStore` أحسن من `useState` + `useEffect` للاشتراك في store خارجي؟', 'Why is `useSyncExternalStore` better than `useState` + `useEffect` for external stores?'),
+        a: t(
+          "مع الـ concurrent rendering، React ممكن تقطع الـ render، والـ store يتغير في النص، فأجزاء من الـ UI تعرض قيم مختلفة (tearing). `useSyncExternalStore` بيضمن snapshot متسق ويجبر render متزامن لو الـ store اتغير، وبيدعم server snapshot للـ SSR. وكمان مفيش render أول بقيمة قديمة.",
+          "Under concurrent rendering React may pause a render while the store changes, so parts of the UI show different values (tearing). `useSyncExternalStore` guarantees a consistent snapshot, forces a synchronous re-render if the store changes, and supports a server snapshot for SSR. It also avoids an initial render with a stale value.",
+        ),
+        level: 'advanced',
+        kind: 'concept',
+      },
+    ],
+    related: ['react-effects-refs', 'react-context-reducer', 'react-performance', 'react-testing', 'typescript-generics', 'angular'],
+    realWorld: [
+      t('`useAuth`، `usePermissions`، `useFeatureFlag` في أي SaaS dashboard.', '`useAuth`, `usePermissions` and `useFeatureFlag` in any SaaS dashboard.'),
+      t('Libraries كاملة مبنية كـ hooks: TanStack Query (`useQuery`)، React Hook Form (`useForm`)، React Router (`useNavigate`).', 'Whole libraries are hooks: TanStack Query (`useQuery`), React Hook Form (`useForm`), React Router (`useNavigate`).'),
+      t('`useMediaQuery` لتبديل الـ navigation بين موبايل وديسكتوب.', '`useMediaQuery` to switch navigation between mobile and desktop.'),
+    ],
+  },
 ];
 export default lessons;

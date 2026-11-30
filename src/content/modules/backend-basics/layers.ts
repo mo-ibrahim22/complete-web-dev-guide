@@ -270,4 +270,249 @@ if (err instanceof ConflictError) return res.status(409).json({ title: err.messa
       t('في مشاريع Laravel الكبيرة بتلاقي `app/Actions` أو `app/Services` عشان الـ controllers تفضل رفيعة.', 'Large Laravel projects use `app/Actions` or `app/Services` to keep controllers thin.'),
     ],
   },
+  {
+    id: 'backend-basics-middleware',
+    title: t('الـ Middleware: الطابور اللي كل request بيعدي عليه', 'Middleware: the Pipeline Every Request Passes Through'),
+    summary: t(
+      'يعني إيه middleware، إزاي الـ chain بتشتغل (onion model)، الترتيب ليه مهم، أنواع الـ middleware الشائعة (logging، auth، CORS، rate limit، body parsing)، وإزاي تكتب واحد بنفسك في Express و Laravel.',
+      'What middleware is, how the chain works (the onion model), why order matters, the common kinds (logging, auth, CORS, rate limiting, body parsing), and how to write your own in Express and Laravel.',
+    ),
+    difficulty: 'beginner',
+    minutes: 18,
+    group,
+    prerequisites: ['backend-basics-layered-architecture'],
+    objectives: [
+      t('تفهم الـ middleware chain و `next()`', 'Understand the middleware chain and `next()`'),
+      t('ترتب الـ middleware صح وتعرف ليه الترتيب بيفرق', 'Order middleware correctly and know why order matters'),
+      t('تكتب middleware للـ request id و timing و auth', 'Write middleware for request ids, timing and auth'),
+      t('تفرق بين global و route-level middleware', 'Distinguish global from route-level middleware'),
+    ],
+    sections: [
+      sec('what', t('يعني إيه middleware؟', 'What is middleware?'), [
+        p(
+          "تخيل إنك داخل بنك: الأمن على الباب بيفتشك، بعدين موظف الاستقبال بياخد رقمك، بعدين بتروح للكاشير. كل واحد فيهم بيعمل حاجة واحدة ويا يعديك للي بعده، يا يوقفك (\"ممنوع الدخول\"). الـ middleware بالظبط كده: functions بتتنفذ **بالترتيب** على كل request قبل ما يوصل للـ controller، وكل واحدة تقدر تعدل الـ request، أو ترد على طول وتوقف السلسلة، أو تعدي للي بعدها.",
+          "Picture entering a bank: security at the door checks you, the receptionist gives you a number, then you reach the teller. Each does one thing and either passes you on or stops you (\"no entry\"). Middleware is exactly that: functions run **in order** on every request before the controller, each able to modify the request, respond immediately and stop the chain, or pass to the next.",
+        ),
+        diagram(`
+          flowchart LR
+            In["Request"] --> A["requestId"]
+            A --> B["logger start timer"]
+            B --> C["json body parser"]
+            C --> D{"auth valid?"}
+            D -- no --> R401["401 response, chain stops"]
+            D -- yes --> E["rate limit"]
+            E --> H["Controller"]
+            H --> B2["logger logs status + duration"]
+            B2 --> Out["Response"]
+        `),
+        p(
+          "ده اسمه **onion model**: كل middleware بيلف حوالين اللي بعده. الكود قبل `next()` بيشتغل والـ request داخل، والكود بعد ما الـ response يخلص بيشتغل وهو خارج — عشان كده الـ logger يقدر يقيس الوقت الكلي.",
+          "This is the **onion model**: each middleware wraps the next. Code before `next()` runs on the way in, and code after the response finishes runs on the way out — which is why a logger can measure total time.",
+        ),
+      ]),
+      sec('express', t('Middleware في Express', 'Middleware in Express'), [
+        code('typescript', `
+          import express from 'express';
+          import { randomUUID } from 'node:crypto';
+
+          const app = express();
+
+          // 1) request id — so every log line of one request can be correlated
+          app.use((req, res, next) => {
+            req.id = req.get('x-request-id') ?? randomUUID();
+            res.set('x-request-id', req.id);
+            next();
+          });
+
+          // 2) timing — runs code on the way in AND on the way out
+          app.use((req, res, next) => {
+            const start = performance.now();
+            res.on('finish', () => {
+              console.log(JSON.stringify({ id: req.id, method: req.method, url: req.originalUrl, status: res.statusCode, ms: Math.round(performance.now() - start) }));
+            });
+            next();
+          });
+
+          // 3) built-in body parser with a size limit
+          app.use(express.json({ limit: '100kb' }));
+
+          // 4) route-level middleware: only on routes that need it
+          const requireAuth: express.RequestHandler = (req, res, next) => {
+            const token = req.get('authorization')?.replace(/^Bearer /, '');
+            const user = token && verifyToken(token);
+            if (!user) return res.status(401).json({ title: 'Unauthorized', status: 401 });
+            req.user = user;
+            next();
+          };
+          const requireRole = (role: string): express.RequestHandler => (req, res, next) =>
+            req.user?.roles.includes(role) ? next() : res.status(403).json({ title: 'Forbidden', status: 403 });
+
+          app.get('/health', (_req, res) => res.json({ ok: true }));                 // public
+          app.delete('/products/:id', requireAuth, requireRole('admin'), deleteProduct);
+        `, {
+          notes: [
+            ['8', 'لو الـ load balancer بعت request id نستخدمه، وإلا نولد واحد.', 'Reuse the load balancer\'s request id if present, otherwise generate one.'],
+            ['16', '`finish` event بيتنفذ بعد ما الـ response يتبعت — ده الـ \"way out\".', 'The `finish` event fires after the response is sent — the \"way out\".'],
+            ['23', 'حد للحجم: من غيره حد يبعت JSON بـ 500 MB ويوقع السيرفر.', 'A size limit: without it someone can send 500 MB of JSON and crash the server.'],
+            ['30', '`return` مع الـ response — لو نسيت `return` هتنادي `next()` كمان ويحصل \"headers already sent\".', '`return` with the response — forget it and `next()` also runs, causing \"headers already sent\".'],
+            ['34', 'middleware factory: function بترجع middleware عشان تاخد parameter.', 'A middleware factory: a function returning middleware so it can take a parameter.'],
+          ],
+          output: `{"id":"9b2c…","method":"DELETE","url":"/products/7","status":204,"ms":12}`,
+        }),
+        h('ترتيب الـ middleware', 'Middleware order'),
+        ol(
+          ["Request id / tracing (أول حاجة عشان كل اللي بعده يستخدمه)", "Request id / tracing (first, so everything after can use it)"],
+          ["Logging / timing", "Logging / timing"],
+          ["Security headers (helmet) و CORS", "Security headers (helmet) and CORS"],
+          ["Rate limiting (قبل الشغل التقيل)", "Rate limiting (before expensive work)"],
+          ["Body parsing", "Body parsing"],
+          ["Authentication → authorization (route-level)", "Authentication → authorization (route-level)"],
+          ["Routes / controllers", "Routes / controllers"],
+          ["404 handler ثم error handler (آخر حاجة)", "404 handler, then the error handler (last)"],
+        ),
+        mistake(
+          "تحط `app.use(cors())` بعد الـ routes. الـ routes هترد الأول والـ CORS headers مش هتتضاف، والـ preflight هيفشل. الـ middleware بيشتغل بترتيب التسجيل.",
+          "Registering `app.use(cors())` after the routes. Routes respond first, CORS headers are never added and preflights fail. Middleware runs in registration order.",
+        ),
+      ]),
+      sec('laravel', t('نفس الفكرة في Laravel', 'The same idea in Laravel'), [
+        code('php', `
+          // app/Http/Middleware/AssignRequestId.php
+          class AssignRequestId
+          {
+              public function handle(Request $request, Closure $next): Response
+              {
+                  $id = $request->header('X-Request-Id') ?? (string) Str::uuid();
+                  Log::withContext(['request_id' => $id]);      // every log line gets it
+
+                  $response = $next($request);                     // way in ... controller ... way out
+
+                  $response->headers->set('X-Request-Id', $id);
+                  return $response;
+              }
+          }
+
+          // bootstrap/app.php (Laravel 11+)
+          ->withMiddleware(function (Middleware $middleware) {
+              $middleware->prepend(AssignRequestId::class);       // global
+              $middleware->alias(['role' => EnsureUserHasRole::class]);
+          })
+
+          // routes/api.php — route-level
+          Route::delete('/products/{product}', [ProductController::class, 'destroy'])
+              ->middleware(['auth:sanctum', 'role:admin', 'throttle:30,1']);
+        `, {
+          notes: [
+            ['9', '`$next($request)` هو نفس `next()` في Express، بس بيرجع الـ response فتقدر تعدل عليه.', '`$next($request)` is Express\'s `next()`, but it returns the response so you can modify it.'],
+            ['18', 'في Laravel 11+ التسجيل في `bootstrap/app.php` بدل `Kernel.php`.', 'In Laravel 11+ registration lives in `bootstrap/app.php` instead of `Kernel.php`.'],
+            ['24', '`role:admin` بيبعت `admin` كـ parameter للـ middleware.', '`role:admin` passes `admin` as a middleware parameter.'],
+          ],
+        }),
+        table(
+          [t('النوع', 'Kind'), 'Express', 'Laravel'],
+          ['Global', '`app.use(fn)`', '`$middleware->append()`'],
+          [t('مجموعة routes', 'Route group'), '`router.use(fn)`', '`Route::middleware([...])->group()`'],
+          [t('route واحد', 'Single route'), '`app.get(path, fn, handler)`', '`->middleware(...)`'],
+          [t('بعد الـ response', 'After the response'), '`res.on(\'finish\')`', t('كود بعد `$next()` أو `terminate()`', 'Code after `$next()` or `terminate()`')],
+          ['Error handling', t('`(err, req, res, next)` بـ 4 params', '`(err, req, res, next)` with 4 params'), '`->withExceptions()`'],
+        ),
+      ]),
+      sec('when', t('امتى middleware وامتى لأ؟', 'When to use middleware, and when not to'), [
+        ul(
+          ["**أيوه**: حاجة cross-cutting بتتطبق على routes كتير ومش بتعتمد على business logic: logging، auth، CORS، rate limit، compression، request id، locale.", "**Yes**: cross-cutting concerns applied to many routes and independent of business logic: logging, auth, CORS, rate limiting, compression, request id, locale."],
+          ["**لأ**: قواعد خاصة بـ feature واحد (\"الطلب لازم يكون pending عشان يتلغي\") — دي مكانها الـ service.", "**No**: rules specific to one feature (\"an order must be pending to be cancelled\") — those belong in the service."],
+          ["**لأ**: DB queries تقيلة على كل request (زي تحميل الـ user كامل بالـ relations) — اعملها lazy أو في الـ route اللي محتاجها.", "**No**: heavy DB queries on every request (like loading the full user with relations) — make them lazy or do them only where needed."],
+        ),
+        best(
+          "خلي كل middleware صغير وبيعمل حاجة واحدة. حطه كـ route-level لو مش محتاجه global — كل global middleware بيتنفذ على كل request حتى `/health`.",
+          "Keep each middleware small and single-purpose. Make it route-level if it need not be global — every global middleware runs on every request, even `/health`.",
+        ),
+        warn(
+          "middleware بينسى ينادي `next()` ومابيردش = الـ request يفضل معلق لحد الـ timeout. لو شفت requests بتاخد 30 ثانية بالظبط، دور على ده.",
+          "A middleware that neither calls `next()` nor responds = the request hangs until timeout. If you see requests taking exactly 30 seconds, look for this.",
+        ),
+        info(
+          "الـ frameworks الكبيرة بتقسم الفكرة لأنواع أدق: في [[nestjs]] فيه middleware و guards و interceptors و pipes و filters، كل واحد ليه مرحلة. الأساس هو نفس الـ chain.",
+          "Bigger frameworks split the idea into finer kinds: [[nestjs]] has middleware, guards, interceptors, pipes and filters, each at its own stage. The foundation is the same chain.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('middleware عايز يقيس وقت الـ request كله. يسجل الوقت فين؟', 'A middleware wants to measure total request time. Where does it record the end?'),
+        options: [t('قبل `next()`', 'Before `next()`'), t('في `res.on(\'finish\')`', 'In `res.on(\'finish\')`'), t('في الـ controller', 'In the controller'), t('في الـ DB', 'In the DB')],
+        answer: 1,
+        explanation: t('`finish` بيحصل بعد ما الـ response اتبعت بالكامل.', '`finish` fires after the response has been fully sent.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('ليه rate limiting قبل الـ body parsing والـ auth؟', 'Why rate-limit before body parsing and auth?'),
+        options: [t('مش مهم الترتيب', 'Order does not matter'), t('عشان نرفض الـ abuse قبل ما نصرف CPU على parsing و DB lookups', 'To reject abuse before spending CPU on parsing and DB lookups'), t('عشان CORS', 'Because of CORS'), t('عشان الـ logs', 'For logs')],
+        answer: 1,
+        explanation: t('كل ما ترفض بدري كل ما توفر موارد.', 'The earlier you reject, the more resources you save.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('Express: إزاي يتعرف إن الـ middleware ده error handler؟', 'Express: how is a middleware recognised as an error handler?'),
+        options: [t('اسمه `error`', 'Named `error`'), t('بياخد 4 parameters `(err, req, res, next)`', 'It takes four parameters `(err, req, res, next)`'), t('بيتسجل بـ `app.error()`', 'Registered with `app.error()`'), t('بيرجع Promise', 'It returns a Promise')],
+        answer: 1,
+        explanation: t('Express بيعتمد على `fn.length === 4`.', 'Express relies on `fn.length === 4`.'),
+        difficulty: 'beginner',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Maintenance mode middleware', 'Maintenance mode middleware'),
+        difficulty: 'beginner',
+        requirements: [
+          t('لو `process.env.MAINTENANCE === \'1\'` رجع 503 مع `Retry-After: 600`', 'If `process.env.MAINTENANCE === \'1\'` return 503 with `Retry-After: 600`'),
+          t('استثني `/health` والـ IPs اللي في `ADMIN_IPS`', 'Exempt `/health` and IPs listed in `ADMIN_IPS`'),
+          t('حطه في المكان الصح في الترتيب', 'Place it correctly in the order'),
+        ],
+        hints: [t('`req.ip` محتاج `app.set(\'trust proxy\', 1)` لو ورا load balancer.', '`req.ip` needs `app.set(\'trust proxy\', 1)` behind a load balancer.')],
+        solution: {
+          lang: 'typescript',
+          code: `const adminIps = new Set((process.env.ADMIN_IPS ?? '').split(',').filter(Boolean));
+
+export const maintenance: RequestHandler = (req, res, next) => {
+  if (process.env.MAINTENANCE !== '1') return next();
+  if (req.path === '/health' || adminIps.has(req.ip ?? '')) return next();
+  res.set('Retry-After', '600').status(503).json({ title: 'Service under maintenance', status: 503 });
+};
+
+app.set('trust proxy', 1);
+app.use(requestId);
+app.use(logger);
+app.use(maintenance);      // early: before parsing, auth and routes
+app.use(express.json());`,
+        },
+        explanation: t('بدري في السلسلة عشان مايتعملش أي شغل، وبعد الـ logger عشان الـ 503 تتسجل.', 'Early in the chain so no work happens, but after the logger so the 503s are logged.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('اشرح الـ middleware pattern والـ onion model.', 'Explain the middleware pattern and the onion model.'),
+        a: t(
+          "سلسلة functions بتتنفذ بالترتيب على كل request؛ كل واحدة تقدر تعدل الـ request/response، ترد وتوقف السلسلة، أو تنادي `next()`. في الـ onion model كل middleware بيلف حوالين الباقي، فالكود قبل `next()` بيتنفذ داخل والكود بعده (أو على `finish`) بيتنفذ خارج — ده بيسمح بـ timing و logging و response transformation.",
+          "A chain of functions run in order on every request; each can modify the request/response, respond and stop the chain, or call `next()`. In the onion model each middleware wraps the rest, so code before `next()` runs inbound and code after it (or on `finish`) runs outbound — enabling timing, logging and response transformation.",
+        ),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('فيه requests بتعلق لحد الـ timeout من غير errors. تدور على إيه؟', 'Some requests hang until timeout with no errors. What do you look for?'),
+        a: t(
+          "middleware أو handler مابيناديش `next()` ومابيردش في فرع معين (مثلاً `if` من غير `else`)، أو promise مش بتعمل resolve، أو middleware async في Express 4 رمى error من غير `next(err)`. أضيف logging بالـ request id عند كل middleware وأشوف آخر واحد وصله.",
+          "A middleware or handler that neither calls `next()` nor responds in some branch (an `if` without `else`), a promise that never resolves, or an async middleware in Express 4 throwing without `next(err)`. I add request-id logging at each middleware and see the last one reached.",
+        ),
+        level: 'mid',
+        kind: 'debugging',
+      },
+    ],
+    related: ['backend-basics-layered-architecture', 'backend-basics-config-errors-logging', 'backend-basics-auth', 'express', 'laravel', 'nestjs'],
+    realWorld: [
+      t('الـ request id اللي بيتولد في middleware هو اللي بيربط logs الـ API بـ logs الـ microservices في أدوات زي Datadog.', 'The request id generated in middleware is what links API logs to microservice logs in tools such as Datadog.'),
+      t('Laravel بيستخدم middleware groups (`web` و `api`) عشان يطبق sessions و CSRF على الـ web routes بس.', 'Laravel uses middleware groups (`web` and `api`) to apply sessions and CSRF only to web routes.'),
+    ],
+  },
 ];

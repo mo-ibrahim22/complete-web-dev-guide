@@ -6,9 +6,10 @@ import refreshRotation from './security/refresh-rotation';
 import passwordHashing from './security/password-hashing';
 import oauth2Pkce from './security/oauth2-pkce';
 import oidc from './security/oidc';
+import rbacPermissions from './security/rbac-permissions';
 
 const mod: ModuleContent = {
   id: 'security',
-  lessons: [authnAuthz, sessionsCookies, jwt, refreshRotation, passwordHashing, oauth2Pkce, oidc],
+  lessons: [authnAuthz, sessionsCookies, jwt, refreshRotation, passwordHashing, oauth2Pkce, oidc, rbacPermissions],
 };
 export default mod;

@@ -286,7 +286,7 @@ Consequences: two runtimes to operate; mitigated by one Docker/CI template.`,
             constructor(private readonly gateway: PaymentGateway, @Inject('TAX_RATE') private readonly tax: number) {}
           }
         `, {
-          title: 'NestJS',
+          title: t('NestJS', 'NestJS'),
           notes: [
             [2, 'abstract class بدل interface عشان يبقى ليه وجود في الـ runtime ويتستخدم كـ token.', 'An abstract class instead of an interface so it exists at runtime and can serve as a token.'],
           ],
@@ -307,7 +307,7 @@ Consequences: two runtimes to operate; mitigated by one Docker/CI template.`,
           // resolved automatically in controllers, jobs, listeners...
           $service = app(CheckoutService::class);
         `, {
-          title: 'Laravel',
+          title: t('Laravel', 'Laravel'),
           notes: [
             [4, '`singleton` زي الـ DEFAULT scope في Nest؛ `bind` بيعمل instance جديد كل مرة زي TRANSIENT.', '`singleton` equals Nest\'s DEFAULT scope; `bind` creates a new instance each time, like TRANSIENT.'],
             [10, 'الـ interface في PHP موجود في الـ runtime، فينفع يبقى key مباشرة — مش محتاج abstract class.', 'PHP interfaces exist at runtime, so they can be keys directly — no abstract class needed.'],
@@ -361,7 +361,7 @@ Consequences: two runtimes to operate; mitigated by one Docker/CI template.`,
               }
           }
         `, {
-          title: 'Laravel',
+          title: t('Laravel', 'Laravel'),
           notes: [
             [3, '`register` ≈ قايمة الـ providers في الـ Nest module.', '`register` ≈ the providers list of a Nest module.'],
             [9, '`boot` ≈ `onModuleInit` في Nest: بيشتغل بعد ما كل حاجة اتسجلت.', '`boot` ≈ Nest\'s `onModuleInit`: runs after everything is registered.'],
@@ -382,7 +382,7 @@ Consequences: two runtimes to operate; mitigated by one Docker/CI template.`,
             exports: [PaymentGateway],
           })
           export class PaymentsModule {}
-        `, { title: 'NestJS' }),
+        `, { title: t('NestJS', 'NestJS') }),
         table(
           [t('', ''), t('Nest Module', 'Nest Module'), t('Laravel Service Provider', 'Laravel Service Provider')],
           [t('الهدف', 'Purpose'), t('encapsulation + تجميع feature', 'Encapsulation + feature grouping'), t('bootstrapping + تسجيل bindings', 'Bootstrapping + registering bindings')],

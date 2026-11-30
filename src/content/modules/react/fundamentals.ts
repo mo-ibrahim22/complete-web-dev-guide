@@ -1541,4 +1541,392 @@ export function Converter() {
       t('Filters في صفحة منتجات بتترفع لأب مشترك عشان الـ sidebar والـ results grid يشوفوا نفس القيم.', 'Product filters are lifted to a common parent so the sidebar and results grid read the same values.'),
     ],
   },
+
+  // ───────────────────────────────────────────── 4. react-conditional-lists
+  {
+    id: 'react-conditional-lists',
+    title: t('الـ Conditional Rendering والـ Lists والـ Keys', 'Conditional Rendering, Lists and Keys'),
+    summary: t(
+      'إزاي تعرض حاجات بشرط، وتحوّل arrays لعناصر بـ `map`، وليه الـ `key` هو هوية العنصر في الـ reconciliation مش مجرد warning.',
+      'How to render conditionally, turn arrays into elements with `map`, and why `key` is an element\'s identity during reconciliation rather than just a warning to silence.',
+    ),
+    difficulty: 'beginner',
+    minutes: 16,
+    group,
+    prerequisites: ['react-state-events'],
+    objectives: [
+      t('تختار بين `if` و early return و ternary و `&&` حسب الموقف وتتجنب مشكلة الـ `0`', 'Choose between `if`/early return, ternary and `&&`, and avoid the `0` pitfall'),
+      t('تعرض lists بـ `map` وتشتق lists متفلترة ومترتبة من غير state زيادة', 'Render lists with `map` and derive filtered/sorted lists without extra state'),
+      t('تشرح الـ `key` بيعمل إيه في الـ reconciliation وليه الـ index ك key خطر', 'Explain what `key` does during reconciliation and why index keys are dangerous'),
+      t('تستخدم `key` عشان تعمل reset لـ state component عن قصد', 'Use `key` deliberately to reset a component\'s state'),
+    ],
+    sections: [
+      sec('conditional-rendering', t('الـ Conditional Rendering: أربع طرق', 'Conditional rendering: four techniques'), [
+        p(
+          "بص، JSX مجرد expressions، فمفيش `v-if` ولا `@if` زي Angular. إنت بتستخدم JavaScript عادي. الاختيار بيعتمد على شكل الشرط:",
+          "JSX is just expressions, so there is no `v-if` or Angular-style `@if`. You use plain JavaScript. The right tool depends on the shape of the condition:",
+        ),
+        code('tsx', `
+          type Status = 'loading' | 'error' | 'ready';
+
+          function OrdersPanel({ status, orders, isAdmin }: {
+            status: Status; orders: string[]; isAdmin: boolean;
+          }) {
+            // 1) Early return for whole-component branches
+            if (status === 'loading') return <Spinner />;
+            if (status === 'error') return <p role="alert">Could not load orders</p>;
+
+            return (
+              <section>
+                {/* 2) Ternary when you need either A or B */}
+                {orders.length > 0 ? <OrderList orders={orders} /> : <EmptyState />}
+
+                {/* 3) && when you need A or nothing */}
+                {isAdmin && <button>Export CSV</button>}
+              </section>
+            );
+          }
+        `, {
+          title: t('early return و ternary و &&', 'Early return, ternary and &&'),
+          notes: [
+            ['7-8', 'الـ early return أوضح طريقة لما الـ component كله بيتغير حسب الحالة.', 'Early return is clearest when the whole component output depends on the state.'],
+            [13, 'الـ ternary لما فيه اختيارين واضحين.', 'Ternary when there are two explicit alternatives.'],
+            [16, 'الـ `&&` لما يا تعرض حاجة يا متعرضش حاجة.', '`&&` when you render something or nothing.'],
+          ],
+        }),
+        p(
+          "الطريقة الرابعة: **object lookup** بدل سلسلة ternaries متداخلة. لو عندك 4 أو 5 حالات، الـ nested ternary بيبقى صعب يتقري جداً.",
+          "The fourth technique is an **object lookup** instead of nested ternaries. With 4–5 states, nested ternaries become unreadable.",
+        ),
+        code('tsx', `
+          const badge: Record<Status, ReactNode> = {
+            loading: <span className="gray">Loading…</span>,
+            error: <span className="red">Failed</span>,
+            ready: <span className="green">Ready</span>,
+          };
+
+          function StatusBadge({ status }: { status: Status }) {
+            return badge[status];
+          }
+        `, {
+          notes: [[1, 'الـ `Record<Status, ...>` بيجبرك تغطي كل الحالات — TypeScript هيشتكي لو نسيت واحدة.', '`Record<Status, ...>` forces you to cover every state — TypeScript complains if one is missing.']],
+        }),
+        mistake(
+          "`{items.length && <List />}` — لو الليستة فاضية، `items.length` = `0`، والـ `0` ده **بيتعرض** على الشاشة! React بتتجاهل `false` و `null` و `undefined` بس، لكن بتعرض الأرقام. اكتبها `{items.length > 0 && <List />}`.",
+          "`{items.length && <List />}` — when the list is empty `items.length` is `0`, and that `0` **renders** on screen. React ignores `false`, `null` and `undefined` but renders numbers. Write `{items.length > 0 && <List />}`.",
+        ),
+        tip(
+          "لو عايز component ميعرضش حاجة خالص، رجّع `null`. ده مختلف عن إنك تخفيه بـ CSS: مع `null` الـ component مش موجود في الشجرة والـ state بتاعه بيتمسح.",
+          "To render nothing, return `null`. That differs from hiding with CSS: with `null` the subtree is not in the tree and its state is discarded.",
+        ),
+      ]),
+      sec('rendering-lists', t('عرض الـ Lists بـ map', 'Rendering lists with map'), [
+        p(
+          "عشان تعرض array، بتحوّلها لـ array من JSX elements بـ `map` (اللي اتعلمناها في [[js-basics-arrays]]). React بتعرف تعرض array of elements مباشرة.",
+          "To render an array, transform it into an array of JSX elements with `map` (covered in [[js-basics-arrays]]). React renders arrays of elements directly.",
+        ),
+        code('tsx', `
+          interface Dish { id: string; name: string; price: number; vegetarian: boolean }
+
+          function Menu({ dishes, onlyVeg, sortBy }: {
+            dishes: Dish[]; onlyVeg: boolean; sortBy: 'name' | 'price';
+          }) {
+            const visible = dishes
+              .filter((d) => !onlyVeg || d.vegetarian)
+              .toSorted((a, b) =>
+                sortBy === 'price' ? a.price - b.price : a.name.localeCompare(b.name));
+
+            return (
+              <ul>
+                {visible.map((dish) => (
+                  <li key={dish.id}>
+                    {dish.name} — {dish.price} EGP
+                  </li>
+                ))}
+              </ul>
+            );
+          }
+        `, {
+          title: t('derived list من غير state زيادة', 'A derived list without extra state'),
+          notes: [
+            ['6-9', 'الليستة المتفلترة **بتتحسب** في كل render — مش بنخزّنها في state. ده بيمنع إن الاتنين يبقوا مش متزامنين.', 'The filtered list is **computed** on every render — not stored in state. That prevents the two from drifting apart.'],
+            [8, '`toSorted` (ES2023) بترجع array جديدة؛ `sort` بتعدّل الأصلية وده mutation للـ props.', '`toSorted` (ES2023) returns a new array; `sort` mutates the original, which mutates props.'],
+            [14, 'الـ `key` بييجي من الداتا نفسها — `id` ثابت ومميز.', '`key` comes from the data itself — a stable, unique `id`.'],
+          ],
+          output: '• Feteer — 120 EGP\n• Koshary — 60 EGP',
+        }),
+        mistake(
+          "إنك تعمل `dishes.sort(...)` جوه الـ render. `sort` بتعدّل الـ array الأصلية — يعني بتعمل mutate للـ props أو الـ state. استخدم `toSorted` أو `[...dishes].sort(...)`.",
+          "Calling `dishes.sort(...)` during render. `sort` mutates the original array — you are mutating props or state. Use `toSorted` or `[...dishes].sort(...)`.",
+        ),
+        p(
+          "لو كل item محتاج أكتر من عنصر من غير wrapper، استخدم `<Fragment key={...}>` — الـ shorthand `<>` مبيقبلش `key`.",
+          "If each item needs several sibling elements without a wrapper, use `<Fragment key={...}>` — the `<>` shorthand cannot take a `key`.",
+        ),
+        code('tsx', `
+          import { Fragment } from 'react';
+
+          function Glossary({ terms }: { terms: { id: string; term: string; def: string }[] }) {
+            return (
+              <dl>
+                {terms.map((t) => (
+                  <Fragment key={t.id}>
+                    <dt>{t.term}</dt>
+                    <dd>{t.def}</dd>
+                  </Fragment>
+                ))}
+              </dl>
+            );
+          }
+        `),
+      ]),
+      sec('keys-internals', t('الـ key من جوه: هوية العنصر', 'Keys internally: element identity'), [
+        p(
+          "وقت الـ reconciliation React بتقارن الأبناء القدام بالجداد. من غير `key`، بتقارنهم **بالترتيب**: الأول بالأول والتاني بالتاني. بالـ `key`، بتقارن كل عنصر بالعنصر اللي ليه **نفس الـ key** — حتى لو مكانه اتغير. الـ key هو اللي بيقول لـ React \"ده نفس الـ item، بس اتنقل\".",
+          "During reconciliation React matches old children against new ones. Without `key`, matching is **positional**: first with first, second with second. With `key`, each element is matched with the old element that had **the same key** — even if it moved. The key tells React \"this is the same item, it just moved\".",
+        ),
+        p(
+          "والموضوع مش بس أداء: الـ **state** (زي `useState` وقيمة الـ input اللي اتكتبت والـ focus) مربوط بالمكان في الشجرة + الـ key. لو الـ key غلط، الـ state بيتلزق في العنصر الغلط.",
+          "This is not only about performance: **state** (`useState`, typed input values, focus) is tied to the position in the tree plus the key. A wrong key attaches state to the wrong item.",
+        ),
+        diagram(t(`
+          flowchart TB
+            subgraph Before["قبل: index كـ key"]
+              A0["key=0: Ali + input فيه 'hi'"]
+              A1["key=1: Mona"]
+            end
+            subgraph After["بعد إضافة Sara في الأول"]
+              B0["key=0: Sara + نفس الـ input فيه 'hi' ✗"]
+              B1["key=1: Ali"]
+              B2["key=2: Mona - عنصر جديد"]
+            end
+            A0 -. "نفس الـ key = نفس الـ state" .-> B0
+        `, `
+          flowchart TB
+            subgraph Before["Before: index as key"]
+              A0["key=0: Ali + input holding 'hi'"]
+              A1["key=1: Mona"]
+            end
+            subgraph After["After prepending Sara"]
+              B0["key=0: Sara + same input holding 'hi' ✗"]
+              B1["key=1: Ali"]
+              B2["key=2: Mona - new element"]
+            end
+            A0 -. "same key = same state" .-> B0
+        `), t('الـ index كـ key بيخلّي الـ state يتنقل للعنصر الغلط لما الترتيب يتغير.', 'Index keys move state to the wrong item when the order changes.')),
+        code('tsx', `
+          function Guests() {
+            const [guests, setGuests] = useState([
+              { id: crypto.randomUUID(), name: 'Ali' },
+              { id: crypto.randomUUID(), name: 'Mona' },
+            ]);
+
+            const addFirst = () =>
+              setGuests([{ id: crypto.randomUUID(), name: 'Sara' }, ...guests]);
+
+            return (
+              <>
+                <button onClick={addFirst}>Add Sara first</button>
+                {guests.map((g, i) => (
+                  // ✗ key={i}: the typed note stays on row 0 and jumps to Sara
+                  // ✓ key={g.id}: the note follows Ali
+                  <label key={g.id}>
+                    {g.name} <input placeholder="note" />
+                  </label>
+                ))}
+              </>
+            );
+          }
+        `, {
+          title: t('جرّب تكتب في input علي وبعدين ضيف سارة', 'Type into Ali\'s input, then add Sara'),
+          notes: [
+            [3, 'الـ id بيتعمل **مرة واحدة** لما الداتا تتعمل — مش وقت الـ render.', 'The id is generated **once** when the data is created — never during render.'],
+            [16, 'الـ key الثابت بيخلي الـ DOM node والـ state يمشوا مع الـ item.', 'A stable key makes the DOM node and state travel with the item.'],
+          ],
+        }),
+        table(
+          [t('مصدر الـ key', 'Key source'), t('ينفع؟', 'OK?'), t('ليه', 'Why')],
+          [t('`id` من الـ database', 'Database `id`'), '✓', t('ثابت ومميز', 'Stable and unique')],
+          [t('`crypto.randomUUID()` وقت إنشاء الداتا', '`crypto.randomUUID()` when data is created'), '✓', t('ثابت طول عمر الـ item', 'Stable for the item\'s lifetime')],
+          [t('الـ index', 'Array index'), t('أحياناً', 'Sometimes'), t('بس لو الليستة static ومبتتعدلش ولا بتترتب', 'Only for static lists that never reorder, insert or delete')],
+          [t('`Math.random()` في الـ render', '`Math.random()` during render'), '✗', t('key جديد كل render = unmount و mount لكل حاجة وضياع الـ state', 'New key every render = remount everything and lose all state')],
+        ),
+        info(
+          "الـ keys لازم تبقى مميزة **بين الإخوات** بس، مش على مستوى الـ app كله. ونفس الـ id ممكن يتكرر في ليستتين مختلفتين عادي.",
+          "Keys must be unique **among siblings** only, not app-wide. The same id may appear in two different lists.",
+        ),
+      ]),
+      sec('key-reset', t('استخدام key عشان تعمل reset للـ state', 'Using key to reset state'), [
+        p(
+          "بما إن key مختلف = component جديد، تقدر تستخدمه **عن قصد** برا الليستات. مثال كلاسيكي: صفحة بروفايل فيها form، ولما المستخدم ينقل من بروفايل لبروفايل، عايز الـ form يرجع فاضي.",
+          "Since a different key means a new component instance, you can use it **deliberately** outside lists. Classic example: a profile page with a form; when the user switches profiles, the form should reset.",
+        ),
+        code('tsx', `
+          function ProfilePage({ userId }: { userId: string }) {
+            // Changing userId remounts <EditProfileForm>, resetting all its state
+            return <EditProfileForm key={userId} userId={userId} />;
+          }
+        `, {
+          notes: [[3, 'من غير `key` كان لازم تكتب `useEffect` يراقب `userId` ويعمل reset يدوي لكل state — أعقد وفيه render زيادة.', 'Without `key` you would need a `useEffect` watching `userId` and resetting each piece of state manually — more complex and an extra render.']],
+        }),
+        best(
+          "لما تلاقي نفسك بتكتب effect وظيفته \"لما prop X يتغير، صفّر الـ state\"، فكّر في `key={X}` الأول. ده بيتشرح أكتر في [[react-effects-refs]].",
+          "When you find yourself writing an effect that says \"when prop X changes, reset state\", reach for `key={X}` first. See [[react-effects-refs]] for more.",
+        ),
+      ]),
+      sec('angular-comparison', t('مقارنة بـ Angular', 'Comparison with Angular'), [
+        p(
+          "لو جاي من [[angular]]، الـ control flow هناك جزء من الـ template syntax. في React كله JavaScript:",
+          "If you come from [[angular]], control flow there is template syntax. In React it is all JavaScript:",
+        ),
+        table(
+          [t('الفكرة', 'Concept'), 'Angular 17+', 'React'],
+          [t('شرط', 'Condition'), '`@if (x) { ... } @else { ... }`', '`{x ? <A /> : <B />}`'],
+          [t('تكرار', 'Loop'), '`@for (item of items; track item.id)`', '`{items.map(i => <Row key={i.id} />)}`'],
+          [t('هوية العنصر', 'Identity'), '`track` (إجباري)', t('`key` (warning لو ناقص)', '`key` (warning if missing)')],
+          [t('ليستة فاضية', 'Empty list'), '`@empty { ... }`', '`{items.length === 0 && <Empty />}`'],
+          [t('اختيار من حالات', 'Multiple cases'), '`@switch`', t('early return أو object lookup', 'Early return or object lookup')],
+        ),
+        p(
+          "الـ `track` في Angular والـ `key` في React نفس الفكرة بالظبط: بيعرّفوا هوية كل item عشان الـ framework يعيد استخدام الـ DOM nodes صح.",
+          "Angular's `track` and React's `key` are exactly the same idea: they identify each item so the framework reuses DOM nodes correctly.",
+        ),
+      ]),
+      sec('best-practices', t('أخطاء شائعة وأفضل ممارسات', 'Common mistakes and best practices'), [
+        mistake(
+          "تولّد الـ key وقت الـ render (`key={crypto.randomUUID()}`). كل render key جديد، فـ React بتعمل unmount و mount لكل row: أداء وحش، والـ inputs بتفقد الـ focus والقيمة.",
+          "Generating keys during render (`key={crypto.randomUUID()}`). Every render produces a new key, so React remounts every row: slow, and inputs lose focus and value.",
+        ),
+        mistake(
+          "تحط الـ `key` على العنصر الداخلي بدل العنصر اللي راجع من `map` مباشرة. الـ key لازم يبقى على الـ element الخارجي في الـ callback.",
+          "Putting `key` on an inner element rather than the outermost element returned from `map`. The key belongs on the element the callback returns.",
+        ),
+        best(
+          "خلّي الـ render pure: فلترة وترتيب بـ methods مبتعملش mutation، وحسابات derived بدل state مكرر.",
+          "Keep render pure: filter and sort with non-mutating methods, and derive values instead of duplicating state.",
+        ),
+        best(
+          "لو الليستة طويلة جداً (آلاف الـ rows) استخدم virtualization — ده في [[react-performance]].",
+          "For very long lists (thousands of rows) use virtualization — covered in [[react-performance]].",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('`{cart.length && <Badge />}` والسلة فاضية. هيظهر إيه؟', '`{cart.length && <Badge />}` with an empty cart renders what?'),
+        options: [t('ولا حاجة', 'Nothing'), t('الرقم 0', 'The number 0'), t('خطأ', 'An error'), t('`false`', '`false` as text')],
+        answer: 1,
+        explanation: t('الـ `&&` بيرجّع `0` و React بتعرض الأرقام. استخدم `cart.length > 0 &&`.', '`&&` returns `0`, and React renders numbers. Use `cart.length > 0 &&`.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('إيه أفضل key لليستة تعليقات جاية من API؟', 'Best key for a list of comments from an API?'),
+        options: [t('الـ index', 'The index'), t('`comment.id`', '`comment.id`'), t('`Math.random()`', '`Math.random()`'), t('نص التعليق', 'The comment text')],
+        answer: 1,
+        explanation: t('الـ id من الـ DB ثابت ومميز. النص ممكن يتكرر، والـ random بيتغير كل render.', 'The DB id is stable and unique. Text can repeat, and random values change every render.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('غيّرت الـ `key` لـ component من `"a"` لـ `"b"`. إيه اللي هيحصل؟', 'You change a component\'s `key` from `"a"` to `"b"`. What happens?'),
+        options: [t('re-render عادي بنفس الـ state', 'Normal re-render, same state'), t('unmount للقديم و mount لواحد جديد بـ state جديد', 'The old instance unmounts and a fresh one mounts with new state'), t('مفيش حاجة', 'Nothing'), t('warning في الـ console', 'A console warning')],
+        answer: 1,
+        explanation: t('key مختلف = هوية مختلفة، فـ React بتعتبره component جديد تماماً.', 'A different key means a different identity, so React treats it as a brand-new component.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('ليه الـ shorthand `<>` مينفعش في `map` لو محتاج key؟', 'Why can\'t you use `<>` inside `map` when a key is needed?'),
+        options: [t('عشان أبطأ', 'It is slower'), t('عشان مبيقبلش attributes؛ استخدم `<Fragment key>`', 'It accepts no attributes; use `<Fragment key>`'), t('عشان deprecated', 'It is deprecated'), t('ينفع عادي', 'It works fine')],
+        answer: 1,
+        explanation: t('الـ `<>` مبياخدش أي props، فلازم `Fragment` الصريح.', '`<>` takes no props, so you need an explicit `Fragment`.'),
+        difficulty: 'beginner',
+      },
+    ],
+    exercises: [
+      {
+        title: t('ليستة مهام بفلتر', 'Filterable task list'),
+        difficulty: 'beginner',
+        requirements: [
+          t('اعرض tasks (`id`, `title`, `done`) بـ key صح', 'Render tasks (`id`, `title`, `done`) with correct keys'),
+          t('3 أزرار فلتر: All / Active / Done — الليستة المتفلترة derived مش state', 'Three filter buttons: All / Active / Done — the filtered list is derived, not state'),
+          t('لو الليستة المتفلترة فاضية اعرض "No tasks"', 'Show "No tasks" when the filtered list is empty'),
+        ],
+        hints: [t('خزّن الفلتر بس في state.', 'Store only the filter in state.')],
+        expected: t('الفلتر بيغيّر المعروض من غير ما ينسخ الداتا.', 'The filter changes what is shown without copying data.'),
+        solution: {
+          lang: 'tsx',
+          code: `type Filter = 'all' | 'active' | 'done';
+interface Task { id: string; title: string; done: boolean }
+
+export function TaskList({ tasks }: { tasks: Task[] }) {
+  const [filter, setFilter] = useState<Filter>('all');
+
+  const visible = tasks.filter((t) =>
+    filter === 'all' ? true : filter === 'done' ? t.done : !t.done);
+
+  return (
+    <>
+      {(['all', 'active', 'done'] as const).map((f) => (
+        <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>
+          {f}
+        </button>
+      ))}
+      {visible.length === 0 ? (
+        <p>No tasks</p>
+      ) : (
+        <ul>
+          {visible.map((t) => (
+            <li key={t.id} style={{ textDecoration: t.done ? 'line-through' : 'none' }}>
+              {t.title}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}`,
+        },
+        explanation: t(
+          "الـ state الوحيد هو الفلتر. الليستة المعروضة بتتحسب من `tasks` + `filter` في كل render، فمستحيل تبقى قديمة. الأزرار نفسها ليستة ثابتة، فالـ key هو اسم الفلتر.",
+          "The only state is the filter. The visible list is computed from `tasks` + `filter` each render, so it can never be stale. The buttons are a static list keyed by filter name.",
+        ),
+      },
+    ],
+    interview: [
+      {
+        q: t('ليه React محتاجة `key` في الليستات؟ وإيه مشكلة الـ index؟', 'Why does React need `key` in lists, and what is wrong with index keys?'),
+        a: t(
+          "الـ key بيدّي كل عنصر هوية ثابتة وقت الـ reconciliation، فـ React تعرف تطابق القديم بالجديد حتى لو الترتيب اتغير، وتعيد استخدام الـ DOM node والـ state. الـ index بيتغير لما تضيف أو تحذف أو ترتب، فالـ state (input value، focus، useState) بيتلزق في العنصر الغلط، وكمان React بتعمل تحديثات أكتر من اللازم.",
+          "A key gives each element a stable identity during reconciliation, so React can match old and new children even when order changes, reusing DOM nodes and state. Index keys change on insert, delete or reorder, so state (input values, focus, useState) attaches to the wrong item and React performs more updates than needed.",
+        ),
+        level: 'junior',
+        kind: 'concept',
+        followUps: [t('إمتى الـ index مقبول؟', 'When is index acceptable?'), t('إزاي تستخدم key عشان تعمل reset؟', 'How can key reset state?')],
+        mistakes: [t('إنك تقول إن الـ key \"عشان نشيل الـ warning\" بس', 'Saying the key exists only \"to remove the warning\"')],
+      },
+      {
+        q: t('عندك list فيها inputs، ولما المستخدم يحذف row الـ text بيظهر في row تانية. إيه السبب؟', 'In a list of inputs, deleting a row makes typed text appear in a different row. Why?'),
+        a: t(
+          "غالباً الـ key هو الـ index. بعد الحذف الـ indices اتزحزحت، فالـ row اللي كانت key=2 بقت key=1، و React بتدّي الـ DOM input القديم (بقيمته الـ uncontrolled) للـ item الغلط. الحل key ثابت من الداتا.",
+          "The key is most likely the index. After deletion the indices shift, so the row that was key=2 becomes key=1 and React hands the old DOM input (with its uncontrolled value) to the wrong item. Use a stable key from the data.",
+        ),
+        level: 'junior',
+        kind: 'debugging',
+      },
+      {
+        q: t('قارن `&&` والـ ternary في JSX.', 'Compare `&&` and the ternary in JSX.'),
+        a: t(
+          "`&&` لما يا حاجة يا ولا حاجة، بس خلي بالك من القيم الـ falsy اللي بتتعرض زي `0` و `NaN`. الـ ternary لما فيه بديلين. لو الحالات كتير استخدم early return أو object map بدل ternaries متداخلة.",
+          "`&&` for something-or-nothing, but beware falsy values that render, such as `0` and `NaN`. Ternary for two alternatives. With many cases prefer early returns or an object map over nested ternaries.",
+        ),
+        level: 'beginner',
+        kind: 'concept',
+      },
+    ],
+    related: ['react-state-events', 'react-forms', 'react-rendering', 'react-performance', 'angular'],
+    realWorld: [
+      t('صفحة منتجات في متجر: فلترة وترتيب derived من query params، وكل كارت key بالـ product id.', 'A store\'s product page: filtering and sorting derived from query params, each card keyed by product id.'),
+      t('Chat: الرسائل بتتضاف من تحت ومن فوق (load more)، والـ key بالـ message id بيحافظ على الـ scroll والـ state.', 'Chat: messages are added at both ends (load more); keying by message id preserves scroll and state.'),
+      t('Wizard أو tabs فيها form: `key={stepId}` بيعمل reset نضيف لما تتنقل.', 'Wizards or tabs containing forms: `key={stepId}` gives a clean reset on navigation.'),
+    ],
+  },
 ];

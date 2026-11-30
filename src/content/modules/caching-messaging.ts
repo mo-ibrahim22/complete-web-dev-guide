@@ -1,9 +1,11 @@
 import type { ModuleContent } from '../types';
-import caching from './caching-messaging/caching';
-import messaging from './caching-messaging/messaging';
+import cachingFundamentals from './caching-messaging/caching-fundamentals';
 
 const mod: ModuleContent = {
   id: 'caching-messaging',
-  lessons: [...caching, ...messaging],
+  lessons: [
+    // Caching
+    cachingFundamentals,
+  ],
 };
 export default mod;

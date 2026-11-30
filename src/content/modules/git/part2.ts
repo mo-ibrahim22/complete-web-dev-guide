@@ -565,7 +565,7 @@ nit: missing space before \`{\` — Prettier should fix this; is it running in C
         }),
         h('Branch protection', 'Branch protection'),
         ul(
-          ['Require a pull request + 1–2 approvals.', 'Require a pull request + 1–2 approvals.'],
+          ['لازم PR + approval أو اتنين.', 'Require a pull request + 1–2 approvals.'],
           ['Require status checks (lint، tests، build) تكون خضرا.', 'Require status checks (lint, tests, build) to pass.'],
           ['Block force pushes و deletions على main.', 'Block force pushes and deletions on main.'],
           ['Merge queue: GitHub بيختبر نتيجة الـ merge مع اللي قبله قبل ما يدمج فعلًا.', 'Merge queue: GitHub tests the merge result together with queued PRs before actually merging.'],
@@ -668,6 +668,178 @@ jobs:
     realWorld: [
       t('Google و Meta بيشتغلوا trunk-based على monorepos ضخمة مع feature flags.', 'Google and Meta work trunk-based on huge monorepos with feature flags.'),
       t('الـ open source libraries غالبًا بتستخدم tags + changelogs متولدة من الـ commits.', 'Open-source libraries typically use tags + changelogs generated from commits.'),
+    ],
+  },
+  {
+    id: 'git-conventional-commits',
+    title: t('الـ Conventional Commits ورسايل الـ commit', 'Conventional Commits and Commit Messages'),
+    summary: t(
+      'إزاي تكتب رسالة commit مفيدة، صيغة Conventional Commits (type، scope، breaking changes)، وإزاي بتربطها بـ semantic versioning و changelogs أوتوماتيك وبتفرضها بـ commitlint و git hooks.',
+      'How to write a useful commit message, the Conventional Commits format (type, scope, breaking changes), and how it ties into semantic versioning and automatic changelogs, enforced with commitlint and git hooks.',
+    ),
+    difficulty: 'beginner',
+    minutes: 14,
+    prerequisites: ['git-basics-commits'],
+    objectives: [
+      t('تكتب subject و body بيشرحوا "ليه" مش بس "إيه"', 'Write a subject and body that explain "why", not just "what"'),
+      t('تستخدم types الـ Conventional Commits صح', 'Use Conventional Commits types correctly'),
+      t('تعلّم breaking changes وتفهم أثرها على الـ version', 'Mark breaking changes and understand their effect on the version'),
+      t('تفرض الصيغة بـ commitlint و husky', 'Enforce the format with commitlint and husky'),
+    ],
+    sections: [
+      sec('good-message', t('رسالة commit كويسة', 'A good commit message'), [
+        p(
+          "بعد 6 شهور، حد (غالبًا إنت) هيعمل `git blame` على سطر غريب ويلاقي `fix stuff`. مفيدة؟ لأ خالص. الرسالة الكويسة: **subject** قصير (≤ 72 حرف) بصيغة الأمر (\"add\" مش \"added\")، سطر فاضي، وبعدين **body** بيشرح **ليه** التغيير ده وأي context مش واضح من الـ diff. الـ diff بيقول إيه اتغير؛ الرسالة بتقول ليه.",
+          'Six months later someone (probably you) runs `git blame` on a strange line and finds `fix stuff`. Useful? Not at all. A good message: a short **subject** (≤ 72 chars) in the imperative ("add", not "added"), a blank line, then a **body** explaining **why** the change was made and any context not obvious from the diff. The diff says what changed; the message says why.',
+        ),
+        code('text', `
+          fix(cart): round discounts to 2 decimals before tax
+
+          Percentage coupons produced totals like 99.99000001 because the
+          discount was applied to the float price. Finance requires rounding
+          per line item before tax (see #512).
+
+          Closes #512
+        `, {
+          notes: [
+            ['1', 'type(scope): subject — بصيغة الأمر ومن غير نقطة في الآخر.', 'type(scope): subject — imperative, no trailing period.'],
+            ['3-5', 'الـ body بيشرح السبب والـ context.', 'The body explains the reason and context.'],
+            ['7', 'الـ footer: روابط issues و breaking changes.', 'Footer: issue links and breaking changes.'],
+          ],
+        }),
+      ]),
+      sec('format', t('صيغة Conventional Commits', 'The Conventional Commits format'), [
+        p(
+          "الـ Conventional Commits مواصفة خفيفة: `<type>[optional scope][!]: <description>`. الفايدة الكبيرة إن الـ history بقى **machine-readable**: أدوات تقدر تحدد الـ version الجاي وتولّد changelog أوتوماتيك.",
+          'Conventional Commits is a lightweight spec: `<type>[optional scope][!]: <description>`. The big win is a **machine-readable** history: tools can determine the next version and generate a changelog automatically.',
+        ),
+        table(
+          ['Type', t('امتى', 'When'), t('أثره على الـ version', 'Version effect')],
+          ['feat', t('feature جديدة للمستخدم', 'A new user-facing feature'), 'MINOR'],
+          ['fix', t('bug fix', 'A bug fix'), 'PATCH'],
+          ['docs', t('documentation بس', 'Documentation only'), t('لا شيء', 'None')],
+          ['refactor', t('تغيير كود من غير تغيير سلوك', 'Code change without behavior change'), t('لا شيء', 'None')],
+          ['perf', t('تحسين أداء', 'Performance improvement'), 'PATCH'],
+          ['test', t('tests بس', 'Tests only'), t('لا شيء', 'None')],
+          ['build / ci', t('build system، dependencies، pipelines', 'Build system, dependencies, pipelines'), t('لا شيء', 'None')],
+          ['chore', t('صيانة مالهاش علاقة بالـ src', 'Maintenance not touching src'), t('لا شيء', 'None')],
+          [t('أي type + `!` أو `BREAKING CHANGE:`', 'Any type + `!` or `BREAKING CHANGE:`'), t('تغيير مش متوافق', 'Incompatible change'), 'MAJOR'],
+        ),
+        code('text', `
+          feat(auth): add Google sign-in
+          fix: handle empty cart in checkout summary
+          docs(readme): document env variables
+          refactor(api)!: rename /users/:id/orders to /orders?user=:id
+
+          BREAKING CHANGE: the old orders endpoint is removed; clients must
+          migrate to /orders?user=:id.
+        `),
+        tip(
+          'لو مش عارف تحط الـ commit تحت type واحد، غالبًا هو بيعمل حاجتين — قسّمه (`git add -p`).',
+          'If a commit does not fit one type, it probably does two things — split it (`git add -p`).',
+        ),
+      ]),
+      sec('automation', t('الأتمتة: commitlint و changelogs', 'Automation: commitlint and changelogs'), [
+        diagram(`
+          flowchart LR
+            A["git commit -m ..."] --> B["husky commit-msg hook"]
+            B --> C{"commitlint valid?"}
+            C -->|no| D["commit rejected"]
+            C -->|yes| E["commit saved"]
+            E --> F["merge to main"]
+            F --> G["release tool reads commits"]
+            G --> H["next version + CHANGELOG + tag"]
+        `),
+        code('bash', `
+          npm i -D @commitlint/cli @commitlint/config-conventional husky
+          echo "export default { extends: ['@commitlint/config-conventional'] };" > commitlint.config.js
+          npx husky init
+          echo 'npx --no -- commitlint --edit "$1"' > .husky/commit-msg
+
+          git commit -m "updated stuff"
+          # ✖ subject may not be empty / type may not be empty
+        `, {
+          notes: [
+            ['4', 'الـ hook بيستلم مسار ملف الرسالة في `$1`.', 'The hook receives the message file path as `$1`.'],
+          ],
+        }),
+        info(
+          'أدوات زي **semantic-release** و **release-please** و **changesets** بتقرا الـ commits من آخر tag، تحدد MAJOR/MINOR/PATCH، تكتب الـ CHANGELOG، وتعمل tag و release على GitHub.',
+          'Tools like **semantic-release**, **release-please** and **changesets** read commits since the last tag, decide MAJOR/MINOR/PATCH, write the CHANGELOG, and create the tag and GitHub release.',
+        ),
+        warn(
+          'الـ client-side hooks ممكن تتعدّى بـ `--no-verify`. لو الصيغة مهمة، شغّل commitlint في الـ CI على الـ PR كمان (أو على عنوان الـ PR لو بتعمل squash merge).',
+          'Client-side hooks can be bypassed with `--no-verify`. If the format matters, run commitlint in CI on the PR too (or on the PR title if you squash-merge).',
+        ),
+        mistake(
+          'كتابة `feat:` لكل حاجة عشان "شكلها أحسن". ده بيبوظ الـ versioning: كل bug fix بقى minor release.',
+          'Using `feat:` for everything because it "looks better". It breaks versioning: every bug fix becomes a minor release.',
+        ),
+        best(
+          'مع squash merge، عنوان الـ PR هو اللي بيبقى رسالة الـ commit على main — فاكتب عنوان الـ PR نفسه بصيغة conventional.',
+          'With squash merge, the PR title becomes the commit message on main — so write the PR title itself in conventional format.',
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('أنهي رسالة صح حسب Conventional Commits؟', 'Which message follows Conventional Commits?'),
+        options: ['Fixed the login bug.', 'fix(auth): prevent double submit on login', 'FIX - login', 'auth: fixed'],
+        answer: 1,
+        explanation: t('type(scope): description بصيغة الأمر.', 'type(scope): description in the imperative.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('الـ version 1.4.2 وآخر commits: `fix`, `feat`, `docs`. الـ version الجاي؟', 'Version 1.4.2, recent commits: `fix`, `feat`, `docs`. Next version?'),
+        options: ['1.4.3', '1.5.0', '2.0.0', '1.4.2'],
+        answer: 1,
+        explanation: t('أعلى تأثير هو `feat` ⇒ MINOR.', 'The highest impact is `feat` => MINOR.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('إزاي تعلّم breaking change؟', 'How do you mark a breaking change?'),
+        options: [t('`!` بعد الـ type/scope أو footer `BREAKING CHANGE:`', '`!` after type/scope or a `BREAKING CHANGE:` footer'), t('تكتب BREAKING في الـ subject بـ capital', 'Write BREAKING in caps in the subject'), t('type اسمه `major`', 'A `major` type'), t('مالهاش طريقة', 'There is no way')],
+        answer: 0,
+        explanation: t('الاتنين مدعومين في المواصفة.', 'Both are supported by the spec.'),
+        difficulty: 'beginner',
+      },
+    ],
+    exercises: [
+      {
+        title: t('أعد كتابة رسايل سيئة', 'Rewrite bad messages'),
+        difficulty: 'beginner',
+        requirements: [t('أعد كتابة: `wip`، `fixed bug`، `changes`، `update deps and fix navbar and add dark mode`.', 'Rewrite: `wip`, `fixed bug`, `changes`, `update deps and fix navbar and add dark mode`.')],
+        hints: [t('الأخيرة لازم تتقسم لـ 3 commits.', 'The last one must be split into 3 commits.')],
+        expected: t('كل commit بـ type مناسب وسبب واضح.', 'Each commit with a fitting type and clear reason.'),
+        solution: { lang: 'text', code: `wip             -> (squash it into the real commit before pushing)
+fixed bug       -> fix(search): ignore leading spaces in query
+changes         -> refactor(cart): extract price calculation into helper
+
+update deps and fix navbar and add dark mode ->
+  build(deps): bump vite from 5.4 to 6.0
+  fix(navbar): close mobile menu after navigation
+  feat(theme): add dark mode toggle` },
+        explanation: t('commit = تغيير منطقي واحد. ده بيسهّل الـ revert والـ review والـ bisect.', 'One commit = one logical change. That makes revert, review and bisect easy.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('ليه الفرق بتلتزم بـ Conventional Commits؟', 'Why do teams adopt Conventional Commits?'),
+        a: t('History مقروء وموحد، changelog و semantic version أوتوماتيك، سهولة البحث (`git log --grep "^feat"`)، ووضوح الـ breaking changes للـ consumers. التكلفة بسيطة: hook و CI check.', 'A readable, consistent history; automatic changelogs and semantic versions; easy searching (`git log --grep "^feat"`); and clear breaking changes for consumers. The cost is small: a hook and a CI check.'),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('إيه الفرق بين `refactor` و `fix` و `perf`؟', 'What distinguishes `refactor`, `fix` and `perf`?'),
+        a: t('`fix` بيغير سلوك غلط لسلوك صح. `refactor` مابيغيرش السلوك خالص، بس الـ structure. `perf` بيحسن الأداء من غير ما يغير الـ output. لو الـ refactor كشف bug وصلحته، دول commitين.', '`fix` changes wrong behavior to correct behavior. `refactor` changes structure without changing behavior at all. `perf` improves performance without changing output. If a refactor reveals a bug you fix, that is two commits.'),
+        level: 'junior',
+        kind: 'concept',
+      },
+    ],
+    related: ['git-basics-commits', 'git-remotes-pull-requests', 'git-workflows-collaboration'],
+    realWorld: [
+      t('Angular هو اللي نشر الفكرة أصلًا (Angular commit convention)، وبعدين بقت مواصفة عامة.', 'Angular popularized the idea (the Angular commit convention) before it became a general spec.'),
+      t('مشاريع زي Vite و Electron بتولّد الـ changelogs بتاعتها من الـ commits.', 'Projects like Vite and Electron generate their changelogs from commits.'),
     ],
   },
 ];

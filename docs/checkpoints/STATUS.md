@@ -11,7 +11,7 @@ remaining topics from `docs/SPEC.md` for that module.
 | 1 | `web` How the Web Works | 7 | needs SPEC coverage review |
 | 2 | `html` HTML | 10 | needs SPEC coverage review |
 | 3 | `css` CSS | 11 | partial |
-| 4 | `responsive` Responsive Web Design | 2 | partial |
+| 4 | `responsive` Responsive Web Design | 3 | partial |
 | 5 | `js-basics` JavaScript Fundamentals | 11 | needs SPEC coverage review |
 | 6 | `js-advanced` Advanced JavaScript | 9 | needs SPEC coverage review |
 | 7 | `browser` Async JavaScript and Browser APIs | 8 | partial |
@@ -29,7 +29,7 @@ remaining topics from `docs/SPEC.md` for that module.
 | 19 | `nestjs` NestJS | 37 | partial |
 | 20 | `php` PHP Fundamentals | 8 | partial |
 | 21 | `php-oop` Object-Oriented PHP | 3 | partial |
-| 22 | `laravel` Laravel | 24 | partial |
+| 22 | `laravel` Laravel | 25 | partial |
 | 23 | `db-basics` Database Fundamentals | 6 | needs SPEC coverage review |
 | 24 | `sql` SQL and Relational Databases | 13 | needs SPEC coverage review |
 | 25 | `mongodb` MongoDB and NoSQL | 5 | partial |
@@ -42,7 +42,7 @@ remaining topics from `docs/SPEC.md` for that module.
 | 32 | `backend-arch` Backend Architecture | 8 | needs SPEC coverage review |
 | 33 | `sd-basics` System Design Fundamentals | 7 | needs SPEC coverage review |
 | 34 | `scalability` Scalability, Performance and API Systems | 3 | needs SPEC coverage review |
-| 35 | `caching-messaging` Caching and Messaging | 2 | partial |
+| 35 | `caching-messaging` Caching and Messaging | LOAD ERROR | not started |
 | 36 | `distributed` Distributed Systems | 2 | partial |
 | 37 | `infra` Infrastructure and Deployment | 0 | not started |
 | 38 | `case-studies` Real-World System Design Case Studies | 10 | partial |
@@ -73,7 +73,7 @@ remaining topics from `docs/SPEC.md` for that module.
 
 ## 4. Responsive Web Design (`responsive`)
 
-**Completed (2):** `responsive-fundamentals`, `responsive-media-queries`
+**Completed (3):** `responsive-fundamentals`, `responsive-media-queries`, `responsive-typography`
 
 **Referenced but not written (create with these ids):** `responsive-images`, `responsive-layouts`, `responsive-container-queries`
 
@@ -137,7 +137,7 @@ remaining topics from `docs/SPEC.md` for that module.
 - src/content/modules/angular/platform.ts → ./lessons/testing
 - src/content/modules/angular/platform.ts → ./lessons/architecture
 
-**Referenced but not written (create with these ids):** `angular-dynamic-components`, `angular-state-management`, `angular-ssr`, `angular-custom-directives-pipes`, `angular-http-interceptors`, `angular-performance`, `angular-architecture`, `angular-reactive-forms`, `angular-testing`
+**Referenced but not written (create with these ids):** `angular-dynamic-components`, `angular-state-management`, `angular-ssr`, `angular-custom-directives-pipes`, `angular-testing`, `angular-http-interceptors`, `angular-performance`, `angular-architecture`, `angular-reactive-forms`
 
 **Resume from:** write ./lessons/template-forms
 
@@ -241,13 +241,13 @@ remaining topics from `docs/SPEC.md` for that module.
 
 ## 22. Laravel (`laravel`)
 
-**Completed (24):** `laravel-intro`, `laravel-installation-structure`, `laravel-request-lifecycle`, `laravel-service-container`, `laravel-routing-basics`, `laravel-controllers-middleware`, `laravel-blade-templates`, `laravel-blade-components`, `laravel-migrations-seeders`, `laravel-eloquent-basics`, `laravel-eloquent-relationships`, `laravel-eloquent-performance`, `laravel-api-resources`, `laravel-validation`, `laravel-api-design`, `laravel-authentication`, `laravel-sanctum-passport`, `laravel-authorization`, `laravel-container-advanced`, `laravel-events-observers`, `laravel-queues-jobs`, `laravel-cache-redis-broadcasting`, `laravel-notifications-mail-storage`, `laravel-http-client-i18n-logging`
+**Completed (25):** `laravel-intro`, `laravel-installation-structure`, `laravel-request-lifecycle`, `laravel-service-container`, `laravel-routing-basics`, `laravel-controllers-middleware`, `laravel-blade-templates`, `laravel-blade-components`, `laravel-migrations-seeders`, `laravel-eloquent-basics`, `laravel-eloquent-relationships`, `laravel-eloquent-performance`, `laravel-api-resources`, `laravel-validation`, `laravel-api-design`, `laravel-authentication`, `laravel-sanctum-passport`, `laravel-authorization`, `laravel-container-advanced`, `laravel-events-observers`, `laravel-queues-jobs`, `laravel-cache-redis-broadcasting`, `laravel-notifications-mail-storage`, `laravel-http-client-i18n-logging`, `laravel-architecture-patterns`
 
-**Empty placeholder files to fill:** `src/content/modules/laravel/architecture.ts`, `src/content/modules/laravel/deployment.ts`, `src/content/modules/laravel/projects-a.ts`, `src/content/modules/laravel/projects-b.ts`, `src/content/modules/laravel/projects-c.ts`, `src/content/modules/laravel/security.ts`
+**Empty placeholder files to fill:** `src/content/modules/laravel/deployment.ts`, `src/content/modules/laravel/projects-a.ts`, `src/content/modules/laravel/projects-b.ts`, `src/content/modules/laravel/projects-c.ts`, `src/content/modules/laravel/security.ts`
 
-**Referenced but not written (create with these ids):** `laravel-security`, `laravel-testing`, `laravel-architecture-patterns`, `laravel-performance`, `laravel-project-notifications`, `laravel-deployment`, `laravel-project-background-jobs`, `laravel-project-auth-api`, `laravel-project-roles-permissions`
+**Referenced but not written (create with these ids):** `laravel-security`, `laravel-testing`, `laravel-performance`, `laravel-project-notifications`, `laravel-deployment`, `laravel-project-background-jobs`, `laravel-project-auth-api`, `laravel-project-roles-permissions`
 
-**Resume from:** fill `src/content/modules/laravel/architecture.ts`
+**Resume from:** fill `src/content/modules/laravel/deployment.ts`
 
 ## 23. Database Fundamentals (`db-basics`)
 
@@ -333,11 +333,11 @@ remaining topics from `docs/SPEC.md` for that module.
 
 ## 35. Caching and Messaging (`caching-messaging`)
 
-**Completed (2):** `caching-messaging-caching-fundamentals`, `caching-messaging-redis`
+**Completed (0):** —
 
-**Referenced but not written (create with these ids):** `caching-messaging-brokers`, `caching-messaging-cache-aside`, `caching-messaging-http-cdn`
+**Referenced but not written (create with these ids):** `caching-messaging-invalidation`, `caching-messaging-brokers`, `caching-messaging-redis`, `caching-messaging-write-strategies`, `caching-messaging-stampede`, `caching-messaging-cache-aside`, `caching-messaging-http-cdn`, `caching-messaging-caching-fundamentals`
 
-**Resume from:** review SPEC coverage and add missing topics
+**Resume from:** start the module from scratch per docs/SPEC.md
 
 ## 36. Distributed Systems (`distributed`)
 

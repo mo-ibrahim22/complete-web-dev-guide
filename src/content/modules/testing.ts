@@ -7,9 +7,10 @@ import nodeApi from './testing/node-api';
 import react from './testing/react';
 import angular from './testing/angular';
 import laravel from './testing/laravel';
+import e2ePlaywright from './testing/e2e-playwright';
 
 const mod: ModuleContent = {
   id: 'testing',
-  lessons: [intro, unitVitest, testDoubles, tdd, nodeApi, react, angular, laravel],
+  lessons: [intro, unitVitest, testDoubles, tdd, nodeApi, react, angular, laravel, e2ePlaywright],
 };
 export default mod;

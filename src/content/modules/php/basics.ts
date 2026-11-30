@@ -1754,7 +1754,7 @@ print_r(revenueByCity([
     ],
     quiz: [
       {
-        q: t('`strlen(\'مصر\')` بترجع كام؟', 'What does `strlen(\'مصر\')` return?'),
+        q: t('`strlen(\'مصر\')` بترجع كام؟', 'What does `strlen()` return for a three-letter Arabic word?'),
         options: ['3', '6', '9', '0'],
         answer: 1,
         explanation: t('كل حرف عربي 2 bytes في UTF-8. `mb_strlen` هترجع 3.', 'Each Arabic letter is 2 bytes in UTF-8. `mb_strlen` returns 3.'),
@@ -1852,7 +1852,7 @@ echo excerpt('ده نص طويل عن أحسن لابتوبات السنة دي 
     ],
     related: ['php-arrays', 'php-errors-exceptions', 'php-pdo'],
     realWorld: [
-      t('الـ slugs العربي في URLs المتاجر (`/products/لابتوب-لينوفو`) بتتعمل بـ `\\p{L}` و `u`.', 'Arabic slugs in store URLs (`/products/لابتوب-لينوفو`) are built with `\\p{L}` and `u`.'),
+      t('الـ slugs العربي في URLs المتاجر (`/products/لابتوب-لينوفو`) بتتعمل بـ `\\p{L}` و `u`.', 'Arabic slugs in store URLs (e.g. a product named in Arabic) are built with `\\p{L}` and `u`.'),
       t('أنظمة الحجز والـ delivery بتحسب مواعيد التسليم بـ `+N weekdays` مع timezone المدينة.', 'Booking and delivery systems compute deadlines with `+N weekdays` in the city\'s timezone.'),
     ],
   },

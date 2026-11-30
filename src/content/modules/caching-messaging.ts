@@ -5,6 +5,7 @@ import cacheAside from './caching-messaging/cache-aside';
 
 const mod: ModuleContent = {
   id: 'caching-messaging',
-  lessons: [...cachingFundamentals, ...redis, ...cacheAside],
+  // Sub-files export either one Lesson or Lesson[]; flatten both shapes.
+  lessons: [cachingFundamentals, redis, cacheAside].flat(),
 };
 export default mod;

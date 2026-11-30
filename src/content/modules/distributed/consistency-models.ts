@@ -72,7 +72,7 @@ const lesson: Lesson = {
       ),
     ]),
     sec('ryw', t('تطبيق Read-your-writes و Monotonic reads', 'Implementing read-your-writes and monotonic reads'), [
-      h('1) Laravel: `sticky` connection', '1) Laravel: `sticky` connection'),
+      h('1) في Laravel: الـ `sticky` connection', '1) Laravel: `sticky` connection'),
       code('php', `
         // config/database.php
         'mysql' => [

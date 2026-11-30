@@ -1372,6 +1372,469 @@ function startPolling(url, onData, { base = 3000, max = 60000 } = {}) {
       t('Auto-save للـ drafts كل كام ثانية، و session timeout warnings.', 'Auto-saving drafts every few seconds and session-timeout warnings.'),
     ],
   },
+
+  // ───────────────────────────────────────────────────────────── fetch + AbortController
+  {
+    id: 'browser-fetch',
+    title: t('الـ Fetch API والـ AbortController', 'The Fetch API and AbortController'),
+    summary: t(
+      'إزاي تكلم APIs من الـ browser بـ `fetch`: الـ Request والـ Response، الـ errors اللي `fetch` مش بيرميها، الـ JSON والـ FormData، والإلغاء والـ timeouts بـ `AbortController`.',
+      'How to call APIs from the browser with `fetch`: requests and responses, the errors `fetch` does not throw, JSON and FormData, and cancellation and timeouts with `AbortController`.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 22,
+    group: t('الـ Browser APIs', 'Browser APIs'),
+    prerequisites: ['browser-async-await', 'browser-promise-combinators'],
+    objectives: [
+      t('تبعت GET و POST بـ `fetch` وتقرا الـ response كـ JSON أو text أو blob', 'Send GET and POST requests with `fetch` and read responses as JSON, text or blobs'),
+      t('تفهم إن `fetch` ما بيعملش reject على 404/500 وتتعامل مع `response.ok`', 'Understand that `fetch` does not reject on 404/500 and handle `response.ok`'),
+      t('تلغي requests بـ `AbortController` وتعمل timeouts بـ `AbortSignal.timeout`', 'Cancel requests with `AbortController` and add timeouts with `AbortSignal.timeout`'),
+      t('تحل مشكلة الـ race condition في البحث بإلغاء الطلب القديم', 'Fix search race conditions by aborting the stale request'),
+      t('تبني API client صغير بيوحد الـ error handling', 'Build a small API client with unified error handling'),
+    ],
+    sections: [
+      sec('basics', t('أول Request', 'Your first request'), [
+        p(
+          "الـ `fetch(url, options?)` هي الطريقة الحديثة لعمل HTTP requests من الـ browser (وموجودة كمان في Node 18+). بترجع **Promise بـ `Response`** أول ما الـ headers توصل، والـ body نفسه بتقراه بعدين بـ method تانية بترجع Promise برضه. يعني دايمًا فيه **await اتنين**: واحد للـ response وواحد للـ body. لو محتاج تفتكر الـ HTTP نفسه (methods، status codes، headers) ارجع لـ [[http|موديول HTTP]].",
+          "`fetch(url, options?)` is the modern way to make HTTP requests from the browser (and also available in Node 18+). It returns a **promise of a `Response`** as soon as the headers arrive; you read the body afterwards with another method that also returns a promise. So there are always **two awaits**: one for the response, one for the body. For HTTP itself (methods, status codes, headers) see the [[http|HTTP module]].",
+        ),
+        code('javascript', `
+          const res = await fetch('https://api.example.com/products/42');
+          console.log(res.status, res.ok, res.headers.get('content-type'));
+
+          const product = await res.json();
+          console.log(product.name);
+        `, {
+          notes: [
+            [1, 'الـ default method هو `GET`. الـ Promise بيتحسم لما الـ status والـ headers يوصلوا.', 'The default method is `GET`. The promise settles when status and headers arrive.'],
+            [2, '`ok` بتبقى `true` لو الـ status بين 200 و 299.', '`ok` is `true` when the status is 200–299.'],
+            [4, '`json()` بيقرا الـ stream كله ويعمل `JSON.parse`. ممكن يرمي لو الـ body مش JSON صالح.', '`json()` reads the whole stream and runs `JSON.parse`. It throws if the body is not valid JSON.'],
+          ],
+          output: "200 true application/json\nWireless Headphones",
+        }),
+        table(
+          [t('الـ Method', 'Method'), t('بيرجع', 'Returns'), t('استخدمه لـ', 'Use for')],
+          ['`res.json()`', 'Promise<any>', t('APIs بترجع JSON', 'JSON APIs')],
+          ['`res.text()`', 'Promise<string>', t('HTML، CSV، رسايل errors', 'HTML, CSV, error messages')],
+          ['`res.blob()`', 'Promise<Blob>', t('صور وملفات للتحميل', 'Images and downloadable files')],
+          ['`res.arrayBuffer()`', 'Promise<ArrayBuffer>', t('binary data', 'Binary data')],
+          ['`res.formData()`', 'Promise<FormData>', t('نادر في الـ client', 'Rare on the client')],
+          ['`res.body`', 'ReadableStream', t('streaming وقراءة progress', 'Streaming and progress')],
+        ),
+        warn(
+          "الـ body بيتقري **مرة واحدة بس**. لو عملت `await res.text()` وبعدين `await res.json()` هتاخد `TypeError: body used already`. لو محتاج تقراه مرتين اعمل `res.clone()` الأول.",
+          "The body can be read **only once**. Calling `await res.text()` then `await res.json()` throws `TypeError: body used already`. If you need it twice, call `res.clone()` first.",
+        ),
+      ]),
+
+      sec('errors', t('الـ fetch مش بيرمي error على 404 و 500', 'fetch does not throw on 404 or 500'), [
+        p(
+          "دي أشهر غلطة. الـ Promise بتاع `fetch` بيعمل **reject بس لما الـ request يفشل على مستوى الشبكة**: مفيش نت، DNS فشل، CORS اتمنع، أو اتعمل abort. لكن لو السيرفر رد بـ 404 أو 500، ده بالنسبة لـ `fetch` **نجاح**: وصلك رد. إنت اللي لازم تتشيك على `res.ok`.",
+          "This is the most famous pitfall. The `fetch` promise **rejects only when the request fails at the network level**: no connection, DNS failure, CORS blocked, or aborted. If the server answers 404 or 500, that is a **success** as far as `fetch` is concerned: a response arrived. Checking `res.ok` is your job.",
+        ),
+        code('javascript', `
+          // Wrong: a 500 page reaches res.json() and blows up with a confusing SyntaxError
+          const data = await (await fetch('/api/orders')).json();
+
+          // Right
+          const res = await fetch('/api/orders');
+          if (!res.ok) {
+            const body = await res.text();
+            throw new Error(\`GET /api/orders failed: \${res.status} \${body.slice(0, 200)}\`);
+          }
+          const orders = await res.json();
+        `, {
+          notes: [
+            [2, 'لو السيرفر رجع صفحة HTML للـ error، الـ `json()` هيرمي `SyntaxError: Unexpected token <` ويخبي السبب الحقيقي.', 'If the server returns an HTML error page, `json()` throws `SyntaxError: Unexpected token <`, hiding the real cause.'],
+            [6, 'بنتشيك على `ok` ونقرا الـ body كـ text عشان الـ error message تبقى مفيدة.', 'Check `ok` and read the body as text to produce a useful error message.'],
+          ],
+        }),
+        table(
+          [t('الموقف', 'Situation'), t('الـ fetch Promise', 'fetch promise'), t('تعرفه إزاي', 'How to detect')],
+          [t('200-299', '200–299'), t('fulfilled، `ok: true`', 'Fulfilled, `ok: true`'), '`res.ok`'],
+          [t('404، 401، 500…', '404, 401, 500…'), t('fulfilled، `ok: false`', 'Fulfilled, `ok: false`'), '`res.status`'],
+          [t('مفيش نت / DNS / CORS', 'Offline / DNS / CORS'), t('rejected', 'Rejected'), '`TypeError`'],
+          [t('اتعمل abort', 'Aborted'), t('rejected', 'Rejected'), "`err.name === 'AbortError'`"],
+          [t('`AbortSignal.timeout`', '`AbortSignal.timeout`'), t('rejected', 'Rejected'), "`err.name === 'TimeoutError'`"],
+        ),
+        info(
+          "لما الـ CORS يمنع request، الـ browser **مش بيقولك السبب** في الـ JS (بس `TypeError: Failed to fetch`)، والتفاصيل بتظهر في الـ console بس. ده مقصود لأسباب أمنية. شرح الـ CORS نفسه في [[http]].",
+          "When CORS blocks a request, the browser **does not tell your JS why** (just `TypeError: Failed to fetch`); details appear only in the console. This is deliberate for security. CORS itself is covered in [[http]].",
+        ),
+      ]),
+
+      sec('sending-data', t('بعت Data: JSON و FormData و Headers', 'Sending data: JSON, FormData and headers'), [
+        code('javascript', `
+          const res = await fetch('/api/orders', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: \`Bearer \${token}\`,
+            },
+            body: JSON.stringify({ productId: 42, qty: 2 }),
+          });
+          if (!res.ok) throw new Error('Order failed: ' + res.status);
+          const order = await res.json();
+        `, {
+          title: t('POST بـ JSON', 'POST with JSON'),
+          notes: [
+            [4, 'لازم تحدد الـ `Content-Type` بنفسك مع JSON، وإلا السيرفر هيستقبله كـ `text/plain`.', 'You must set `Content-Type` yourself for JSON, or the server receives it as `text/plain`.'],
+            [7, 'الـ `body` لازم يبقى string. لو بعت object مباشرة هيتبعت `"[object Object]"`.', '`body` must be a string. Passing an object sends `"[object Object]"`.'],
+          ],
+        }),
+        code('javascript', `
+          const form = document.querySelector('#avatar-form');
+          form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const data = new FormData(form);
+            data.append('source', 'profile-page');
+
+            const res = await fetch('/api/avatar', { method: 'POST', body: data });
+            console.log(res.ok ? 'uploaded' : 'failed');
+          });
+        `, {
+          title: t('رفع ملفات بـ FormData', 'Uploading files with FormData'),
+          notes: [
+            [4, '`FormData` بياخد كل الـ inputs بما فيها الـ `<input type="file">`.', '`FormData` collects every input, including `<input type="file">`.'],
+            [7, '**ما تحددش** `Content-Type` هنا: الـ browser بيحطه `multipart/form-data` مع الـ boundary الصح.', '**Do not** set `Content-Type` here: the browser sets `multipart/form-data` with the correct boundary.'],
+          ],
+        }),
+        h('أهم الـ options', 'Key options'),
+        table(
+          [t('الـ Option', 'Option'), t('القيم', 'Values'), t('ملاحظة', 'Note')],
+          ['`method`', '`GET`, `POST`, `PUT`, `PATCH`, `DELETE`', t('الـ GET ما ينفعش يبقى ليه body', 'GET cannot have a body')],
+          ['`credentials`', "`'same-origin'` (default), `'include'`, `'omit'`", t('`include` عشان تبعت cookies لـ origin تاني (والسيرفر لازم يسمح)', '`include` sends cookies cross-origin (the server must allow it)')],
+          ['`cache`', "`'default'`, `'no-store'`, `'reload'`, `'no-cache'`", t('بيتحكم في الـ HTTP cache بتاع الـ browser', 'Controls the browser HTTP cache')],
+          ['`signal`', 'AbortSignal', t('للإلغاء والـ timeout', 'For cancellation and timeouts')],
+          ['`keepalive`', 'boolean', t('الطلب يكمل حتى لو الصفحة اتقفلت (analytics)', 'Lets the request outlive the page (analytics)')],
+        ),
+        tip(
+          "عشان تبني query string بأمان استخدم `URLSearchParams`: `fetch('/api/search?' + new URLSearchParams({ q: 'كشري', page: 2 }))`. بيعمل encoding للحروف العربي والرموز لوحده.",
+          "Build query strings safely with `URLSearchParams`: `fetch('/api/search?' + new URLSearchParams({ q: 'koshari', page: 2 }))`. It encodes non-ASCII characters and symbols for you.",
+        ),
+      ]),
+
+      sec('abort', t('الـ AbortController: إلغاء الـ Requests', 'AbortController: cancelling requests'), [
+        p(
+          "الـ Promises نفسها ما بتتلغيش، بس العملية اللي وراها ممكن تتلغي لو الـ API بيدعم **`AbortSignal`**. الـ `AbortController` عنده حاجتين: `signal` بتديه للعملية، و `abort(reason?)` بتناديها لما عايز توقف. لما تعمل abort، الـ `fetch` بيقفل الـ connection والـ Promise بيعمل reject بـ `AbortError`.",
+          "Promises themselves cannot be cancelled, but the operation behind them can if the API supports an **`AbortSignal`**. An `AbortController` has two parts: a `signal` you hand to the operation, and `abort(reason?)` you call to stop it. On abort, `fetch` closes the connection and its promise rejects with an `AbortError`.",
+        ),
+        code('javascript', `
+          const controller = new AbortController();
+
+          fetch('/api/report/big', { signal: controller.signal })
+            .then((r) => r.json())
+            .then((report) => console.log('report', report))
+            .catch((err) => {
+              if (err.name === 'AbortError') return console.log('cancelled by user');
+              throw err;
+            });
+
+          document.querySelector('#cancel').onclick = () => controller.abort();
+        `, {
+          notes: [
+            [3, 'نفس الـ signal ممكن يتدي لأكتر من request؛ `abort()` واحدة بتلغيهم كلهم.', 'The same signal can go to several requests; one `abort()` cancels them all.'],
+            [7, 'الـ abort مش error حقيقي، فبنتجاهله ومش بنعرض رسالة خطأ.', 'An abort is not a real failure, so we ignore it rather than showing an error.'],
+          ],
+          output: 'cancelled by user',
+        }),
+        h('الـ Timeouts', 'Timeouts'),
+        code('javascript', `
+          try {
+            const res = await fetch('/api/slow', { signal: AbortSignal.timeout(5000) });
+            console.log(await res.json());
+          } catch (err) {
+            if (err.name === 'TimeoutError') console.log('server took too long');
+            else if (err.name === 'AbortError') console.log('cancelled');
+            else console.log('network error', err);
+          }
+
+          // Combine a user cancel with a timeout
+          const userCancel = new AbortController();
+          const signal = AbortSignal.any([userCancel.signal, AbortSignal.timeout(5000)]);
+          fetch('/api/slow', { signal });
+        `, {
+          notes: [
+            [2, '`AbortSignal.timeout(ms)` بيعمل signal بيتعمله abort لوحده بعد المدة، وبيلغي الطلب فعلًا (مش زي `Promise.race`).', '`AbortSignal.timeout(ms)` creates a signal that aborts itself after the delay and genuinely cancels the request (unlike `Promise.race`).'],
+            [5, 'الـ timeout بيرمي `TimeoutError` مش `AbortError`، فتقدر تفرق بينهم.', 'A timeout throws `TimeoutError`, not `AbortError`, so you can tell them apart.'],
+            [12, '`AbortSignal.any` بيدمج signals: أي واحد فيهم يعمل abort، الناتج يعمل abort.', '`AbortSignal.any` merges signals: if any aborts, the result aborts.'],
+          ],
+        }),
+        version(
+          "`AbortSignal.timeout` متاح في كل الـ browsers الحديثة من 2022. `AbortSignal.any` أحدث (Chrome 116+، Firefox 124+، Safari 17.4+).",
+          "`AbortSignal.timeout` is available in every modern browser since 2022. `AbortSignal.any` is newer (Chrome 116+, Firefox 124+, Safari 17.4+).",
+        ),
+        info(
+          "الـ `AbortSignal` مش لـ fetch بس: `addEventListener(type, fn, { signal })` بيشيل الـ listener لما تعمل abort، وكتير من APIs (streams، Node `fs/promises`) بيقبلوه. فكرته: \"زرار إلغاء موحد\".",
+          "`AbortSignal` is not only for fetch: `addEventListener(type, fn, { signal })` removes the listener on abort, and many APIs (streams, Node `fs/promises`) accept it. Think of it as a universal cancel button.",
+        ),
+      ]),
+
+      sec('race-condition', t('الـ Race Condition في البحث', 'The search race condition'), [
+        p(
+          "المستخدم بيكتب \"ك\" ثم \"كش\" ثم \"كشري\". بيطلع 3 requests. لو رد \"ك\" (نتايج كتير وبطيء) وصل **بعد** رد \"كشري\"، الشاشة هتعرض نتايج \"ك\" والـ input مكتوب فيه \"كشري\". الحل: كل request جديد **يلغي اللي قبله**.",
+          "A user types \"p\", then \"pi\", then \"pizza\". Three requests go out. If the response for \"p\" (many results, slow) arrives **after** the one for \"pizza\", the screen shows results for \"p\" while the input says \"pizza\". The fix: each new request **aborts the previous one**.",
+        ),
+        diagram(t(`
+          sequenceDiagram
+            participant U as المستخدم
+            participant B as Browser
+            participant S as Server
+            U->>B: "يكتب ك"
+            B->>S: "GET ?q=ك"
+            U->>B: "يكتب كشري"
+            B->>S: "GET ?q=كشري"
+            S-->>B: "نتايج كشري"
+            S-->>B: "نتايج ك: وصلت متأخر وغطت على الصح"
+        `, `
+          sequenceDiagram
+            participant U as User
+            participant B as Browser
+            participant S as Server
+            U->>B: "types p"
+            B->>S: "GET ?q=p"
+            U->>B: "types pizza"
+            B->>S: "GET ?q=pizza"
+            S-->>B: "results for pizza"
+            S-->>B: "results for p: late, overwrites the correct ones"
+        `)),
+        code('javascript', `
+          const input = document.querySelector('#search');
+          const list = document.querySelector('#results');
+          let current;
+
+          input.addEventListener('input', async () => {
+            current?.abort();
+            current = new AbortController();
+            const { signal } = current;
+
+            try {
+              const res = await fetch('/api/search?' + new URLSearchParams({ q: input.value }), { signal });
+              if (!res.ok) throw new Error('HTTP ' + res.status);
+              const items = await res.json();
+              list.replaceChildren(...items.map((i) => Object.assign(document.createElement('li'), { textContent: i.name })));
+            } catch (err) {
+              if (err.name !== 'AbortError') list.textContent = 'Search failed';
+            }
+          });
+        `, {
+          notes: [
+            [6, 'بنلغي الطلب القديم قبل ما نبدأ الجديد.', 'Abort the previous request before starting a new one.'],
+            [14, 'بنستخدم `textContent` مش `innerHTML` عشان نتجنب XSS. تفاصيل في [[browser-dom]].', 'Use `textContent`, not `innerHTML`, to avoid XSS. Details in [[browser-dom]].'],
+            [16, 'الـ AbortError متوقع، مش بنعرضه كخطأ.', 'AbortError is expected, so we do not show it as a failure.'],
+          ],
+        }),
+        tip(
+          "اجمع ده مع **debounce** (في [[browser-debounce-throttle]]) عشان ما تبعتش request مع كل حرف أصلًا، وبعدين الـ abort يحمي من الردود المتأخرة.",
+          "Combine this with **debounce** (in [[browser-debounce-throttle]]) so you do not send a request on every keystroke, and let abort protect you from late responses.",
+        ),
+      ]),
+
+      sec('api-client', t('API Client صغير و Progress', 'A small API client and progress'), [
+        p(
+          "في أي مشروع حقيقي ما تكررش `if (!res.ok)` في 50 مكان. اعمل wrapper واحد بيضيف الـ base URL والـ headers والـ token والـ timeout، وبيحول الأخطاء لـ class واحدة واضحة.",
+          "In a real project do not repeat `if (!res.ok)` in 50 places. Write one wrapper that adds the base URL, headers, token and timeout, and converts failures into one clear error class.",
+        ),
+        code('javascript', `
+          export class ApiError extends Error {
+            constructor(status, body) {
+              super(body?.message ?? \`HTTP \${status}\`);
+              this.name = 'ApiError';
+              this.status = status;
+              this.body = body;
+            }
+          }
+
+          export async function api(path, { method = 'GET', body, signal, timeout = 10000 } = {}) {
+            const signals = [AbortSignal.timeout(timeout)];
+            if (signal) signals.push(signal);
+
+            const res = await fetch(\`/api\${path}\`, {
+              method,
+              headers: {
+                Accept: 'application/json',
+                ...(body !== undefined && { 'Content-Type': 'application/json' }),
+              },
+              body: body !== undefined ? JSON.stringify(body) : undefined,
+              credentials: 'include',
+              signal: AbortSignal.any(signals),
+            });
+
+            const isJson = res.headers.get('content-type')?.includes('application/json');
+            const data = res.status === 204 ? null : isJson ? await res.json() : await res.text();
+            if (!res.ok) throw new ApiError(res.status, data);
+            return data;
+          }
+
+          // usage
+          try {
+            const order = await api('/orders', { method: 'POST', body: { productId: 42 } });
+          } catch (e) {
+            if (e instanceof ApiError && e.status === 401) location.assign('/login');
+          }
+        `, {
+          notes: [
+            [1, 'error class خاصة بتشيل الـ status والـ body عشان الـ UI يقرر يعمل إيه.', 'A dedicated error class carries status and body so the UI can decide what to do.'],
+            [18, 'بنحط `Content-Type` بس لو فيه body.', 'Set `Content-Type` only when there is a body.'],
+            [26, 'الـ 204 No Content مفيهوش body، فلو عملت `json()` هيرمي.', 'A 204 No Content has no body, so `json()` would throw.'],
+          ],
+        }),
+        h('قراءة Progress للتحميل', 'Reading download progress'),
+        code('javascript', `
+          async function downloadWithProgress(url, onProgress) {
+            const res = await fetch(url);
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const total = Number(res.headers.get('content-length')) || 0;
+            const reader = res.body.getReader();
+            const chunks = [];
+            let received = 0;
+
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              chunks.push(value);
+              received += value.length;
+              if (total) onProgress(received / total);
+            }
+            return new Blob(chunks);
+          }
+        `, {
+          notes: [
+            [5, '`res.body` هو `ReadableStream`؛ بنقراه chunk ورا chunk بدل ما نستنى الملف كله.', '`res.body` is a `ReadableStream`; we read it chunk by chunk instead of waiting for the whole file.'],
+            [4, 'الـ `content-length` ممكن يكون مش موجود (compression أو chunked)، فلازم نتعامل مع ده.', '`content-length` may be missing (compression or chunked encoding), so handle that case.'],
+          ],
+        }),
+        info(
+          "الـ `fetch` لسه ما بيدعمش **upload progress** بشكل مباشر في كل الـ browsers. لو محتاج progress bar للرفع، `XMLHttpRequest` و `xhr.upload.onprogress` لسه الحل العملي.",
+          "`fetch` still has no portable **upload progress** support. For an upload progress bar, `XMLHttpRequest` with `xhr.upload.onprogress` remains the practical option.",
+        ),
+      ]),
+
+      sec('mistakes-best', t('أخطاء شائعة وأفضل الممارسات', 'Common mistakes and best practices'), [
+        mistake("إنك تنسى `res.ok` وتفتكر إن الـ `catch` هيمسك الـ 500.", "Forgetting `res.ok` and assuming `catch` will handle a 500."),
+        mistake("إنك تحط `Content-Type: multipart/form-data` يدوي مع `FormData`. ده بيشيل الـ boundary والسيرفر مش هيعرف يقرا الملف.", "Setting `Content-Type: multipart/form-data` by hand with `FormData`. It drops the boundary and the server cannot parse the file."),
+        mistake("إنك تعرض رسالة خطأ للمستخدم لما الطلب يتعمله abort عن قصد.", "Showing an error message when a request was intentionally aborted."),
+        mistake("إنك تحط tokens حساسة في `localStorage` وتبعتها في كل request. ده بيعرضها لأي XSS. شوف [[browser-storage]].", "Keeping sensitive tokens in `localStorage` and attaching them to every request, which exposes them to any XSS. See [[browser-storage]]."),
+        best("اعمل wrapper واحد للـ API فيه timeout افتراضي، و `ok` check، و error class، واستخدمه في كل حتة.", "Create one API wrapper with a default timeout, an `ok` check and an error class, and use it everywhere."),
+        best("أي request مرتبط بـ component أو input لازم يتلغي لما الـ component يتشال أو الـ input يتغير.", "Any request tied to a component or input should be aborted when the component unmounts or the input changes."),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('`fetch` رجع status 404. الـ Promise حالته إيه؟', '`fetch` received a 404. What is the promise state?'),
+        options: [t('rejected بـ TypeError', 'Rejected with TypeError'), t('fulfilled و `res.ok === false`', 'Fulfilled with `res.ok === false`'), t('rejected بـ AbortError', 'Rejected with AbortError'), t('pending', 'Pending')],
+        answer: 1,
+        explanation: t('الـ fetch بيعمل reject على أخطاء الشبكة بس. أي HTTP response يعتبر نجاح.', 'fetch only rejects on network failures. Any HTTP response is a fulfillment.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('ليه ما بنحددش `Content-Type` لما نبعت `FormData`؟', 'Why do we not set `Content-Type` when sending `FormData`?'),
+        options: [t('عشان FormData ما بيدعمش headers', 'FormData does not support headers'), t('عشان الـ browser بيحطه بالـ boundary الصح', 'The browser sets it with the correct boundary'), t('عشان السيرفر بيخمنه', 'The server guesses it'), t('عشان ده بيعمل CORS error', 'It causes a CORS error')],
+        answer: 1,
+        explanation: t('الـ multipart محتاج boundary عشوائي الـ browser هو اللي بيولده.', 'Multipart requires a random boundary that the browser generates.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('إيه الفرق بين `AbortSignal.timeout(5000)` و `Promise.race` مع timer؟', 'How does `AbortSignal.timeout(5000)` differ from `Promise.race` with a timer?'),
+        options: [t('مفيش فرق', 'No difference'), t('الـ AbortSignal بيلغي الـ request فعلًا', 'AbortSignal actually cancels the request'), t('الـ race أسرع', 'race is faster'), t('الـ AbortSignal بيشتغل في Node بس', 'AbortSignal only works in Node')],
+        answer: 1,
+        explanation: t('الـ race بيوقف الاستنى بس والـ request بيكمل.', 'race only stops waiting; the request continues.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('عملت `await res.text()` وبعدين `await res.json()`. إيه اللي يحصل؟', 'You call `await res.text()` and then `await res.json()`. What happens?'),
+        options: [t('بيشتغل عادي', 'It works'), t('TypeError: body already used', 'TypeError: body already used'), t('بيرجع `null`', 'Returns `null`'), t('بيعمل request تاني', 'It sends a second request')],
+        answer: 1,
+        explanation: t('الـ body stream بيتقري مرة واحدة. استخدم `clone()`.', 'The body stream is single-use. Use `clone()`.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Autocomplete من غير race conditions', 'Race-free autocomplete'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('input بيبحث في `https://dummyjson.com/products/search?q=` (أو mock).', 'An input that searches `https://dummyjson.com/products/search?q=` (or a mock).'),
+          t('كل حرف جديد يلغي الطلب القديم.', 'Each keystroke aborts the previous request.'),
+          t('timeout 4 ثواني مع رسالة "السيرفر بطيء".', 'A 4 s timeout with a "server is slow" message.'),
+          t('ما تعرضش error لما الإلغاء يكون مقصود.', 'Show no error for intentional aborts.'),
+        ],
+        hints: [t('`AbortSignal.any([controller.signal, AbortSignal.timeout(4000)])`', '`AbortSignal.any([controller.signal, AbortSignal.timeout(4000)])`')],
+        solution: {
+          lang: 'javascript',
+          code: `
+const input = document.querySelector('#q');
+const out = document.querySelector('#out');
+let controller;
+
+input.addEventListener('input', async () => {
+  controller?.abort();
+  controller = new AbortController();
+  const q = input.value.trim();
+  if (!q) return out.replaceChildren();
+
+  try {
+    const res = await fetch(
+      'https://dummyjson.com/products/search?' + new URLSearchParams({ q }),
+      { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]) },
+    );
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const { products } = await res.json();
+    out.replaceChildren(...products.map((p) => {
+      const li = document.createElement('li');
+      li.textContent = p.title;
+      return li;
+    }));
+  } catch (err) {
+    if (err.name === 'AbortError') return;
+    out.textContent = err.name === 'TimeoutError' ? 'Server is slow, try again' : 'Search failed';
+  }
+});
+`,
+        },
+        explanation: t(
+          'الـ controller القديم بيتلغي مع كل حرف، فأي رد متأخر بيترمي. الـ `AbortSignal.any` بيدمج الإلغاء اليدوي مع الـ timeout، والـ `err.name` بيفرق بينهم.',
+          'The previous controller is aborted on every keystroke, so late responses are discarded. `AbortSignal.any` merges manual cancellation with the timeout, and `err.name` distinguishes them.',
+        ),
+      },
+    ],
+    interview: [
+      {
+        q: t('ليه الكود ده بيقع بـ "Unexpected token <": `const data = await (await fetch(url)).json()`؟', 'Why does `const data = await (await fetch(url)).json()` crash with "Unexpected token <"?'),
+        a: t(
+          'السيرفر غالبًا رجع error (404/500) بصفحة HTML، و `fetch` ما بيعملش reject على HTTP errors، فالـ `json()` حاول يعمل parse لـ HTML. الحل: تتشيك على `res.ok` (ومعاه الـ content-type) قبل `json()`، وترمي error فيه الـ status.',
+          'The server probably returned an error (404/500) as an HTML page, and `fetch` does not reject on HTTP errors, so `json()` tried to parse HTML. Check `res.ok` (and the content type) before calling `json()`, and throw an error that includes the status.',
+        ),
+        level: 'junior',
+        kind: 'debugging',
+      },
+      {
+        q: t('إزاي تلغي fetch request؟ وإيه اللي بيحصل في السيرفر؟', 'How do you cancel a fetch request, and what happens on the server?'),
+        a: t(
+          'بـ `AbortController`: بتدي `signal` للـ fetch وتنادي `abort()`. الـ browser بيقفل الـ connection والـ Promise بيعمل reject بـ `AbortError`. السيرفر ممكن يكون **بدأ أو خلص** العملية، فالإلغاء مش rollback. لعمليات زي الدفع لازم idempotency keys ومش تعتمد على الإلغاء.',
+          'With an `AbortController`: pass its `signal` to fetch and call `abort()`. The browser closes the connection and the promise rejects with `AbortError`. The server may have **already started or finished** the work, so aborting is not a rollback. For operations like payments, use idempotency keys rather than relying on cancellation.',
+        ),
+        level: 'mid',
+        kind: 'concept',
+        followUps: [t('إزاي تعرف إن الـ client قفل في Node؟', 'How does a Node server detect that the client disconnected?')],
+      },
+      {
+        q: t('إيه هي race condition في الـ autocomplete وإزاي تحلها؟', 'What is the autocomplete race condition and how do you solve it?'),
+        a: t(
+          'الردود ممكن ترجع بترتيب غير ترتيب الطلبات، فرد قديم يغطي على الجديد. الحلول: إلغاء الطلب القديم بـ `AbortController`، أو مقارنة request id وتجاهل أي رد مش آخر واحد، ومعاهم debounce يقلل عدد الطلبات.',
+          'Responses can arrive in a different order than requests, so a stale response overwrites a fresh one. Solutions: abort the previous request with `AbortController`, or tag requests with an id and ignore any response that is not the latest, combined with debounce to reduce request volume.',
+        ),
+        level: 'mid',
+        kind: 'scenario',
+      },
+    ],
+    related: ['browser-promise-combinators', 'browser-async-await', 'browser-debounce-throttle', 'browser-storage', 'http', 'api-design'],
+    realWorld: [
+      t('Search و autocomplete بيلغوا الطلبات القديمة.', 'Search and autocomplete that abort stale requests.'),
+      t('API client موحد في أي SPA بيضيف auth و timeouts و error mapping.', 'A shared API client in every SPA adding auth, timeouts and error mapping.'),
+      t('تحميل ملفات كبيرة مع progress bar بالـ streams.', 'Downloading large files with a progress bar using streams.'),
+    ],
+  },
 ];
 
 export default lessons;

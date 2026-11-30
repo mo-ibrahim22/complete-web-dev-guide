@@ -40,6 +40,6 @@ Final report (short): lessons per module and validation result.
   1. `npx tsx scripts/validate.ts <your module ids>` must have no errors except links to lessons you haven't written yet.
   2. `npx tsx scripts/checkpoint.ts`
   3. Commit only your files:
-     `git add src/content/modules/<id>.ts src/content/modules/<id> docs/checkpoints && git -c user.name="Content Author" -c user.email="author@localhost" commit -m "content(<id>): <lesson-id>"`
+     `git add src/content/modules/<id>.ts src/content/modules/<id> docs/checkpoints && git commit -m "content(<id>): <lesson-id>"`
      If git reports `index.lock`, wait 3 seconds and retry (other authors commit concurrently). Never use `git add -A`,
      never reset/checkout/stash, never touch other modules' files.

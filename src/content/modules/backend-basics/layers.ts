@@ -362,12 +362,12 @@ if (err instanceof ConflictError) return res.status(409).json({ title: err.messa
         h('ترتيب الـ middleware', 'Middleware order'),
         ol(
           ["Request id / tracing (أول حاجة عشان كل اللي بعده يستخدمه)", "Request id / tracing (first, so everything after can use it)"],
-          ["Logging / timing", "Logging / timing"],
+          ["الـ Logging والـ timing", "Logging / timing"],
           ["Security headers (helmet) و CORS", "Security headers (helmet) and CORS"],
           ["Rate limiting (قبل الشغل التقيل)", "Rate limiting (before expensive work)"],
-          ["Body parsing", "Body parsing"],
-          ["Authentication → authorization (route-level)", "Authentication → authorization (route-level)"],
-          ["Routes / controllers", "Routes / controllers"],
+          ["الـ Body parsing", "Body parsing"],
+          ["الـ Authentication وبعدها authorization (على مستوى الـ route)", "Authentication → authorization (route-level)"],
+          ["الـ Routes والـ controllers", "Routes / controllers"],
           ["404 handler ثم error handler (آخر حاجة)", "404 handler, then the error handler (last)"],
         ),
         mistake(
@@ -513,6 +513,274 @@ app.use(express.json());`,
     realWorld: [
       t('الـ request id اللي بيتولد في middleware هو اللي بيربط logs الـ API بـ logs الـ microservices في أدوات زي Datadog.', 'The request id generated in middleware is what links API logs to microservice logs in tools such as Datadog.'),
       t('Laravel بيستخدم middleware groups (`web` و `api`) عشان يطبق sessions و CSRF على الـ web routes بس.', 'Laravel uses middleware groups (`web` and `api`) to apply sessions and CSRF only to web routes.'),
+    ],
+  },
+  {
+    id: 'backend-basics-config-errors-logging',
+    title: t('الـ Environment Variables والـ Error Handling والـ Logging', 'Environment Variables, Error Handling and Logging'),
+    summary: t(
+      'التلات حاجات اللي بتفرق بين API شغال على جهازك و API شغال في الـ production: config من الـ environment مع validation، error handling مركزي بيفرق بين أخطاء متوقعة وbugs، و structured logging تقدر تدور فيه.',
+      'The three things that separate an API that works on your laptop from one that runs in production: config from the environment with validation, centralised error handling that separates expected errors from bugs, and structured logs you can search.',
+    ),
+    difficulty: 'beginner',
+    minutes: 22,
+    group,
+    prerequisites: ['backend-basics-middleware'],
+    objectives: [
+      t('تقرا الـ config من env vars وتعمل validate ليها وقت الـ startup', 'Read config from env vars and validate it at startup'),
+      t('تفرق بين operational errors و programmer errors', 'Distinguish operational errors from programmer errors'),
+      t('تبني error middleware مركزي بيرجع Problem Details', 'Build a central error middleware returning Problem Details'),
+      t('تكتب structured logs بـ levels و request id من غير ما تسرب secrets', 'Write structured logs with levels and request ids without leaking secrets'),
+    ],
+    sections: [
+      sec('env', t('الـ Environment Variables', 'Environment variables'), [
+        p(
+          "نفس الكود بيشتغل في 3 أماكن: جهازك، الـ staging، والـ production. اللي بيتغير هو الـ **config**: الـ DB URL، الـ API keys، الـ port، الـ log level. القاعدة (من الـ 12-Factor App): **الـ config في الـ environment مش في الكود**. وعمرك ما تعمل commit لـ secret في Git — حتى لو مسحته بعدين، هيفضل في الـ history.",
+          "The same code runs in three places: your laptop, staging and production. What changes is **config**: the DB URL, API keys, port, log level. The rule (from the 12-Factor App): **config lives in the environment, not the code**. Never commit a secret to Git — even if deleted later, it stays in history.",
+        ),
+        code('bash', `
+          # .env  (local only — listed in .gitignore)
+          NODE_ENV=development
+          PORT=3000
+          DATABASE_URL=postgres://app:secret@localhost:5432/shop
+          JWT_SECRET=change-me-locally-32-chars-minimum!!
+          LOG_LEVEL=debug
+
+          # .env.example  (committed — documents what is required, no real values)
+          NODE_ENV=
+          PORT=3000
+          DATABASE_URL=
+          JWT_SECRET=
+          LOG_LEVEL=info
+        `),
+        code('typescript', `
+          // src/config.ts — the ONLY file that reads process.env
+          import { z } from 'zod';
+
+          const Env = z.object({
+            NODE_ENV: z.enum(['development', 'test', 'production']),
+            PORT: z.coerce.number().int().default(3000),
+            DATABASE_URL: z.string().url(),
+            JWT_SECRET: z.string().min(32),
+            LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug']).default('info'),
+          });
+
+          const parsed = Env.safeParse(process.env);
+          if (!parsed.success) {
+            console.error('Invalid environment:', parsed.error.flatten().fieldErrors);
+            process.exit(1);                                   // fail fast at boot, not at 3 AM
+          }
+          export const config = Object.freeze(parsed.data);
+        `, {
+          notes: [
+            ['1', 'ملف واحد بس بيقرا `process.env` — باقي الكود بيستخدم `config` typed.', 'Only one file reads `process.env` — the rest of the code uses the typed `config`.'],
+            ['7', '`coerce` لأن كل env vars strings.', '`coerce` because every env var is a string.'],
+            ['8', 'لو الـ URL غلط هتعرف وقت الـ deploy مش أول ما مستخدم يطلب.', 'A malformed URL is caught at deploy time, not on the first user request.'],
+            ['16', 'Fail fast: السيرفر مايقومش أصلاً بـ config ناقص.', 'Fail fast: the server refuses to start with missing config.'],
+          ],
+        }),
+        code('bash', `
+          node --env-file=.env dist/server.js        # Node 20.6+: no dotenv package needed
+        `),
+        info(
+          "في Laravel نفس الفكرة: `.env` بيتقرا بـ `env()` **جوه ملفات `config/*.php` بس**، وباقي الكود يستخدم `config('services.stripe.key')`. السبب: `php artisan config:cache` بيخلي `env()` برة الـ config files يرجع `null`.",
+          "Laravel follows the same idea: `.env` is read with `env()` **only inside `config/*.php` files**, and the rest of the code uses `config('services.stripe.key')`. Reason: after `php artisan config:cache`, `env()` outside config files returns `null`.",
+        ),
+        warn(
+          "في الـ production الـ secrets مش في ملف `.env` على السيرفر لو تقدر — استخدم secret manager (AWS Secrets Manager، Vault، Doppler) أو secrets الـ platform (Kubernetes Secrets، Render/Fly env).",
+          "In production avoid a `.env` file on the server where you can — use a secret manager (AWS Secrets Manager, Vault, Doppler) or platform secrets (Kubernetes Secrets, Render/Fly env).",
+        ),
+      ]),
+      sec('errors', t('الـ Error Handling', 'Error handling'), [
+        p(
+          "مش كل الأخطاء زي بعض. **Operational errors** متوقعة وجزء من الشغل العادي: المستخدم بعت داتا غلط، المنتج مش موجود، الـ payment gateway رفض. دي بنرد عليها برسالة واضحة و status 4xx (أو 503). **Programmer errors** bugs: `undefined is not a function`، query غلط. دي بنرد عليها بـ 500 عام **من غير تفاصيل**، ونسجلها كاملة، ونصلحها.",
+          "Not all errors are equal. **Operational errors** are expected and part of normal operation: bad user input, a missing product, a declined payment. We answer with a clear message and a 4xx (or 503). **Programmer errors** are bugs: `undefined is not a function`, a broken query. We answer with a generic 500 **without details**, log everything, and fix them.",
+        ),
+        code('typescript', `
+          // src/errors.ts
+          export class AppError extends Error {
+            constructor(public status: number, public title: string, public detail?: string, public extra?: Record<string, unknown>) {
+              super(detail ?? title);
+            }
+          }
+          export class NotFoundError extends AppError { constructor(what: string) { super(404, 'Not Found', what + ' was not found'); } }
+          export class ConflictError extends AppError { constructor(detail: string) { super(409, 'Conflict', detail); } }
+          export class ForbiddenError extends AppError { constructor() { super(403, 'Forbidden'); } }
+
+          // src/middleware/error-handler.ts — registered LAST
+          export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
+            if (err instanceof ZodError) {
+              return res.status(422).type('application/problem+json').json({
+                title: 'Validation failed', status: 422, errors: err.flatten().fieldErrors,
+              });
+            }
+            if (err instanceof AppError) {
+              req.log.warn({ err: { name: err.name, message: err.message } }, 'operational error');
+              return res.status(err.status).type('application/problem+json').json({ title: err.title, status: err.status, detail: err.detail, ...err.extra });
+            }
+            req.log.error({ err }, 'unhandled error');                       // full stack in logs
+            res.status(500).type('application/problem+json').json({
+              title: 'Internal Server Error', status: 500, requestId: req.id,  // no stack, no SQL to the client
+            });
+          };
+
+          // 404 for unknown routes — just before errorHandler
+          app.use((req, res) => res.status(404).json({ title: 'Route not found', status: 404 }));
+          app.use(errorHandler);
+
+          // last line of defence
+          process.on('unhandledRejection', (reason) => { logger.fatal({ reason }, 'unhandledRejection'); process.exit(1); });
+        `, {
+          notes: [
+            ['3', 'error class أساسية فيها الـ status — الـ services بترمي subclasses بأسماء domain.', 'A base error class carrying a status — services throw domain-named subclasses.'],
+            ['20', 'الأخطاء المتوقعة `warn` مش `error` — عشان الـ alerts ماتضربش على كل 404.', 'Expected errors are `warn`, not `error` — so alerts do not fire on every 404.'],
+            ['25', 'الـ `requestId` بيخلي المستخدم يبعتلك رقم تدور بيه في الـ logs.', 'The `requestId` lets a user send you an id to search the logs with.'],
+            ['34', 'بعد unhandled rejection الـ process ممكن يبقى في حالة مش معروفة — اقفل وخلي الـ process manager يعيد التشغيل.', 'After an unhandled rejection the process may be in an unknown state — exit and let the process manager restart it.'],
+          ],
+        }),
+        mistake(
+          "`res.status(500).json({ error: err.message, stack: err.stack })` في الـ production. بتسرب أسماء جداول، paths، وأحياناً connection strings للمهاجم.",
+          "`res.status(500).json({ error: err.message, stack: err.stack })` in production. You leak table names, file paths and sometimes connection strings to attackers.",
+        ),
+        mistake(
+          "`try { ... } catch (e) {}` فاضي. الـ error اختفى ومحدش هيعرف ليه الطلب مش بيتحفظ. يا تتعامل معاه فعلاً، يا تسيبه يطلع للـ error middleware.",
+          "An empty `try { ... } catch (e) {}`. The error vanishes and nobody knows why orders are not saved. Either handle it for real or let it bubble to the error middleware.",
+        ),
+      ]),
+      sec('logging', t('الـ Logging', 'Logging'), [
+        p(
+          "`console.log('user created')` على جهازك كويس. في الـ production عندك 10 instances و مليون سطر في اليوم — محتاج تدور: \"كل الأخطاء للمستخدم 42 امبارح بين 3 و 4\". عشان كده بنكتب **structured logs**: كل سطر JSON فيه `level` و `time` و `requestId` و حقول ثابتة، وأداة (Loki، ELK، Datadog، CloudWatch) بتعمل indexing.",
+          "`console.log('user created')` is fine locally. In production you have ten instances and a million lines a day — you need to search: \"all errors for user 42 yesterday between 3 and 4\". So we write **structured logs**: each line is JSON with `level`, `time`, `requestId` and consistent fields, indexed by a tool (Loki, ELK, Datadog, CloudWatch).",
+        ),
+        code('typescript', `
+          import pino from 'pino';
+          import pinoHttp from 'pino-http';
+
+          export const logger = pino({
+            level: config.LOG_LEVEL,
+            redact: ['req.headers.authorization', 'req.headers.cookie', '*.password', '*.token'],
+            transport: config.NODE_ENV === 'development' ? { target: 'pino-pretty' } : undefined,
+          });
+
+          app.use(pinoHttp({ logger, genReqId: (req) => req.headers['x-request-id'] ?? crypto.randomUUID() }));
+
+          // inside a service
+          req.log.info({ orderId: order.id, totalCents: order.totalCents }, 'order placed');
+        `, {
+          notes: [
+            ['6', '`redact` بيمسح الـ tokens والـ passwords من الـ logs أوتوماتيك.', '`redact` strips tokens and passwords from logs automatically.'],
+            ['7', 'pretty للقراية محلياً، JSON خام في الـ production.', 'Pretty for reading locally, raw JSON in production.'],
+            ['13', 'الحقول الأول (object) والرسالة ثابتة — عشان تقدر تعمل filter بـ `orderId`.', 'Fields first (object) with a constant message — so you can filter by `orderId`.'],
+          ],
+          output: `{"level":30,"time":1764500000000,"reqId":"9b2c...","orderId":"o_81","totalCents":45000,"msg":"order placed"}`,
+        }),
+        table(
+          ['Level', t('امتى', 'When'), t('مثال', 'Example')],
+          ['fatal', t('التطبيق هيقع', 'The app is about to die'), t('الـ DB مش متاحة وقت الـ boot', 'DB unreachable at boot')],
+          ['error', t('bug أو فشل محتاج تدخل', 'A bug or failure needing attention'), t('500، job فشل بعد كل الـ retries', 'A 500, a job failing after all retries')],
+          ['warn', t('حاجة غريبة بس متعامل معاها', 'Something odd but handled'), t('retry نجح، rate limit اتضرب، 4xx', 'A retry succeeded, rate limit hit, 4xx')],
+          ['info', t('أحداث business مهمة', 'Significant business events'), t('order placed، user registered، server started', 'Order placed, user registered, server started')],
+          ['debug', t('تفاصيل للتطوير', 'Development detail'), t('الـ SQL، الـ payloads (مقفول في الـ production)', 'SQL, payloads (off in production)')],
+        ),
+        best(
+          "Log الـ **أحداث** مش الـ **خطوات**: \"order placed {orderId, total}\" أحسن من 10 سطور \"entering function X\". وكل سطر لازم فيه `requestId` عشان تجمع قصة request واحد.",
+          "Log **events**, not **steps**: \"order placed {orderId, total}\" beats ten lines of \"entering function X\". Every line must carry `requestId` so you can assemble one request's story.",
+        ),
+        warn(
+          "عمرك ما تعمل log لـ passwords أو tokens أو أرقام كروت أو بيانات شخصية حساسة كاملة. الـ logs بتتنسخ لأماكن كتير وناس كتير بتقراها — ده كمان مخالفة لقوانين حماية البيانات.",
+          "Never log passwords, tokens, card numbers or full sensitive personal data. Logs are copied to many places and read by many people — it also breaches data-protection law.",
+        ),
+        tip(
+          "الـ logs جزء من **observability** مع الـ metrics (عدد الـ requests، latency p95) والـ traces (OpenTelemetry). الـ logs بتقولك *إيه* حصل، الـ metrics *قد إيه*، والـ traces *فين* الوقت راح.",
+          "Logs are one part of **observability**, alongside metrics (request count, p95 latency) and traces (OpenTelemetry). Logs tell you *what* happened, metrics *how much*, traces *where* time went.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('مين الملف الوحيد اللي المفروض يقرا `process.env`؟', 'Which file should be the only one reading `process.env`?'),
+        options: [t('كل controller', 'Every controller'), t('ملف config واحد بيعمل validate ويصدر object typed', 'One config file that validates and exports a typed object'), t('الـ routes', 'The routes'), t('الـ tests', 'The tests')],
+        answer: 1,
+        explanation: t('نقطة واحدة = validation واحد و types واحدة و fail fast.', 'One entry point = one validation, one set of types and fail-fast behaviour.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('`TypeError: cannot read properties of undefined` في الـ production. نرجع للعميل إيه؟', '`TypeError: cannot read properties of undefined` in production. What does the client get?'),
+        options: [t('الرسالة والـ stack', 'The message and stack'), t('500 عام مع requestId، والتفاصيل في الـ logs', 'A generic 500 with a requestId; details go to the logs'), t('400', '400'), t('200 فاضي', 'An empty 200')],
+        answer: 1,
+        explanation: t('ده programmer error؛ التفاصيل للفريق بس.', 'This is a programmer error; details are for the team only.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('404 لمنتج مش موجود يتسجل بأنهي level؟', 'At which level should a 404 for a missing product be logged?'),
+        options: ['fatal', 'error', t('warn أو info', 'warn or info'), t('مايتسجلش خالص أبداً', 'Never logged at all')],
+        answer: 2,
+        explanation: t('خطأ متوقع؛ لو `error` الـ alerts هتبقى noise.', 'An expected error; logging it as `error` turns alerts into noise.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Config + errors لـ API صغير', 'Config + errors for a small API'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('`config.ts` بيطلب `DATABASE_URL` و `PORT` و `CORS_ORIGINS` (comma-separated → array)', '`config.ts` requiring `DATABASE_URL`, `PORT` and `CORS_ORIGINS` (comma-separated → array)'),
+          t('`PaymentDeclinedError` يرجع 402 مع `declineCode`', '`PaymentDeclinedError` returning 402 with `declineCode`'),
+          t('الـ error handler يسجل الـ 5xx بـ `error` والـ 4xx بـ `warn`', 'The error handler logs 5xx as `error` and 4xx as `warn`'),
+        ],
+        hints: [t('`z.string().transform(s => s.split(\',\'))`.', '`z.string().transform(s => s.split(\',\'))`.')],
+        solution: {
+          lang: 'typescript',
+          code: `const Env = z.object({
+  DATABASE_URL: z.string().url(),
+  PORT: z.coerce.number().default(3000),
+  CORS_ORIGINS: z.string().transform((s) => s.split(',').map((o) => o.trim()).filter(Boolean)),
+});
+export const config = Env.parse(process.env);
+
+export class PaymentDeclinedError extends AppError {
+  constructor(declineCode: string) {
+    super(402, 'Payment declined', 'Your card was declined', { declineCode });
+  }
+}
+
+export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
+  const status = err instanceof AppError ? err.status : 500;
+  if (status >= 500) req.log.error({ err }, 'request failed');
+  else req.log.warn({ status, title: err.title }, 'request rejected');
+  const body = err instanceof AppError
+    ? { title: err.title, status, detail: err.detail, ...err.extra }
+    : { title: 'Internal Server Error', status, requestId: req.id };
+  res.status(status).type('application/problem+json').json(body);
+};`,
+        },
+        explanation: t('الـ `extra` بيسمح بحقول إضافية زي `declineCode` من غير ما نكسر شكل Problem Details.', '`extra` allows additional fields such as `declineCode` without breaking the Problem Details shape.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('إزاي بتتعامل مع الأخطاء في Node/Express API؟', 'How do you handle errors in a Node/Express API?'),
+        a: t(
+          "Custom error classes للأخطاء المتوقعة فيها status، الـ services بترميها، و error middleware واحد في الآخر بيحولها لـ Problem Details. أي حاجة مش معروفة = 500 عام مع requestId والتفاصيل في الـ logs. Express 5 بيمسك async errors لوحده. وعلى مستوى الـ process: `unhandledRejection` و `uncaughtException` يعملوا log ثم exit والـ orchestrator يعيد التشغيل.",
+          "Custom error classes with a status for expected errors, thrown by services, and one error middleware at the end converting them to Problem Details. Anything unknown = a generic 500 with a requestId and details in the logs. Express 5 catches async errors on its own. At process level, `unhandledRejection` and `uncaughtException` log then exit, and the orchestrator restarts.",
+        ),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('مستخدم بيقول \"الطلب فشل\". إزاي تلاقي السبب؟', 'A user says \"my order failed\". How do you find the cause?'),
+        a: t(
+          "أطلب منه الـ requestId اللي ظاهر في رسالة الخطأ (أو أدور بالـ userId والوقت)، أعمل search في الـ structured logs بالـ id ده فألاقي كل السطور من الـ middleware للـ service، ولو فيه tracing أشوف الـ span اللي فشل في أنهي service.",
+          "Ask for the requestId shown in the error message (or search by userId and time), search the structured logs by that id to see every line from middleware to service, and if tracing exists, find which span failed in which service.",
+        ),
+        level: 'mid',
+        kind: 'scenario',
+      },
+    ],
+    related: ['backend-basics-middleware', 'backend-basics-layered-architecture', 'api-design-validation-errors', 'express', 'node'],
+    realWorld: [
+      t('Sentry بيمسك الـ programmer errors مع الـ stack والـ request context ويبعت alert.', 'Sentry captures programmer errors with stack and request context and sends alerts.'),
+      t('تسريب AWS keys في GitHub بيتعمله scan من bots في دقايق — عشان كده `.env` في `.gitignore` دايماً.', 'Leaked AWS keys on GitHub are scanned by bots within minutes — which is why `.env` always goes in `.gitignore`.'),
     ],
   },
 ];

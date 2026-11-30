@@ -878,4 +878,361 @@ export function DeliveryEta({ slug }: { slug: string }) {
       t('تطبيقات التوصيل: حالة الأوردر live بـ CSR polling أو SSE، والمنيو ISR.', 'Delivery apps: live order status via CSR polling or SSE, while menus are ISR.'),
     ],
   },
+
+// ─────────────────────────────────────────────────────────────────────────────
+  // 6. nextjs-caching-revalidation
+  // ─────────────────────────────────────────────────────────────────────────────
+  {
+    id: 'nextjs-caching-revalidation',
+    title: t('الـ Caching والـ Revalidation (تغييرات 15 و 16)', 'Caching and Revalidation (15 and 16 Changes)'),
+    summary: t(
+      'طبقات الـ cache في Next.js، إيه اللي اتغير في الـ defaults في Next.js 15، الـ Cache Components و `\'use cache\'` في 16، وإزاي تعمل revalidate بالوقت أو on-demand بـ `revalidateTag` و `updateTag` و `revalidatePath`.',
+      'The cache layers in Next.js, what changed in the Next.js 15 defaults, Cache Components and `\'use cache\'` in 16, and how to revalidate by time or on demand with `revalidateTag`, `updateTag` and `revalidatePath`.',
+    ),
+    difficulty: 'advanced',
+    minutes: 25,
+    prerequisites: ['nextjs-data-fetching'],
+    objectives: [
+      t('تشرح طبقات الـ cache الأربعة: Request Memoization و Data Cache و Full Route Cache و Router Cache', 'Explain the four cache layers: Request Memoization, Data Cache, Full Route Cache and Router Cache'),
+      t('تعرف الـ defaults اتغيرت إزاي من 14 لـ 15 لـ 16 عشان تقرا أي codebase صح', 'Know how defaults changed from 14 to 15 to 16 so you can read any codebase correctly'),
+      t('تستخدم `\'use cache\'` و `cacheLife` و `cacheTag` مع Cache Components في Next.js 16', 'Use `\'use cache\'`, `cacheLife` and `cacheTag` with Cache Components in Next.js 16'),
+      t('تختار بين `revalidatePath` و `revalidateTag` و `updateTag` و `refresh` بعد أي mutation', 'Choose between `revalidatePath`, `revalidateTag`, `updateTag` and `refresh` after a mutation'),
+    ],
+    sections: [
+      sec('why-caching', t('ليه الـ caching مهم ومربك في Next.js؟', 'Why caching matters and confuses in Next.js'), [
+        p(
+          "بص، Next.js بيحاول يخلي الصفحات سريعة ورخيصة بإنه مايعيدش الشغل: مايعملش نفس الـ fetch مرتين، ومايعملش render لنفس الصفحة لكل زائر. المشكلة إن في Next.js 13/14 الـ caching كان **aggressive by default** — الناس كانت تعدل الداتا في الـ DB والصفحة تفضل قديمة ومحدش فاهم ليه. عشان كده Next.js 15 قلب الـ defaults، و 16 جاب model أوضح: **كل حاجة dynamic إلا اللي انت تقول عليه cached صراحة**.",
+          "Next.js tries to make pages fast and cheap by not repeating work: not refetching the same data, not re-rendering the same page for every visitor. The problem is that in Next.js 13/14 caching was **aggressive by default** — people updated the DB and pages stayed stale with nobody knowing why. So Next.js 15 flipped the defaults, and 16 introduced a clearer model: **everything is dynamic unless you explicitly mark it cached**.",
+        ),
+        diagram(`
+          flowchart LR
+            B["Browser"] --> RC["Router Cache - client memory"]
+            RC -->|"miss"| FRC["Full Route Cache - rendered HTML and RSC payload"]
+            FRC -->|"miss or dynamic"| R["Render Server Components"]
+            R --> RM["Request Memoization - per request"]
+            RM -->|"miss"| DC["Data Cache - persistent fetch results"]
+            DC -->|"miss"| API["API or Database"]
+        `, t('الطبقات من الـ browser لحد الـ data source (الـ model الكلاسيكي)', 'Layers from the browser down to the data source (classic model)')),
+        table(
+          [t('الطبقة', 'Layer'), t('بتخزن إيه', 'What it stores'), t('فين', 'Where'), t('عمرها', 'Lifetime'), t('بتتمسح إزاي', 'Invalidated by')],
+          ['Request Memoization', t('نتيجة `fetch` GET أو function ملفوفة بـ `cache()`', 'GET `fetch` results or `cache()`-wrapped functions'), t('السيرفر', 'Server'), t('request واحد', 'One request'), t('تلقائي بعد الـ render', 'Automatically after the render')],
+          ['Data Cache', t('نتايج `fetch` اللي عليها `force-cache` أو `revalidate`', 'Results of `fetch` with `force-cache` or `revalidate`'), t('السيرفر (persistent)', 'Server (persistent)'), t('لحد revalidate', 'Until revalidated'), '`revalidate`, `revalidateTag`'],
+          ['Full Route Cache', t('HTML + RSC payload للـ static routes', 'HTML + RSC payload of static routes'), t('السيرفر / CDN', 'Server / CDN'), t('لحد revalidate أو deploy', 'Until revalidated or redeployed'), '`revalidatePath`, `revalidateTag`'],
+          ['Router Cache', t('RSC payloads للـ routes اللي اتزارت', 'RSC payloads of visited routes'), t('الـ browser (memory)', 'Browser (memory)'), t('الـ session / staleTimes', 'Session / staleTimes'), '`router.refresh()`, Server Action revalidation'],
+        ),
+      ]),
+      sec('version-changes', t('إيه اللي اتغير في 15 و 16؟', 'What changed in 15 and 16?'), [
+        table(
+          [t('الحاجة', 'Behavior'), 'Next.js 14', 'Next.js 15', t('Next.js 16 (مع `cacheComponents`)', 'Next.js 16 (with `cacheComponents`)')],
+          [t('`fetch()` من غير options', '`fetch()` with no options'), t('cached (`force-cache`)', 'Cached (`force-cache`)'), t('مش cached', 'Not cached'), t('مش cached؛ لازم Suspense أو `\'use cache\'`', 'Not cached; needs Suspense or `\'use cache\'`')],
+          [t('GET Route Handlers', 'GET Route Handlers'), t('static by default', 'Static by default'), t('dynamic by default', 'Dynamic by default'), t('dynamic إلا مع `\'use cache\'`', 'Dynamic unless `\'use cache\'`')],
+          [t('Router Cache للصفحات الـ dynamic', 'Router Cache for dynamic pages'), t('30 ثانية', '30 seconds'), t('0 (بيجيب كل مرة)', '0 (refetched each time)'), t('0', '0')],
+          [t('الـ caching لـ function أو component', 'Caching a function or component'), '`unstable_cache`', '`unstable_cache`', "`'use cache'` + `cacheLife` + `cacheTag`"],
+          [t('Static shell + dynamic holes', 'Static shell + dynamic holes'), t('—', '—'), t('PPR experimental', 'PPR experimental'), t('PPR جزء من Cache Components', 'PPR is part of Cache Components')],
+          ['`revalidateTag(tag)`', t('arg واحد', 'One argument'), t('arg واحد', 'One argument'), t('لازم profile تاني: `revalidateTag(tag, \'max\')`', 'Requires a profile: `revalidateTag(tag, \'max\')`')],
+        ),
+        version(
+          "Next.js 16: `cacheComponents: true` في `next.config.ts` بيفعل الـ model الجديد (بيحل محل `experimental.dynamicIO` و `experimental.ppr`). من غيره، الـ model بتاع 15 (route segment config زي `revalidate` و `dynamic`) لسه شغال. هتقابل الاتنين في المشاريع، فلازم تعرف تقرا الاتنين.",
+          "Next.js 16: `cacheComponents: true` in `next.config.ts` enables the new model (replacing `experimental.dynamicIO` and `experimental.ppr`). Without it, the Next.js 15 model (route segment config like `revalidate` and `dynamic`) still applies. You will meet both in real projects, so learn to read both.",
+        ),
+        code('typescript', `
+          // Next.js 15-style: opt INTO caching per fetch
+          const a = await fetch(url);                                   // not cached
+          const b = await fetch(url, { cache: 'force-cache' });         // cached until revalidated
+          const c = await fetch(url, { next: { revalidate: 300 } });    // cached for 5 minutes
+          const d = await fetch(url, { next: { tags: ['menu'] } });     // cached, tagged for on-demand purge
+
+          // route-level config (15 model)
+          export const revalidate = 300;
+          export const dynamic = 'force-static';
+        `, {
+          notes: [
+            [2, 'في 14 السطر ده كان cached. ده أكبر سبب لاختلاف سلوك الكود القديم.', 'In 14 this line was cached. That is the biggest reason older code behaves differently.'],
+            [5, 'الـ tags بتسمح تمسح كل الـ fetches اللي عليها `menu` بنداء واحد.', 'Tags let you purge every fetch tagged `menu` with one call.'],
+          ],
+        }),
+      ]),
+      sec('use-cache', t('الـ Cache Components و `\'use cache\'` (Next.js 16)', 'Cache Components and `\'use cache\'` (Next.js 16)'), [
+        p(
+          "مع `cacheComponents`، القاعدة بقت بسيطة: أي داتا أو Dynamic API بيتنفذ وقت الـ request. لو عايز حاجة تتخزن، حط `'use cache'` في أول الـ function أو الـ component أو الملف. Next.js بيعمل cache key تلقائي من الـ arguments (لازم تكون serializable). وأي حاجة dynamic مش cached لازم تبقى جوه `<Suspense>` — ده اللي بيسمح لـ Next.js يعمل **static shell** ويعمل stream للباقي (PPR).",
+          "With `cacheComponents` the rule is simple: any data or Dynamic API runs at request time. To cache something, put `'use cache'` at the top of a function, component or file. Next.js derives a cache key from the arguments automatically (they must be serializable). Any uncached dynamic work must sit inside `<Suspense>` — that is what lets Next.js produce a **static shell** and stream the rest (PPR).",
+        ),
+        code('typescript', `
+          // next.config.ts
+          import type { NextConfig } from 'next';
+
+          const nextConfig: NextConfig = {
+            cacheComponents: true,
+          };
+          export default nextConfig;
+        `),
+        code('tsx', `
+          // lib/menu.ts
+          import { cacheLife, cacheTag } from 'next/cache';
+          import { db } from './db';
+
+          export async function getMenu(restaurantId: string) {
+            'use cache';
+            cacheLife('hours');
+            cacheTag(\`menu:\${restaurantId}\`);
+            return db.dish.findMany({ where: { restaurantId, available: true } });
+          }
+
+          // app/r/[id]/page.tsx
+          import { Suspense } from 'react';
+          import { cookies } from 'next/headers';
+
+          export default async function RestaurantPage({ params }: { params: Promise<{ id: string }> }) {
+            const { id } = await params;
+            const menu = await getMenu(id);
+            return (
+              <main>
+                <Menu dishes={menu} />
+                <Suspense fallback={<CartSkeleton />}>
+                  <Cart />
+                </Suspense>
+              </main>
+            );
+          }
+
+          async function Cart() {
+            const cartId = (await cookies()).get('cart')?.value;
+            const items = await getCartItems(cartId);
+            return <CartSummary items={items} />;
+          }
+        `, {
+          notes: [
+            [6, 'الـ directive بيخلي نتيجة الـ function تتخزن. الـ cache key = اسم الـ function + `restaurantId`.', 'The directive caches the function result. Cache key = function identity + `restaurantId`.'],
+            [7, 'Profiles جاهزة: `seconds`، `minutes`، `hours`، `days`، `weeks`، `max` — أو تعرف profile بتاعك في الـ config.', 'Built-in profiles: `seconds`, `minutes`, `hours`, `days`, `weeks`, `max` — or define your own in config.'],
+            [8, 'tag عشان نقدر نمسح المنيو ده بالظبط لما صاحب المطعم يعدله.', 'A tag so we can purge exactly this menu when the owner edits it.'],
+            ['23-25', 'السلة خاصة بالمستخدم (cookies) فلازم تبقى في Suspense. المنيو جزء من الـ static shell.', 'The cart is per-user (cookies), so it must be inside Suspense. The menu is part of the static shell.'],
+          ],
+        }),
+        warn(
+          "ماتقراش `cookies()` أو `headers()` جوه scope عليه `'use cache'` — الـ cache مشترك بين المستخدمين. اقرا القيمة بره ومررها كـ argument لو لازم (وخد بالك إن كل قيمة مختلفة = cache entry جديد).",
+          "Never read `cookies()` or `headers()` inside a `'use cache'` scope — the cache is shared across users. Read the value outside and pass it as an argument if needed (and remember each distinct value is a new cache entry).",
+        ),
+      ]),
+      sec('revalidation', t('الـ Revalidation: بالوقت ولا on-demand؟', 'Revalidation: time-based or on demand?'), [
+        p(
+          "عندك طريقتين: **time-based** (الداتا تعيش N ثانية وبعدين تتجدد بنمط stale-while-revalidate)، و **on-demand** (انت بتقول \"الداتا دي اتغيرت\" لحظة ما تتغير). الأحسن غالبا الاتنين مع بعض: on-demand للدقة، وعمر أقصى كـ safety net.",
+          "There are two approaches: **time-based** (data lives N seconds, then refreshes using stale-while-revalidate) and **on-demand** (you declare \"this data changed\" the moment it changes). The best setup is usually both: on-demand for accuracy, plus a max lifetime as a safety net.",
+        ),
+        table(
+          [t('الـ API', 'API'), t('بيعمل إيه', 'What it does'), t('فين ينفع', 'Where allowed'), t('استخدمه لما', 'Use when')],
+          ['`revalidateTag(tag, \'max\')`', t('بيعلم الـ entries اللي عليها الـ tag كـ stale؛ الزيارة الجاية تاخد القديم والجديد بيتجهز في الخلفية', 'Marks tagged entries stale; the next visit gets stale content while fresh data is prepared in the background'), t('Server Actions و Route Handlers', 'Server Actions and Route Handlers'), t('webhook من CMS، تغيير مش لازم يبان فورا', 'A CMS webhook, changes that need not show instantly')],
+          ['`updateTag(tag)`', t('بيمسح الـ cache فورا والـ request ده نفسه بيشوف الداتا الجديدة (read-your-writes)', 'Expires the cache immediately so this same request sees fresh data (read-your-writes)'), t('Server Actions بس', 'Server Actions only'), t('المستخدم عدل حاجة ولازم يشوف تعديله', 'The user edited something and must see their change')],
+          ['`revalidatePath(path)`', t('بيمسح الـ cache بتاع route معين', 'Invalidates a specific route'), t('Server Actions و Route Handlers', 'Server Actions and Route Handlers'), t('مش عارف الـ tags، أو صفحة واحدة', 'You lack tags, or a single page')],
+          ['`refresh()`', t('بيجدد الـ uncached data في الصفحة الحالية من غير ما يلمس الـ cache', 'Refreshes uncached data on the current page without touching the cache'), t('Server Actions بس', 'Server Actions only'), t('عداد إشعارات، داتا live', 'Notification counts, live data')],
+          ['`router.refresh()`', t('بيطلب RSC payload جديد للـ route الحالي من الـ client', 'Requests a fresh RSC payload for the current route from the client'), t('Client Components', 'Client Components'), t('زرار \"تحديث\"', 'A \"refresh\" button')],
+        ),
+        code('typescript', `
+          // app/admin/menu/actions.ts
+          'use server';
+          import { updateTag } from 'next/cache';
+          import { db } from '@/lib/db';
+          import { requireOwner } from '@/lib/dal';
+
+          export async function updateDishPrice(restaurantId: string, dishId: string, price: number) {
+            await requireOwner(restaurantId);
+            await db.dish.update({ where: { id: dishId }, data: { price } });
+            updateTag(\`menu:\${restaurantId}\`);
+          }
+        `, {
+          title: t('Server Action: صاحب المطعم يشوف السعر الجديد فورا', 'Server Action: the owner sees the new price immediately'),
+          notes: [[10, '`updateTag` عشان صاحب المطعم اللي عمل التعديل يشوف النتيجة في نفس الـ response — من غير stale.', '`updateTag` so the owner who made the edit sees the result in the same response — no stale content.']],
+        }),
+        code('typescript', `
+          // app/api/webhooks/cms/route.ts
+          import { revalidateTag } from 'next/cache';
+          import { NextRequest } from 'next/server';
+
+          export async function POST(req: NextRequest) {
+            if (req.headers.get('x-webhook-secret') !== process.env.CMS_WEBHOOK_SECRET) {
+              return Response.json({ error: 'unauthorized' }, { status: 401 });
+            }
+            const { model, slug } = await req.json();
+            revalidateTag(\`\${model}:\${slug}\`, 'max');
+            return Response.json({ revalidated: true });
+          }
+        `, {
+          title: t('Webhook من الـ CMS', 'A CMS webhook'),
+          notes: [
+            [6, 'أي endpoint بيمسح cache لازم يبقى محمي — وإلا أي حد يقدر يعمل DoS على الـ origin بإنه يمسح الـ cache باستمرار.', 'Any cache-purging endpoint must be protected — otherwise anyone can hammer your origin by purging continuously.'],
+            [10, "في Next.js 16 الـ arg التاني (`'max'` أو profile تاني أو `{ expire: 0 }`) مطلوب؛ النسخة بـ arg واحد deprecated.", "In Next.js 16 the second argument (`'max'`, another profile or `{ expire: 0 }`) is required; the single-argument form is deprecated."],
+          ],
+          output: `
+            POST /api/webhooks/cms  {"model":"post","slug":"koshary-guide"}
+            200 {"revalidated":true}
+            next visit  -> stale page served, fresh one generated in background
+            visit after -> fresh page
+          `,
+        }),
+      ]),
+      sec('router-cache', t('الـ Router Cache على الـ client', 'The client Router Cache'), [
+        p(
+          "الـ browser بيحتفظ بالـ RSC payloads للـ routes اللي اتزارت أو اتعملها prefetch، عشان back/forward والـ layouts المشتركة يبقوا فوريين. من Next.js 15 الصفحات الـ dynamic `staleTime` بتاعها 0، يعني بتتجاب من جديد مع كل تنقل، بس الـ layouts المشتركة والـ `loading.tsx` بيتعاد استخدامهم. لو عملت mutation في Server Action ونديت `revalidatePath`/`updateTag`، الـ Router Cache بيتمسح تلقائيا.",
+          "The browser keeps RSC payloads of visited or prefetched routes so back/forward and shared layouts are instant. Since Next.js 15 dynamic pages have a `staleTime` of 0, so they are refetched on each navigation, while shared layouts and `loading.tsx` are reused. A Server Action that calls `revalidatePath`/`updateTag` clears the Router Cache automatically.",
+        ),
+        code('typescript', `
+          // next.config.ts — tune only if you understand the trade-off
+          const nextConfig = {
+            experimental: {
+              staleTimes: { dynamic: 30, static: 180 },
+            },
+          };
+          export default nextConfig;
+        `, { notes: [[4, 'إرجاع سلوك شبه 14: الصفحات الـ dynamic تفضل في الـ client cache 30 ثانية. أسرع في التنقل، بس داتا ممكن تبقى قديمة.', 'Restores 14-like behavior: dynamic pages stay in the client cache for 30 seconds. Faster navigation, possibly stale data.']] }),
+      ]),
+      sec('debugging-best', t('Debugging وأفضل الممارسات', 'Debugging and best practices'), [
+        ol(
+          ['اقرا output الـ `next build`: الـ route `○` ولا `ƒ`؟ وفيه `ISR` ولا لأ؟', 'Read the `next build` output: is the route `○` or `ƒ`? Is ISR listed?'],
+          ['جرب في production mode (`next build && next start`) — الـ dev mode بيعمل render مع كل request ومش بيمثل الـ caching.', 'Test in production mode (`next build && next start`) — dev mode renders every request and does not reflect caching.'],
+          ['افحص الـ response headers: `x-nextjs-cache: HIT | STALE | MISS` و `Cache-Control`.', 'Inspect response headers: `x-nextjs-cache: HIT | STALE | MISS` and `Cache-Control`.'],
+          ['فعّل logging للـ fetch في `next.config`: `logging: { fetches: { fullUrl: true } }`.', 'Enable fetch logging in `next.config`: `logging: { fetches: { fullUrl: true } }`.'],
+        ),
+        mistake(
+          "تعمل cache لداتا خاصة بمستخدم (سلة، profile) بـ `force-cache` أو `'use cache'` من غير ما المستخدم يبقى جزء من الـ key — مستخدم يشوف بيانات مستخدم تاني. ده bug أمني مش بس bug في الأداء.",
+          "Caching user-specific data (cart, profile) with `force-cache` or `'use cache'` without the user being part of the key — one user sees another's data. That is a security bug, not just a performance bug.",
+        ),
+        best(
+          "سمّي الـ tags بشكل منظم (`entity:id` زي `menu:42`، و `entity` للقوائم)، ونادي `updateTag` في الـ Server Actions اللي المستخدم بيستنى نتيجتها، و `revalidateTag(tag, 'max')` في الـ webhooks والـ background jobs. وخلي دايما في عمر أقصى (`cacheLife`) كـ safety net لو نسيت revalidate في مكان.",
+          "Name tags systematically (`entity:id` like `menu:42`, and `entity` for lists), call `updateTag` in Server Actions where the user awaits the result, and `revalidateTag(tag, 'max')` in webhooks and background jobs. Always keep a max lifetime (`cacheLife`) as a safety net in case you forget to revalidate somewhere.",
+        ),
+        info(
+          "الـ ISR والـ static pages بتطلع بـ headers زي `Cache-Control: s-maxage=300, stale-while-revalidate` عشان الـ CDN يخزنها. تفاصيل الـ HTTP caching نفسه في [[http-caching]].",
+          "ISR and static pages are served with headers like `Cache-Control: s-maxage=300, stale-while-revalidate` so CDNs can store them. HTTP caching itself is covered in [[http-caching]].",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('في Next.js 15، `fetch(url)` من غير options...', 'In Next.js 15, `fetch(url)` with no options is...'),
+        options: [t('cached للأبد', 'Cached forever'), t('مش cached في الـ Data Cache', 'Not cached in the Data Cache'), t('cached 30 ثانية', 'Cached for 30 seconds'), t('ممنوع', 'Forbidden')],
+        answer: 1,
+        explanation: t('15 قلب الـ default من `force-cache` لعدم الـ caching.', '15 flipped the default from `force-cache` to no caching.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('المستخدم عدل اسمه في form بـ Server Action ولازم يشوف الاسم الجديد فورا. تستخدم إيه؟', 'A user edits their name via a Server Action form and must see it immediately. What do you use?'),
+        options: ["`revalidateTag(tag, 'max')`", '`updateTag(tag)`', '`router.refresh()` only', t('تستنى الـ revalidate', 'Wait for revalidate')],
+        answer: 1,
+        explanation: t('`updateTag` بيدي read-your-writes في نفس الـ request؛ `revalidateTag` بـ max بيدي stale الأول.', '`updateTag` gives read-your-writes in the same request; `revalidateTag` with max serves stale first.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('مع `cacheComponents`، component بيقرا `cookies()` ومش عليه `\'use cache\'`. لازم يبقى...', 'With `cacheComponents`, a component reads `cookies()` and has no `\'use cache\'`. It must be...'),
+        options: [t('Client Component', 'A Client Component'), t('جوه `<Suspense>`', 'Inside `<Suspense>`'), t('في `layout.tsx`', 'In `layout.tsx`'), t('مفيش شرط', 'Nothing required')],
+        answer: 1,
+        explanation: t('الـ dynamic work لازم يبقى جوه Suspense عشان الـ static shell يتبني من غيره.', 'Dynamic work must be inside Suspense so the static shell can be built without it.'),
+        difficulty: 'advanced',
+      },
+      {
+        q: t('إيه طبقة الـ cache اللي بتعيش في الـ browser؟', 'Which cache layer lives in the browser?'),
+        options: ['Data Cache', 'Full Route Cache', 'Router Cache', 'Request Memoization'],
+        answer: 2,
+        explanation: t('الـ Router Cache بيخزن RSC payloads في memory الـ browser.', 'The Router Cache keeps RSC payloads in browser memory.'),
+        difficulty: 'beginner',
+      },
+    ],
+    exercises: [
+      {
+        title: t('كتالوج منتجات بـ cache و tags', 'A product catalog with cache and tags'),
+        difficulty: 'advanced',
+        requirements: [
+          t('فعّل `cacheComponents` واعمل `getProduct(id)` و `getProducts(category)` بـ `\'use cache\'` و tags', 'Enable `cacheComponents` and write `getProduct(id)` and `getProducts(category)` with `\'use cache\'` and tags'),
+          t('Server Action `updatePrice` يخلي الأدمن يشوف السعر الجديد فورا في صفحة المنتج والقايمة', 'A Server Action `updatePrice` lets the admin see the new price immediately on the product page and the list'),
+          t('Route Handler لـ webhook من نظام المخزن يعمل revalidate للمنتج بنمط stale-while-revalidate', 'A Route Handler webhook from the inventory system revalidates the product stale-while-revalidate'),
+        ],
+        hints: [t('المنتج ليه tag خاص بيه، والقايمة tag بالـ category.', 'A product has its own tag; the list is tagged by category.')],
+        expected: t('الأدمن يشوف التعديل في نفس الـ response، وتحديثات المخزن تظهر في الزيارة اللي بعد الجاية.', 'The admin sees edits in the same response; inventory updates appear on the visit after next.'),
+        solution: {
+          lang: 'typescript',
+          code: `// lib/products.ts
+import { cacheLife, cacheTag } from 'next/cache';
+import { db } from './db';
+
+export async function getProduct(id: string) {
+  'use cache';
+  cacheLife('days');
+  cacheTag(\`product:\${id}\`);
+  return db.product.findUnique({ where: { id } });
+}
+
+export async function getProducts(category: string) {
+  'use cache';
+  cacheLife('hours');
+  cacheTag(\`products:\${category}\`);
+  return db.product.findMany({ where: { category } });
+}
+
+// app/admin/products/actions.ts
+'use server';
+import { updateTag } from 'next/cache';
+import { db } from '@/lib/db';
+import { requireAdmin } from '@/lib/dal';
+
+export async function updatePrice(id: string, price: number) {
+  await requireAdmin();
+  const p = await db.product.update({ where: { id }, data: { price } });
+  updateTag(\`product:\${id}\`);
+  updateTag(\`products:\${p.category}\`);
+}
+
+// app/api/webhooks/inventory/route.ts
+import { revalidateTag } from 'next/cache';
+
+export async function POST(req: Request) {
+  if (req.headers.get('authorization') !== \`Bearer \${process.env.INVENTORY_SECRET}\`) {
+    return new Response('Unauthorized', { status: 401 });
+  }
+  const { productId, category } = await req.json();
+  revalidateTag(\`product:\${productId}\`, 'max');
+  revalidateTag(\`products:\${category}\`, 'max');
+  return Response.json({ ok: true });
+}`,
+        },
+        explanation: t(
+          'الـ tags بتربط كل entry بالكيان بتاعه، فالـ mutation بتمسح اللي اتأثر بس. `updateTag` للتعديل اللي المستخدم مستني يشوفه، و `revalidateTag` بـ `max` للتحديثات الخلفية عشان مايبقاش في spike على الـ DB.',
+          'Tags link each entry to its entity, so a mutation purges only what was affected. `updateTag` for edits the user waits to see, and `revalidateTag` with `max` for background updates to avoid DB spikes.',
+        ),
+      },
+    ],
+    interview: [
+      {
+        q: t('إيه طبقات الـ caching في Next.js App Router؟', 'What are the caching layers in the Next.js App Router?'),
+        a: t(
+          'Request Memoization (dedupe لنفس الـ fetch جوه request واحد)، Data Cache (نتايج fetch persistent على السيرفر لحد revalidate)، Full Route Cache (HTML + RSC payload للـ static routes)، و Router Cache (RSC payloads في memory الـ browser). في Next.js 16 مع Cache Components، `\'use cache\'` بيبقى الطريقة الصريحة للـ caching على مستوى function أو component.',
+          'Request Memoization (dedupes identical fetches within one request), Data Cache (persistent server-side fetch results until revalidated), Full Route Cache (HTML + RSC payload of static routes) and Router Cache (RSC payloads in browser memory). In Next.js 16 with Cache Components, `\'use cache\'` is the explicit way to cache at function or component level.',
+        ),
+        level: 'mid',
+        kind: 'concept',
+        followUps: [t('إيه اللي اتغير في الـ defaults في 15 وليه؟', 'What changed in the defaults in 15 and why?')],
+      },
+      {
+        q: t('Admin عدل منتج والصفحة لسه بتظهر القديم في production بس مش في dev. إزاي تعمل debug؟', 'An admin edited a product and the page still shows old data in production but not in dev. How do you debug?'),
+        a: t(
+          'الـ dev mode مابيعملش cache للـ routes فده طبيعي يبان صح. في production: أشوف الـ build output (الـ route static/ISR؟)، أفحص `x-nextjs-cache` و `Cache-Control`، أتأكد إن الـ mutation بتنادي `updateTag`/`revalidateTag`/`revalidatePath` بنفس الـ tag أو path المستخدمين في القراءة، وإن الـ fetch أو `\'use cache\'` عليه الـ tag أصلا. لو فيه CDN قدام Next.js أتأكد إنه بيحترم الـ headers أو بيتعمله purge. وأخيرا الـ Router Cache في الـ client لو التحديث جه من بره الـ Server Action.',
+          'Dev mode does not cache routes, so it naturally looks correct. In production: check the build output (is the route static/ISR?), inspect `x-nextjs-cache` and `Cache-Control`, verify the mutation calls `updateTag`/`revalidateTag`/`revalidatePath` with the same tag or path used for reads, and that the fetch or `\'use cache\'` actually carries that tag. If a CDN sits in front, ensure it honors headers or gets purged. Finally, the client Router Cache if the update came from outside a Server Action.',
+        ),
+        level: 'advanced',
+        kind: 'debugging',
+      },
+      {
+        q: t('الفرق بين `revalidateTag` و `updateTag`؟', 'Difference between `revalidateTag` and `updateTag`?'),
+        a: t(
+          '`revalidateTag(tag, profile)` بيعلم الداتا stale: الطلب الجاي بياخد القديم والجديد بيتعمل في الخلفية — مناسب للـ webhooks. `updateTag(tag)` (Server Actions بس) بيمسح فورا والطلب الحالي بيستنى الداتا الجديدة — read-your-writes للمستخدم اللي عمل التعديل.',
+          '`revalidateTag(tag, profile)` marks data stale: the next request gets the old version while new data is generated in the background — good for webhooks. `updateTag(tag)` (Server Actions only) expires immediately and the current request waits for fresh data — read-your-writes for the user who made the change.',
+        ),
+        level: 'mid',
+        kind: 'concept',
+      },
+    ],
+    related: ['nextjs-data-fetching', 'nextjs-server-actions', 'http-caching', 'caching-messaging'],
+    realWorld: [
+      t('CMS زي Sanity أو Contentful بيبعت webhook لـ Route Handler يعمل `revalidateTag` للمقال اللي اتعدل.', 'CMSs like Sanity or Contentful send a webhook to a Route Handler that calls `revalidateTag` for the edited article.'),
+      t('لوحات تحكم المطاعم بتستخدم `updateTag` عشان صاحب المطعم يشوف المنيو بعد التعديل على طول.', 'Restaurant admin panels use `updateTag` so owners see their menu right after editing.'),
+      t('المتاجر الكبيرة بتخلي صفحات المنتجات static shell مع السعر والمخزون كـ dynamic holes.', 'Large stores keep product pages as a static shell with price and stock as dynamic holes.'),
+    ],
+  },
 ];

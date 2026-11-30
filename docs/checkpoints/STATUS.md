@@ -43,7 +43,7 @@ remaining topics from `docs/SPEC.md` for that module.
 | 33 | `sd-basics` System Design Fundamentals | 7 | needs SPEC coverage review |
 | 34 | `scalability` Scalability, Performance and API Systems | 9 | needs SPEC coverage review |
 | 35 | `caching-messaging` Caching and Messaging | 10 | partial |
-| 36 | `distributed` Distributed Systems | 9 | partial |
+| 36 | `distributed` Distributed Systems | 9 | needs SPEC coverage review |
 | 37 | `infra` Infrastructure and Deployment | 9 | needs SPEC coverage review |
 | 38 | `case-studies` Real-World System Design Case Studies | 10 | partial |
 | 39 | `projects` Full-Stack Projects | 6 | needs SPEC coverage review |
@@ -307,13 +307,7 @@ remaining topics from `docs/SPEC.md` for that module.
 
 **Completed (9):** `distributed-fundamentals`, `distributed-cap-pacelc`, `distributed-consistency-models`, `distributed-replication`, `distributed-sharding`, `distributed-service-discovery`, `distributed-resilience`, `distributed-transactions`, `distributed-observability`
 
-**PENDING notes:**
-- src/content/modules/distributed/fundamentals.ts → payment.amount, reference: key });
-- src/content/modules/distributed/transactions.ts → اللي ممكن تتعوض الأول، بعدين **pivot step** (نقطة اللاعودة)، بعدين خطوات **retriable** بس (هتنجح في الآخر). وحط الخطوة اللي احتمال فشلها أكبر بدري عشان التعويضات تبقى أقل.",
-- src/content/modules/distributed/transactions.ts → **semantic locks** (حالات زي `PENDING`) والـ UI يعرضها بأمانة.", "**No isolation**: steps commit one by one, so others may see a `PENDING` order or reserved stock. Fix: **semantic locks** (states like `PENDING`) and a UI that shows them honestly."],
-- src/content/modules/distributed/transactions.ts → orders creates a PENDING order and writes an event to an outbox, inventory reserves, payment charges with an idempotency key, then confirm. Any business failure triggers reverse compensations (refund, release, cancel). Every handler is idempotent, messages are at-least-once, and the UI shows the PENDING state. For complex flows I use an orchestrator with persisted state (or Temporal)."),
-
-**Resume from:** write payment.amount, reference: key });
+**Resume from:** review SPEC coverage and add missing topics
 
 ## 37. Infrastructure and Deployment (`infra`)
 

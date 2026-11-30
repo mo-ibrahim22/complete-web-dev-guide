@@ -88,10 +88,10 @@ const lesson: Lesson = {
       ),
       table(
         [t('الخطوة', 'Step'), t('الـ Action', 'Action'), t('الـ Compensation', 'Compensation')],
-        ['1. Orders', t('إنشاء أوردر `PENDING`', 'Create order `PENDING`'), t('`CANCELLED`', '`CANCELLED`')],
+        ['1. Orders', t('إنشاء أوردر `pending`', 'Create order `pending`'), t('`cancelled`', '`cancelled`')],
         ['2. Inventory', t('حجز المخزون', 'Reserve stock'), t('فك الحجز', 'Release reservation')],
         ['3. Payment', t('Charge الكارت', 'Charge the card'), t('Refund', 'Refund')],
-        ['4. Orders', t('`CONFIRMED` (pivot — بعدها مفيش رجوع)', '`CONFIRMED` (pivot — no going back)'), '—'],
+        ['4. Orders', t('`confirmed` (pivot — بعدها مفيش رجوع)', '`confirmed` (pivot — no going back)'), '—'],
         ['5. Shipping', t('إنشاء شحنة (retriable — لازم تنجح بالـ retries)', 'Create shipment (retriable — must succeed via retries)'), '—'],
       ),
       tip(
@@ -99,7 +99,7 @@ const lesson: Lesson = {
         "Order steps as: compensatable first, then a **pivot step** (point of no return), then only **retriable** steps (they will eventually succeed). Place the most failure-prone step early to minimise compensations.",
       ),
       ul(
-        ["**مفيش Isolation**: الخطوات بتعمل commit واحدة واحدة، فحد تاني ممكن يشوف أوردر `PENDING` أو مخزون محجوز. الحل: **semantic locks** (حالات زي `PENDING`) والـ UI يعرضها بأمانة.", "**No isolation**: steps commit one by one, so others may see a `PENDING` order or reserved stock. Fix: **semantic locks** (states like `PENDING`) and a UI that shows them honestly."],
+        ["**مفيش Isolation**: الخطوات بتعمل commit واحدة واحدة، فحد تاني ممكن يشوف أوردر `pending` أو مخزون محجوز. الحل: **semantic locks** (حالات زي `pending`) والـ UI يعرضها بأمانة.", "**No isolation**: steps commit one by one, so others may see a `pending` order or reserved stock. Fix: **semantic locks** (states like `pending`) and a UI that shows them honestly."],
         ["**الـ compensations لازم تبقى idempotent وretriable** — لازم تنجح في الآخر.", "**Compensations must be idempotent and retriable** — they must eventually succeed."],
         ["**الرسائل at-least-once** → كل step handler لازم يبقى idempotent (شوف [[scalability-idempotency]]).", "**Messages are at-least-once** → every step handler must be idempotent (see [[scalability-idempotency]])."],
       ),
@@ -238,7 +238,7 @@ after N attempts -> saga state COMPENSATION_STUCK, alert ops, manual queue; cust
   interview: [
     {
       q: t('إزاي تضمن consistency بين orders و payments و inventory في microservices؟', 'How do you keep orders, payments and inventory consistent across microservices?'),
-      a: t("مش بـ 2PC — الـ payment provider مابيدعمهوش، وبيقلل الـ availability. بستخدم saga: orders تنشئ أوردر PENDING وتكتب event في outbox، inventory تحجز، payment تعمل charge بـ idempotency key، وبعدين confirm. أي فشل business بيشغل compensations بالعكس (refund، release، cancel). كل handler idempotent، الرسائل at-least-once، والـ UI بيعرض الحالة PENDING. لو الـ flow معقد بستخدم orchestrator بـ state متخزن (أو Temporal).", "Not with 2PC — the payment provider does not support it and it lowers availability. I use a saga: orders creates a PENDING order and writes an event to an outbox, inventory reserves, payment charges with an idempotency key, then confirm. Any business failure triggers reverse compensations (refund, release, cancel). Every handler is idempotent, messages are at-least-once, and the UI shows the PENDING state. For complex flows I use an orchestrator with persisted state (or Temporal)."),
+      a: t("مش بـ 2PC — الـ payment provider مابيدعمهوش، وبيقلل الـ availability. بستخدم saga: orders تنشئ أوردر pending وتكتب event في outbox، inventory تحجز، payment تعمل charge بـ idempotency key، وبعدين confirm. أي فشل business بيشغل compensations بالعكس (refund، release، cancel). كل handler idempotent، الرسائل at-least-once، والـ UI بيعرض الحالة pending. لو الـ flow معقد بستخدم orchestrator بـ state متخزن (أو Temporal).", "Not with 2PC — the payment provider does not support it and it lowers availability. I use a saga: orders creates a pending order and writes an event to an outbox, inventory reserves, payment charges with an idempotency key, then confirm. Any business failure triggers reverse compensations (refund, release, cancel). Every handler is idempotent, messages are at-least-once, and the UI shows the pending state. For complex flows I use an orchestrator with persisted state (or Temporal)."),
       level: 'advanced',
       kind: 'system-design',
       followUps: [t('إزاي تمنع إن عميلين يحجزوا آخر قطعة؟', 'How do you stop two customers reserving the last unit?')],

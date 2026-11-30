@@ -153,7 +153,7 @@ const lesson: Lesson = {
           if (existing) return res.status(200).json(existing); // replay, do not charge again
 
           const payment = await db.payment.create({
-            data: { idempotencyKey: key, amount: req.body.amount, status: 'PENDING' },
+            data: { idempotencyKey: key, amount: req.body.amount, status: 'pending' },
           }); // unique index on idempotencyKey protects against concurrent duplicates
           const result = await psp.charge({ amount: payment.amount, reference: key });
           const saved = await db.payment.update({ where: { id: payment.id }, data: { status: result.status } });

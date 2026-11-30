@@ -1,9 +1,8 @@
 import type { ModuleContent } from '../types';
-import core from './scalability/core';
-import apis from './scalability/apis';
+import scaling from './scalability/scaling';
 
 const mod: ModuleContent = {
   id: 'scalability',
-  lessons: [...core, ...apis],
+  lessons: [scaling],
 };
 export default mod;

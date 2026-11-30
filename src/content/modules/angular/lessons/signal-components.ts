@@ -213,7 +213,7 @@ const lesson: Lesson = {
       `, {
         notes: [
           [23, '`contentChildren` بيرجع `Signal<readonly Tab[]>` — بيتحدث لو tab اتضاف أو اتشال بـ `@if`.', '`contentChildren` returns `Signal<readonly Tab[]>` — it updates when a tab is added or removed via `@if`.'],
-          [24, 'optional `viewChild` = `Signal<T | undefined>`.', 'An optional `viewChild` is `Signal<T | undefined>`.'],
+          [24, 'الـ `viewChild` الـ optional بيرجع `Signal<T | undefined>`.', 'An optional `viewChild` is `Signal<T | undefined>`.'],
           [25, 'تقدر تعمل computed على الـ query مباشرة.', 'You can build computeds directly on queries.'],
           [28, 'بعد أول render الـ query جاهز.', 'After the first render the query is ready.'],
         ],

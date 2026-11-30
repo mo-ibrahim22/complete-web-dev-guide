@@ -4,9 +4,10 @@ import l_capPacelc from './distributed/cap-pacelc';
 import l_consistencyModels from './distributed/consistency-models';
 import l_replication from './distributed/replication';
 import l_sharding from './distributed/sharding';
+import l_serviceDiscovery from './distributed/service-discovery';
 
 const mod: ModuleContent = {
   id: 'distributed',
-  lessons: [l_fundamentals, l_capPacelc, l_consistencyModels, l_replication, l_sharding],
+  lessons: [l_fundamentals, l_capPacelc, l_consistencyModels, l_replication, l_sharding, l_serviceDiscovery],
 };
 export default mod;

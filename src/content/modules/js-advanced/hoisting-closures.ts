@@ -445,7 +445,7 @@ show2();
       ]),
 
       sec('use-cases', t('استخدامات عملية', 'Practical use cases'), [
-        h('1. Private state (Module pattern)', '1. Private state (module pattern)'),
+        h('1. حالة خاصة (Module pattern)', '1. Private state (module pattern)'),
         code('javascript', `
           function createWallet(initial) {
             let balance = initial;

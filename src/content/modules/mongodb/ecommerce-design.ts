@@ -402,7 +402,7 @@ const lesson: Lesson = {
       q: t('إيه فايدة `categoryPath`؟', 'What is `categoryPath` for?'),
       options: [t('الترتيب', 'Sorting'), t('إيجاد منتجات أي category في الشجرة بـ query واحدة', 'Finding products of any category in the tree with one query'), t('الـ breadcrumb بس', 'Only the breadcrumb'), t('الـ sharding', 'Sharding')],
       answer: 1,
-      explanation: t('array of ancestors + multikey index.', 'Array of ancestors plus a multikey index.'),
+      explanation: t('نخزّن array of ancestors ونعمل عليها multikey index.', 'Array of ancestors plus a multikey index.'),
       difficulty: 'intermediate',
     },
     {

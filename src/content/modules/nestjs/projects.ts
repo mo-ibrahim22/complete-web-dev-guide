@@ -1788,6 +1788,284 @@ const errorReportUrl = up.errorReportKey
       t('أنظمة الـ HR والـ ERP بتعمل bulk import لـ Excel/CSV بنفس الطريقة: job، progress bar، و error report.', 'HR and ERP systems do bulk Excel/CSV imports the same way: a job, a progress bar and an error report.'),
     ],
   },
+  // ───────────────────────────────────────────────────────────── 6. Notification system
+  {
+    id: 'nestjs-project-notifications',
+    title: t('مشروع: Notification System بـ Background Jobs', 'Project: Notification System with Background Jobs'),
+    summary: t(
+      'نظام إشعارات multi-channel (in-app، email، SMS، push): domain events ← fan-out ← queue لكل channel، user preferences، templates، rate limiting و deduplication، outbox pattern، وتوصيل real-time.',
+      'A multi-channel notification system (in-app, email, SMS, push): domain events → fan-out → one queue per channel, user preferences, templates, rate limiting and deduplication, the outbox pattern, and real-time delivery.',
+    ),
+    difficulty: 'advanced',
+    minutes: 24,
+    group: G,
+    prerequisites: ['nestjs-queues-bullmq', 'nestjs-queues-reliability', 'nestjs-realtime-gateways'],
+    objectives: [
+      t('تفصل "حصل إيه" (event) عن "مين يتبلّغ وإزاي" (notification policy)', 'Separate "what happened" (event) from "who is told and how" (notification policy)'),
+      t('تبني queue لكل channel بـ retries و rate limits مستقلة', 'Build one queue per channel with independent retries and rate limits'),
+      t('تضمن إن مفيش event بيضيع بالـ outbox pattern', 'Guarantee no event is lost with the outbox pattern'),
+      t('تحترم user preferences والـ quiet hours وتمنع التكرار', 'Respect user preferences and quiet hours and prevent duplicates'),
+    ],
+    sections: [
+      sec('requirements', t('الـ Requirements', 'Requirements'), [
+        p(
+          "تطبيق توصيل أكل: لما الـ order يتأكد، العميل ياخد push و in-app؛ لما المندوب يقرب، SMS؛ والإيصال على الإيميل. ولو الـ SMS provider وقع، الـ push والإيميل لازم يكملوا عادي. ولو العميل قافل الـ marketing emails، مايوصلوش أبداً.",
+          "A food-delivery app: when an order is confirmed, the customer gets push and in-app; when the courier is near, SMS; and the receipt by email. If the SMS provider is down, push and email must carry on. If the customer opted out of marketing emails, they must never receive them.",
+        ),
+        table(
+          [t('Channel', 'Channel'), t('Provider', 'Provider'), t('Rate limit', 'Rate limit'), t('ملاحظات', 'Notes')],
+          ['in-app', t('Postgres + WebSocket', 'Postgres + WebSocket'), t('مفيش', 'None'), t('مصدر الـ inbox وعدد الـ unread', 'Source of the inbox and unread count')],
+          ['email', 'SES / SMTP', '14/s', t('templates بـ MJML/Handlebars', 'MJML/Handlebars templates')],
+          ['sms', t('Twilio / provider محلي', 'Twilio / local provider'), '10/s', t('غالي — للحاجات المهمة بس', 'Expensive — critical only')],
+          ['push', 'FCM / APNs', '500/s', t('tokens بتبوظ ولازم تتشال', 'Tokens go stale and must be pruned')],
+        ),
+      ]),
+      sec('architecture', t('الـ Architecture', 'Architecture'), [
+        diagram(`
+          flowchart LR
+            O["OrdersService"] -->|"same TX"| OB[("outbox")]
+            OB --> RL["Outbox relay"]
+            RL --> FQ["queue: notify.fanout"]
+            FQ --> F["FanoutProcessor: prefs + templates"]
+            F --> E["queue: notify.email"]
+            F --> S["queue: notify.sms"]
+            F --> P["queue: notify.push"]
+            F --> I["in-app insert + WS emit"]
+            E --> EW["EmailProcessor"]
+            S --> SW["SmsProcessor"]
+            P --> PW["PushProcessor"]
+        `),
+        p(
+          "ليه queue لكل channel؟ عشان الـ isolation: لو الـ SMS provider بطيء أو واقع، الـ jobs بتاعته بتتراكم وتعمل retry في الـ queue بتاعتها لوحدها، والإيميلات بتخرج عادي. وكل queue ليها `limiter` و `concurrency` مناسبين للـ provider بتاعها.",
+          "Why one queue per channel? Isolation: if the SMS provider is slow or down, its jobs pile up and retry in their own queue while emails keep flowing. Each queue gets a `limiter` and `concurrency` suited to its provider.",
+        ),
+      ]),
+      sec('outbox', t('الـ Outbox: مفيش event بيضيع', 'The outbox: no event is lost'), [
+        p(
+          "لو عملت `await repo.save(order)` وبعدها `await queue.add(...)`، والـ process وقع بينهم — الـ order اتأكد والعميل ماخدش إشعار. ولو عكست الترتيب، ممكن الإشعار يروح والـ order يعمل rollback. الحل: تكتب الـ event في جدول `outbox` **في نفس الـ transaction**، و relay منفصل ينقله للـ queue.",
+          "If you `await repo.save(order)` then `await queue.add(...)`, and the process dies in between — the order is confirmed and the customer never hears. Reverse the order and the notification may go out while the order rolls back. The fix: write the event into an `outbox` table **in the same transaction**, and a separate relay moves it to the queue.",
+        ),
+        code('typescript', `
+          // inside OrdersService.confirm()
+          await this.ds.transaction(async (em) => {
+            await em.update(Order, { id, status: 'pending' }, { status: 'confirmed' });
+            await em.insert(Outbox, {
+              type: 'order.confirmed',
+              payload: { orderId: id, userId: order.userId, total: order.totalCents },
+            });
+          });
+
+          @Injectable()
+          export class OutboxRelay {
+            constructor(private readonly ds: DataSource, @InjectQueue('notify.fanout') private readonly fanout: Queue) {}
+
+            @Interval(1000)
+            async drain() {
+              await this.ds.transaction(async (em) => {
+                const rows = await em.query(\`
+                  SELECT id, type, payload FROM outbox
+                  WHERE published_at IS NULL ORDER BY id LIMIT 100
+                  FOR UPDATE SKIP LOCKED\`);
+                if (!rows.length) return;
+                await this.fanout.addBulk(rows.map((r) => ({ name: r.type, data: r.payload, opts: { jobId: \`outbox:\${r.id}\` } })));
+                await em.query('UPDATE outbox SET published_at = now() WHERE id = ANY($1)', [rows.map((r) => r.id)]);
+              });
+            }
+          }
+        `, {
+          notes: [
+            [5, 'الـ insert في الـ outbox جزء من نفس الـ transaction: يا الاتنين يحصلوا يا ولا واحد.', 'The outbox insert is part of the same transaction: both happen or neither does.'],
+            [14, '`@Interval` من `@nestjs/schedule`. في production ممكن تستبدله بـ Postgres `LISTEN/NOTIFY` أو Debezium.', '`@Interval` comes from `@nestjs/schedule`. In production you could replace it with Postgres `LISTEN/NOTIFY` or Debezium.'],
+            [20, '`SKIP LOCKED` بيخلي أكتر من instance يشتغلوا مع بعض من غير ما ياخدوا نفس الـ rows.', '`SKIP LOCKED` lets several instances run together without grabbing the same rows.'],
+            [22, 'لو الـ process وقع بعد `addBulk` وقبل الـ UPDATE، الـ rows هتتبعت تاني — والـ `jobId` الثابت بيمنع التكرار في BullMQ. ده at-least-once + dedup.', 'If the process dies after `addBulk` but before the UPDATE, the rows are sent again — the fixed `jobId` prevents duplicates in BullMQ. That is at-least-once plus dedup.'],
+          ],
+        }),
+      ]),
+      sec('fanout', t('الـ Fan-out: preferences و templates', 'Fan-out: preferences and templates'), [
+        code('typescript', `
+          const POLICY: Record<string, { category: 'transactional' | 'marketing'; channels: Channel[] }> = {
+            'order.confirmed':   { category: 'transactional', channels: ['in_app', 'push', 'email'] },
+            'courier.nearby':    { category: 'transactional', channels: ['push', 'sms'] },
+            'promo.weekend':     { category: 'marketing',     channels: ['email', 'push'] },
+          };
+
+          @Processor('notify.fanout')
+          export class FanoutProcessor extends WorkerHost {
+            constructor(
+              private readonly prefs: PreferencesService,
+              private readonly templates: TemplateService,
+              private readonly inApp: InAppService,
+              @InjectQueue('notify.email') private readonly email: Queue,
+              @InjectQueue('notify.sms') private readonly sms: Queue,
+              @InjectQueue('notify.push') private readonly push: Queue,
+            ) { super(); }
+
+            async process(job: Job) {
+              const policy = POLICY[job.name];
+              if (!policy) return;
+              const user = await this.prefs.load(job.data.userId);
+              const channels = policy.channels.filter((c) => user.allows(c, policy.category));
+              const delay = policy.category === 'marketing' ? user.msUntilQuietHoursEnd() : 0;
+
+              for (const ch of channels) {
+                const msg = await this.templates.render(job.name, ch, user.locale, job.data);
+                const opts = { jobId: \`\${job.id}:\${ch}\`, delay };
+                if (ch === 'in_app') await this.inApp.create(user.id, msg);
+                if (ch === 'email') await this.email.add('send', { to: user.email, ...msg }, opts);
+                if (ch === 'sms' && user.phone) await this.sms.add('send', { to: user.phone, text: msg.text }, opts);
+                if (ch === 'push') await this.push.add('send', { userId: user.id, ...msg }, opts);
+              }
+            }
+          }
+        `, {
+          notes: [
+            [1, 'الـ policy بتعرّف لكل event: الـ category والـ channels. ده الـ "مين يتبلّغ وإزاي".', 'The policy defines, per event, the category and channels — the "who is told and how".'],
+            [22, 'الـ transactional بيعدّي دايماً؛ الـ marketing لازم opt-in صريح لكل channel.', 'Transactional always passes; marketing requires an explicit per-channel opt-in.'],
+            [23, 'الـ marketing جوه quiet hours (مثلاً 11 بالليل لـ 9 الصبح) بيتأجل بـ delayed job.', 'Marketing within quiet hours (e.g. 11pm–9am) is postponed via a delayed job.'],
+            [27, 'الـ `jobId` = event + channel: لو الـ fanout نفسه عمل retry، مفيش إيميل هيتبعت مرتين.', 'The `jobId` = event + channel: if fan-out itself retries, no email is sent twice.'],
+            [26, 'الـ template حسب الـ locale: عميل عربي ياخد "طلبك اتأكد" وأجنبي ياخد "Your order is confirmed".', 'Templates are per locale: an Arabic user gets the Arabic text, others get "Your order is confirmed".'],
+          ],
+        }),
+      ]),
+      sec('channels', t('الـ Channel workers والـ real-time', 'Channel workers and real-time'), [
+        code('typescript', `
+          @Processor('notify.sms', { concurrency: 5, limiter: { max: 10, duration: 1000 } })
+          export class SmsProcessor extends WorkerHost {
+            constructor(private readonly provider: SmsProvider) { super(); }
+            async process(job: Job<{ to: string; text: string }>) {
+              try {
+                await this.provider.send(job.data.to, job.data.text);
+              } catch (e) {
+                if (e instanceof InvalidNumberError) throw new UnrecoverableError(e.message);
+                throw e;                                   // transient -> retry with backoff
+              }
+            }
+          }
+
+          @Injectable()
+          export class InAppService {
+            constructor(@InjectRepository(Notification) private readonly repo: Repository<Notification>, private readonly gw: NotificationsGateway) {}
+            async create(userId: string, msg: RenderedMessage) {
+              const n = await this.repo.save({ userId, title: msg.title, body: msg.text, readAt: null });
+              this.gw.server.to(\`user:\${userId}\`).emit('notification', n);
+            }
+          }
+        `, {
+          notes: [
+            [1, 'الـ `limiter` global على مستوى الـ queue كلها (عبر كل الـ workers) — بيحترم حد الـ provider.', 'The `limiter` is global across the whole queue (all workers) — it honours the provider\'s limit.'],
+            [8, 'رقم غلط مش هيصح بالـ retry؛ timeout من الـ provider هيصح.', 'An invalid number will not fix itself on retry; a provider timeout might.'],
+            [19, 'الـ room `user:<id>` بيوصل لكل tabs و devices الـ user، ومع Redis adapter بيشتغل عبر كل الـ instances.', 'The `user:<id>` room reaches all the user\'s tabs and devices, and with the Redis adapter works across instances.'],
+          ],
+        }),
+        code('typescript', `
+          @Get('notifications')
+          list(@CurrentUser() u: AuthUser, @Query() q: CursorQuery) {
+            return this.inbox.list(u.id, q);               // cursor pagination, newest first
+          }
+
+          @Get('notifications/unread-count')
+          unread(@CurrentUser() u: AuthUser) {
+            return this.inbox.unreadCount(u.id);           // partial index: WHERE read_at IS NULL
+          }
+
+          @Post('notifications/read')
+          markRead(@CurrentUser() u: AuthUser, @Body() dto: MarkReadDto) {
+            return this.inbox.markRead(u.id, dto.ids);     // always filter by userId
+          }
+        `, { title: t('الـ Inbox API', 'The inbox API') }),
+        mistake(
+          "إنك تبعت الإيميل جوه الـ HTTP request (`await mailer.send()` في الـ controller). أي بطء في الـ SMTP بيبقى latency للـ user، وأي فشل بيضيع الإيميل.",
+          "Sending the email inside the HTTP request (`await mailer.send()` in the controller). Any SMTP slowness becomes user latency, and any failure loses the email.",
+        ),
+      ]),
+      sec('ops-testing', t('الـ Testing والـ Operations', 'Testing and operations'), [
+        ul(
+          ["Unit: الـ fanout مع preferences مختلفة — marketing لـ user عامل opt-out ← ولا job.", "Unit: fan-out with varied preferences — marketing for an opted-out user → no jobs."],
+          ["Integration: اقتل الـ process بعد الـ `addBulk` وقبل الـ UPDATE ← الـ relay التاني يعيد، ومفيش duplicate jobs.", "Integration: kill the process after `addBulk` and before the UPDATE → the next relay re-sends, with no duplicate jobs."],
+          ["Metrics: طول كل queue، failed jobs، و latency من الـ event للتوصيل؛ alert لو `notify.sms` failed > 5%.", "Metrics: each queue's length, failed jobs, and event-to-delivery latency; alert if `notify.sms` failures exceed 5%."],
+          ["Push tokens: لو FCM رجّع `UNREGISTERED` امسح الـ token فوراً.", "Push tokens: when FCM returns `UNREGISTERED`, delete the token immediately."],
+          ["Bull Board ورا admin guard عشان تشوف وتعيد الـ failed jobs.", "Bull Board behind an admin guard to inspect and retry failed jobs."],
+        ),
+        best(
+          "خلي الـ domain modules (Orders، Payments) ماتعرفش حاجة عن الإيميل والـ SMS. بيكتبوا event وخلاص. كده إضافة channel جديد (WhatsApp مثلاً) تغيير في NotificationsModule بس.",
+          "Keep domain modules (Orders, Payments) unaware of email and SMS. They write an event and that is it. Adding a new channel (WhatsApp, say) then touches NotificationsModule only.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('الـ outbox pattern بيحل مشكلة إيه؟', 'What problem does the outbox pattern solve?'),
+        options: [t('بطء الـ DB', 'DB slowness'), t('الـ dual write: الـ DB والـ queue مش في transaction واحدة', 'The dual write: the DB and queue are not in one transaction'), t('الـ XSS', 'XSS'), t('الـ rate limiting', 'Rate limiting')],
+        answer: 1,
+        explanation: t('الـ event بيتكتب مع الـ data في نفس الـ transaction، وبعدين يتنقل للـ queue at-least-once.', 'The event is written with the data in the same transaction, then moved to the queue at-least-once.'),
+        difficulty: 'advanced',
+      },
+      {
+        q: t('ليه queue منفصلة لكل channel؟', 'Why a separate queue per channel?'),
+        options: [t('BullMQ مايدعمش أكتر من job type', 'BullMQ does not support several job types'), t('isolation للأعطال و rate limits مستقلة', 'Failure isolation and independent rate limits'), t('أرخص في Redis', 'Cheaper in Redis'), t('مفيش سبب', 'No reason')],
+        answer: 1,
+        explanation: t('عطل الـ SMS مايأخرش الإيميل، وكل provider ليه حدوده.', 'An SMS outage does not delay email, and each provider has its own limits.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('`FOR UPDATE SKIP LOCKED` في الـ relay بيعمل إيه؟', 'What does `FOR UPDATE SKIP LOCKED` do in the relay?'),
+        options: [t('بيمسح الـ rows', 'Deletes rows'), t('كل instance بياخد rows مختلفة من غير ما يستنى', 'Each instance grabs different rows without waiting'), t('بيقفل الجدول كله', 'Locks the whole table'), t('بيعمل cache', 'Caches')],
+        answer: 1,
+        explanation: t('الـ rows المقفولة عند instance تاني بتتخطّى بدل ما تستناها.', 'Rows locked by another instance are skipped rather than waited on.'),
+        difficulty: 'advanced',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Digest emails', 'Digest emails'),
+        difficulty: 'advanced',
+        requirements: [
+          t('الـ user يقدر يختار "digest يومي" بدل إيميل لكل event', 'A user can choose a "daily digest" instead of one email per event'),
+          t('خزّن الـ notifications المؤجلة، وجمّعها في إيميل واحد الساعة 9 الصبح بتوقيت الـ user', 'Store deferred notifications and bundle them into one email at 9am in the user\'s timezone'),
+        ],
+        hints: [t('BullMQ repeatable job أو delayed job لكل user مع jobId فيه التاريخ', 'A BullMQ repeatable job or a per-user delayed job with the date in its jobId')],
+        solution: {
+          lang: 'typescript',
+          code: `// in FanoutProcessor, email branch
+if (user.emailMode === 'digest' && policy.category !== 'critical') {
+  await this.pending.insert({ userId: user.id, title: msg.title, body: msg.text });
+  const runAt = user.nextLocal(9, 0);                     // Date of next 9:00 in user tz
+  await this.email.add('digest', { userId: user.id }, {
+    jobId: \`digest:\${user.id}:\${runAt.toISOString().slice(0, 10)}\`,
+    delay: runAt.getTime() - Date.now(),
+  });
+}
+
+// EmailProcessor
+if (job.name === 'digest') {
+  const items = await this.pending.takeAll(job.data.userId);   // DELETE ... RETURNING
+  if (items.length) await this.mailer.send(digestTemplate(items));
+}`,
+        },
+        explanation: t('الـ jobId فيه اليوم، فأي عدد events في نفس اليوم بيعمل job digest واحدة بس.', 'The jobId includes the day, so any number of events that day yields a single digest job.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('صمم notification system بيدعم email و SMS و push و in-app.', 'Design a notification system supporting email, SMS, push and in-app.'),
+        a: t('Domain events بتتكتب في outbox في نفس الـ transaction؛ relay بينقلها لـ fanout queue؛ الـ fanout بيطبّق policy + preferences + quiet hours + locale templates ويحط job لكل channel بـ jobId deterministic؛ queue لكل channel بـ limiter و retries و UnrecoverableError للأخطاء الدائمة؛ in-app في Postgres مع WebSocket rooms؛ metrics و DLQ و Bull Board.', 'Domain events go into an outbox in the same transaction; a relay moves them to a fan-out queue; fan-out applies policy + preferences + quiet hours + locale templates and enqueues one job per channel with a deterministic jobId; one queue per channel with a limiter, retries and UnrecoverableError for permanent failures; in-app stored in Postgres with WebSocket rooms; metrics, DLQ and Bull Board.'),
+        level: 'advanced',
+        kind: 'scenario',
+        followUps: [t('إزاي تضمن exactly-once؟', 'How would you guarantee exactly-once?')],
+      },
+      {
+        q: t('At-least-once delivery معناها إيه للـ consumer؟', 'What does at-least-once delivery imply for the consumer?'),
+        a: t('إن نفس الرسالة ممكن توصل أكتر من مرة، فالـ consumer لازم يبقى idempotent: dedup بـ jobId/event id، أو عمليات طبيعتها idempotent زي upsert و conditional update.', 'The same message may arrive more than once, so the consumer must be idempotent: dedup via jobId/event id, or naturally idempotent operations like upserts and conditional updates.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+    ],
+    related: ['nestjs-queues-reliability', 'nestjs-realtime-gateways', 'nestjs-project-chat', 'nestjs-project-ecommerce', 'caching-messaging'],
+    realWorld: [
+      t('تطبيقات التوصيل والبنوك بتفصل الـ transactional عن الـ marketing قانونياً — الـ OTP لازم يوصل حتى لو الـ user قافل كل الإعلانات.', 'Delivery and banking apps legally separate transactional from marketing — an OTP must arrive even if the user disabled all promotions.'),
+      t('خدمات زي Novu و Knock مبنية على نفس فكرة fan-out + per-channel workers + preferences.', 'Services like Novu and Knock are built on the same idea of fan-out + per-channel workers + preferences.'),
+    ],
+  },
 ];
 
 export default lessons;

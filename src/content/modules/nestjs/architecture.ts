@@ -567,6 +567,245 @@ describe('Email', () => {
       t('`@nestjs/cqrs` منتشر في الأنظمة اللي فيها event sourcing.', '`@nestjs/cqrs` is common in event-sourced systems.'),
     ],
   },
+  // ───────────────────────────────────────────────────────────── 3. Cross-cutting
+  {
+    id: 'nestjs-architecture-cross-cutting',
+    title: t('الـ Cross-Cutting Concerns: الأخطاء والـ Logging والأمان والأداء', 'Cross-Cutting Concerns: Errors, Logging, Security and Performance'),
+    summary: t(
+      'استراتيجية موحدة للأخطاء (domain errors → HTTP)، logging منظم بـ correlation IDs، checklist أمان لـ Nest، وأهم تحسينات الأداء.',
+      'A unified error strategy (domain errors → HTTP), structured logging with correlation IDs, a Nest security checklist, and the most important performance improvements.',
+    ),
+    difficulty: 'advanced',
+    minutes: 23,
+    group: G,
+    prerequisites: ['nestjs-architecture-structure', 'nestjs-advanced-logging-swagger'],
+    objectives: [
+      t('تصمم error-handling strategy بـ error codes ثابتة و filter واحد', 'Design an error-handling strategy with stable error codes and one filter'),
+      t('تبني logging strategy: levels، structured fields، correlation ID، redaction', 'Build a logging strategy: levels, structured fields, correlation ID, redaction'),
+      t('تطبّق security checklist لـ Nest API', 'Apply a security checklist to a Nest API'),
+      t('تعرف أهم مصادر البطء وإزاي تعالجها', 'Know the main sources of slowness and how to fix them'),
+    ],
+    sections: [
+      sec('errors', t('استراتيجية الأخطاء', 'Error-handling strategy'), [
+        p(
+          "الهدف: كل error يوصل للعميل بشكل **موحد**، بـ **code ثابت** يقدر الـ frontend يعتمد عليه، من غير تسريب تفاصيل داخلية — وفي نفس الوقت الـ logs فيها كل التفاصيل. الـ domain layer ماتعرفش HTTP، فبترمي domain errors، و filter واحد بيترجمها.",
+          "Goal: every error reaches the client in a **uniform** shape with a **stable code** the frontend can rely on, without leaking internals — while logs contain full details. The domain layer does not know HTTP, so it throws domain errors and a single filter translates them.",
+        ),
+        code('typescript', `
+          // common/errors/app-error.ts
+          export abstract class AppError extends Error {
+            abstract readonly code: string;     // stable, documented: ORDER_NOT_FOUND
+            abstract readonly status: number;   // HTTP mapping lives with the error type
+            constructor(message: string, readonly details?: Record<string, unknown>) { super(message); }
+          }
+          export class NotFoundError extends AppError { code = 'NOT_FOUND'; status = 404; }
+          export class BusinessRuleError extends AppError { status = 422; constructor(readonly code: string, msg: string) { super(msg); } }
+
+          // common/filters/all-exceptions.filter.ts
+          @Catch()
+          export class AllExceptionsFilter implements ExceptionFilter {
+            constructor(private readonly logger: PinoLogger) {}
+
+            catch(exception: unknown, host: ArgumentsHost) {
+              const ctx = host.switchToHttp();
+              const req = ctx.getRequest<Request>();
+              const res = ctx.getResponse<Response>();
+
+              let status = 500, code = 'INTERNAL_ERROR', message = 'Something went wrong', details: unknown;
+              if (exception instanceof AppError) {
+                ({ status, code, message, details } = exception);
+              } else if (exception instanceof HttpException) {
+                status = exception.getStatus();
+                const body = exception.getResponse() as any;
+                code = body?.code ?? HttpStatus[status];
+                message = Array.isArray(body?.message) ? 'Validation failed' : body?.message ?? exception.message;
+                details = Array.isArray(body?.message) ? body.message : undefined;
+              }
+
+              if (status >= 500) this.logger.error({ err: exception, path: req.url }, 'unhandled error');
+              else this.logger.warn({ code, path: req.url }, message);
+
+              res.status(status).json({ error: { code, message, details, requestId: req.id } });
+            }
+          }
+        `, {
+          notes: [
+            [3, 'الـ code عقد مع الـ frontend؛ الـ message ممكن تتغير أو تتترجم.', 'The code is a contract with the frontend; the message may change or be translated.'],
+            [21, 'الـ 500 ملهاش تفاصيل للعميل — الـ stack في الـ logs بس.', '500s carry no details to the client — the stack goes to logs only.'],
+            [32, '`requestId` بيخلي الـ support يلاقي الـ log بالظبط من screenshot العميل.', '`requestId` lets support find the exact log from a customer screenshot.'],
+          ],
+          output: `HTTP/1.1 422
+{"error":{"code":"ORDER_ALREADY_SHIPPED","message":"A shipped order cannot be cancelled","requestId":"c0a8..."}}`,
+        }),
+        table(
+          [t('نوع الخطأ', 'Error kind'), t('Status', 'Status'), t('Log level', 'Log level'), t('مثال', 'Example')],
+          [t('Validation', 'Validation'), '400', 'warn/info', t('email غلط', 'bad email')],
+          [t('Authentication', 'Authentication'), '401', 'warn', t('token منتهي', 'expired token')],
+          [t('Authorization', 'Authorization'), '403', 'warn', t('مش admin', 'not admin')],
+          [t('Not found', 'Not found'), '404', 'info', t('order مش موجود', 'missing order')],
+          [t('Conflict / business rule', 'Conflict / business rule'), '409 / 422', 'info', t('email مكرر، أوردر اتشحن', 'duplicate email, shipped order')],
+          [t('Upstream failure', 'Upstream failure'), '502 / 503 / 504', 'error', t('payment gateway واقع', 'payment gateway down')],
+          [t('Bug', 'Bug'), '500', 'error + alert', 'TypeError'],
+        ),
+        version("Nest 11 بيدعم `IntrinsicException`: exceptions مابتتسجلش أوتوماتيك في الـ logs من الـ framework — مفيد للأخطاء المتوقعة.", "Nest 11 adds `IntrinsicException`: exceptions the framework does not auto-log — useful for expected errors."),
+      ]),
+      sec('logging', t('استراتيجية الـ Logging', 'Logging strategy'), [
+        ul(
+          ["**Structured JSON** (pino عبر `nestjs-pino`) — الـ logs بتتقري بالـ machines (Loki، ELK، Datadog).", "**Structured JSON** (pino via `nestjs-pino`) — logs are read by machines (Loki, ELK, Datadog)."],
+          ["**Correlation ID** في كل سطر: من `x-request-id` أو بيتولّد، وبيتنقل للـ jobs والـ messages.", "**Correlation ID** on every line: from `x-request-id` or generated, propagated into jobs and messages."],
+          ["**Levels بمعنى**: `error` = حد لازم يتحرك، `warn` = غريب بس متعامل معاه، `info` = أحداث business، `debug` مقفول في production.", "**Meaningful levels**: `error` = someone must act, `warn` = odd but handled, `info` = business events, `debug` off in production."],
+          ["**Redaction**: `authorization`، `cookie`، `password`، أرقام الكروت — مايتسجلوش أبداً.", "**Redaction**: `authorization`, `cookie`, `password`, card numbers — never logged."],
+          ["**مفيش `console.log`** في الكود؛ inject الـ logger عشان الـ context والـ format.", "**No `console.log`** in code; inject the logger for context and format."],
+        ),
+        code('typescript', `
+          LoggerModule.forRootAsync({
+            inject: [ConfigService],
+            useFactory: (cfg: ConfigService) => ({
+              pinoHttp: {
+                level: cfg.get('LOG_LEVEL', 'info'),
+                genReqId: (req, res) => {
+                  const id = (req.headers['x-request-id'] as string) ?? randomUUID();
+                  res.setHeader('x-request-id', id);
+                  return id;
+                },
+                redact: ['req.headers.authorization', 'req.headers.cookie', '*.password', '*.cardNumber'],
+                customProps: (req: any) => ({ userId: req.user?.id }),
+                transport: cfg.get('NODE_ENV') === 'development' ? { target: 'pino-pretty' } : undefined,
+              },
+            }),
+          })
+        `, {
+          notes: [
+            [6, 'بنرجّع الـ ID في الـ response header عشان العميل والـ gateway يشوفوه.', 'We echo the ID in the response header so clients and gateways can see it.'],
+            [11, '`redact` بيشتغل على مستوى pino قبل الكتابة — أأمن من إنك تفتكر تشيلها يدوي.', '`redact` works inside pino before writing — safer than remembering to strip manually.'],
+            [13, '`pino-pretty` في الـ development بس؛ في production JSON خام (أسرع).', '`pino-pretty` only in development; raw JSON in production (faster).'],
+          ],
+        }),
+      ]),
+      sec('security', t('Security Checklist', 'Security checklist'), [
+        table(
+          [t('التهديد', 'Threat'), t('الحماية في Nest', 'Nest defence')],
+          [t('Mass assignment', 'Mass assignment'), t('`ValidationPipe({ whitelist: true, forbidNonWhitelisted: true })`', '`ValidationPipe({ whitelist: true, forbidNonWhitelisted: true })`')],
+          [t('Route من غير auth', 'Unprotected route'), t('JwtAuthGuard كـ `APP_GUARD` + `@Public()` decorator للاستثناءات (deny by default)', 'JwtAuthGuard as `APP_GUARD` + a `@Public()` decorator for exceptions (deny by default)')],
+          ['IDOR', t('فحص الملكية في الـ service: `WHERE id = :id AND owner_id = :userId`', 'Ownership check in the service: `WHERE id = :id AND owner_id = :userId`')],
+          ['Brute force / DoS', t('`@nestjs/throttler` + Redis storage، body size limit', '`@nestjs/throttler` + Redis storage, body size limit')],
+          [t('Headers', 'Headers'), t('`helmet()`، CORS بـ allowlist مش `*` مع credentials', '`helmet()`, CORS allowlist rather than `*` with credentials')],
+          ['SQL injection', t('parameters دايماً؛ ممنوع string concatenation في `query()`', 'Always parameters; no string concatenation in `query()`')],
+          [t('تسريب بيانات', 'Data leakage'), t('response DTOs + `ClassSerializerInterceptor`؛ مفيش entity مباشرة', 'Response DTOs + `ClassSerializerInterceptor`; never return entities directly')],
+          [t('Secrets', 'Secrets'), t('env vars متحققة بـ schema، secret manager في production، مفيش `.env` في Git', 'Schema-validated env vars, a secret manager in production, no `.env` in Git')],
+          [t('Dependencies', 'Dependencies'), t('`npm audit` / Dependabot / Renovate في الـ CI', '`npm audit` / Dependabot / Renovate in CI')],
+        ),
+        code('typescript', `
+          // deny-by-default: every route requires auth unless marked @Public()
+          export const IS_PUBLIC = 'isPublic';
+          export const Public = () => SetMetadata(IS_PUBLIC, true);
+
+          @Injectable()
+          export class JwtAuthGuard extends AuthGuard('jwt') {
+            constructor(private readonly reflector: Reflector) { super(); }
+            canActivate(ctx: ExecutionContext) {
+              const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, [ctx.getHandler(), ctx.getClass()]);
+              return isPublic ? true : super.canActivate(ctx);
+            }
+          }
+          // app.module.ts: providers: [{ provide: APP_GUARD, useClass: JwtAuthGuard }]
+        `, {
+          notes: [[13, 'الـ developer اللي بيضيف route جديد لازم **يقرر صراحة** إنه public — النسيان آمن.', 'A developer adding a route must **explicitly decide** it is public — forgetting is safe.']],
+        }),
+      ]),
+      sec('performance', t('الأداء', 'Performance'), [
+        ol(
+          ["**قيس الأول**: p95 latency لكل route، و slow query log، و `clinic doctor` / `--cpu-prof`.", "**Measure first**: p95 latency per route, slow query log, and `clinic doctor` / `--cpu-prof`."],
+          ["**الـ DB غالباً هي السبب**: N+1 queries، indexes ناقصة، `SELECT *` على جداول كبيرة، pagination بـ OFFSET كبير (استخدم keyset/cursor).", "**The DB is usually the culprit**: N+1 queries, missing indexes, `SELECT *` on large tables, large-OFFSET pagination (use keyset/cursor)."],
+          ["**ماتبلوكش الـ event loop**: bcrypt sync، JSON ضخم، image processing → async APIs أو worker threads أو queue.", "**Do not block the event loop**: sync bcrypt, huge JSON, image processing → async APIs, worker threads or a queue."],
+          ["**Caching**: cache-manager + Redis للـ reads الساخنة، مع invalidation واضح.", "**Caching**: cache-manager + Redis for hot reads, with clear invalidation."],
+          ["**REQUEST scope بحذر**: بيعمل instance جديدة من الـ chain كله لكل request.", "**REQUEST scope sparingly**: it creates new instances of the whole chain per request."],
+          ["**Fastify adapter** لو الـ throughput حرج (`@nestjs/platform-fastify`)، و compression على الـ reverse proxy مش في Node.", "**Fastify adapter** when throughput is critical (`@nestjs/platform-fastify`), and compression at the reverse proxy rather than in Node."],
+        ),
+        mistake(
+          "إنك تعمل `await` جوه loop لـ requests مستقلة (`for (const id of ids) await fetch(id)`) — بيخلي الـ latency مجموع الكل. استخدم `Promise.all` (مع حد للتوازي زي `p-limit`).",
+          "Awaiting inside a loop for independent requests (`for (const id of ids) await fetch(id)`) — latency becomes the sum of all. Use `Promise.all` (with a concurrency cap like `p-limit`).",
+        ),
+        best(
+          "خلي الـ cross-cutting concerns في enhancers (filters، interceptors، guards) مسجلة globally، والـ business code نضيف منها — ده بالظبط الهدف من الـ request pipeline في Nest.",
+          "Keep cross-cutting concerns in globally registered enhancers (filters, interceptors, guards), and keep business code free of them — that is exactly the point of Nest's request pipeline.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('ليه الـ error response يحتوي `code` ثابت مع الـ message؟', 'Why include a stable `code` alongside the message in error responses?'),
+        options: [t('للزينة', 'Decoration'), t('الـ frontend يعتمد عليه والـ message ممكن تتغير/تتترجم', 'The frontend can rely on it while messages change/translate'), t('للـ SEO', 'SEO'), t('Nest بيطلبه', 'Nest requires it')],
+        answer: 1,
+        explanation: t('الـ code عقد، الـ message للبشر.', 'The code is a contract; the message is for humans.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('أحسن طريقة تمنع route جديد يتنسي من غير auth؟', 'Best way to prevent a new route from shipping without auth?'),
+        options: [t('code review بس', 'Code review only'), t('global guard + `@Public()` للاستثناءات', 'A global guard + `@Public()` for exceptions'), t('Nginx', 'Nginx'), t('Swagger', 'Swagger')],
+        answer: 1,
+        explanation: t('deny by default.', 'Deny by default.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('أنهي سبب بطء الأكثر شيوعاً في APIs؟', 'Most common cause of slowness in APIs?'),
+        options: [t('Nest نفسه', 'Nest itself'), t('الـ DB queries (N+1، indexes)', 'DB queries (N+1, indexes)'), t('TypeScript', 'TypeScript'), t('الـ decorators', 'Decorators')],
+        answer: 1,
+        explanation: t('الـ overhead بتاع الـ framework صغير جداً مقارنة بالـ I/O.', 'Framework overhead is tiny compared with I/O.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Timeout Interceptor عام', 'A global timeout interceptor'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('أي request ياخد أكتر من 5 ثواني يرجع 504 بـ code `REQUEST_TIMEOUT`', 'Any request over 5 seconds returns 504 with code `REQUEST_TIMEOUT`'),
+          t('route تقدر تغيّر المدة بـ `@Timeout(30000)`', 'A route can override the duration with `@Timeout(30000)`'),
+        ],
+        solution: {
+          lang: 'typescript',
+          code: `export const Timeout = (ms: number) => SetMetadata('timeout', ms);
+
+@Injectable()
+export class TimeoutInterceptor implements NestInterceptor {
+  constructor(private readonly reflector: Reflector) {}
+  intercept(ctx: ExecutionContext, next: CallHandler) {
+    const ms = this.reflector.getAllAndOverride<number>('timeout', [ctx.getHandler(), ctx.getClass()]) ?? 5000;
+    return next.handle().pipe(
+      timeout(ms),
+      catchError((err) => throwError(() =>
+        err instanceof TimeoutError
+          ? new GatewayTimeoutException({ code: 'REQUEST_TIMEOUT', message: \`Exceeded \${ms}ms\` })
+          : err)),
+    );
+  }
+}
+// providers: [{ provide: APP_INTERCEPTOR, useClass: TimeoutInterceptor }]`,
+        },
+        explanation: t('الـ interceptor بيلف الـ Observable بتاع الـ handler؛ الـ metadata بتسمح بـ override لكل route.', 'The interceptor wraps the handler Observable; metadata allows a per-route override.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('اوصف error-handling strategy لـ Nest API في production.', 'Describe an error-handling strategy for a production Nest API.'),
+        a: t('Domain/application بترمي errors typed (AppError بـ code و status)، مفيش HttpException جوه الـ domain. Global `AllExceptionsFilter` بيحوّل أي حاجة لشكل موحد `{ error: { code, message, details, requestId } }`، بيخفي تفاصيل الـ 500، وبيعمل log بالـ level المناسب (4xx warn، 5xx error + alert). الـ validation errors بتتجمع في `details`. الـ codes متوثقة في Swagger.', 'Domain/application throw typed errors (AppError with code and status); no HttpException inside the domain. A global `AllExceptionsFilter` maps everything to a uniform `{ error: { code, message, details, requestId } }`, hides 500 details, and logs at the right level (4xx warn, 5xx error + alert). Validation errors are collected in `details`. Codes are documented in Swagger.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+      {
+        q: t('API بطيء فجأة بعد release. خطواتك؟', 'An API suddenly got slow after a release. Your steps?'),
+        a: t('أشوف الـ dashboards: أنهي routes و p95 من إمتى. أقارن بالـ release diff. أفحص slow query log و `EXPLAIN` للـ queries الجديدة (index ناقص، N+1 من relation جديدة). أشوف event loop lag (لو عالي = CPU blocking). لو محتاج، rollback الأول وبعدين التحقيق.', 'Check dashboards: which routes, p95, since when. Compare with the release diff. Inspect the slow query log and `EXPLAIN` new queries (missing index, N+1 from a new relation). Check event loop lag (high = CPU blocking). If needed, roll back first, investigate after.'),
+        level: 'advanced',
+        kind: 'debugging',
+      },
+    ],
+    related: ['nestjs-architecture-structure', 'nestjs-advanced-logging-swagger', 'nestjs-deploy-observability', 'security'],
+    realWorld: [
+      t('الـ `requestId` في رسائل الخطأ بيقلل وقت حل تذاكر الـ support جداً.', '`requestId` in error messages drastically cuts support ticket resolution time.'),
+      t('deny-by-default guards ممارسة قياسية في APIs البنوك.', 'Deny-by-default guards are standard practice in banking APIs.'),
+    ],
+  },
 ];
 
 export default lessons;

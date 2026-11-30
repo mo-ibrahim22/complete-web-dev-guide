@@ -620,5 +620,321 @@ class AuditObserver
   ],
 };
 
-const lessons: Lesson[] = [containerAdvanced, eventsObservers];
+const queuesJobs: Lesson = {
+  id: 'laravel-queues-jobs',
+  title: t("الـ Queues والـ Jobs والـ Workers والـ Scheduling", "Queues, Jobs, Workers and Scheduling"),
+  summary: t("نقل الشغل التقيل للخلفية: jobs، drivers، workers، retries و backoff، الـ failed jobs، الـ chains والـ batches، الـ unique jobs، Horizon، والـ task scheduler.", "Moving heavy work to the background: jobs, drivers, workers, retries and backoff, failed jobs, chains and batches, unique jobs, Horizon and the task scheduler."),
+  difficulty: 'advanced',
+  minutes: 25,
+  group: G,
+  prerequisites: ['laravel-events-observers'],
+  objectives: [
+    t("تكتب jobs صح (idempotent، صغيرة الـ payload) وتعمل dispatch بـ options", "Write correct jobs (idempotent, small payloads) and dispatch them with options"),
+    t("تشغل workers وتظبط `tries`, `backoff`, `timeout`, `retry_after`", "Run workers and tune `tries`, `backoff`, `timeout`, `retry_after`"),
+    t("تتعامل مع الـ failed jobs وتستخدم الـ chains والـ batches", "Handle failed jobs and use chains and batches"),
+    t("تستخدم الـ job middleware والـ unique jobs و Horizon", "Use job middleware, unique jobs and Horizon"),
+    t("تجدول tasks بـ `Schedule` في `routes/console.php`", "Schedule tasks with `Schedule` in `routes/console.php`"),
+  ],
+  sections: [
+    sec('why', t("ليه queues؟", "Why queues?"), [
+      p("الـ HTTP request لازم يرد بسرعة (أقل من 200-300ms). إرسال إيميل، توليد PDF، resize لصور، أو كول لـ API بطيء ممكن ياخدوا ثواني. الحل: الـ request يحط **job** في **queue** (Redis/database/SQS) ويرد فوراً، و **worker** process منفصل بيسحب الـ jobs وينفذها. زي المطعم: الكاشير بياخد الأوردر ويديك رقم، والمطبخ بيجهز على راحته.",
+        "An HTTP request must respond quickly (under 200–300ms). Sending email, generating PDFs, resizing images or calling a slow API can take seconds. The fix: the request pushes a **job** onto a **queue** (Redis/database/SQS) and responds at once, while a separate **worker** process pulls and runs jobs. Like a restaurant: the cashier takes the order and gives you a number, and the kitchen cooks at its own pace."),
+      diagram(`
+        flowchart LR
+          U["HTTP request"] --> A["Controller dispatches job"]
+          A -->|push JSON payload| Q[("Redis queue: default, mail, media")]
+          A --> R["202 Accepted fast"]
+          Q --> W1["worker 1"]
+          Q --> W2["worker 2"]
+          W1 -->|fail after tries| F[("failed_jobs")]
+      `, t("الـ Producer → Queue → Workers", "Producer → Queue → Workers")),
+      table(
+        ['Driver', t("مميزات", "Pros"), t("عيوب", "Cons")],
+        ['sync', t("للـ local/tests، بينفذ فوراً", "Local/tests, runs immediately"), t("مش queue فعلاً", "Not actually queued")],
+        ['database', t("مفيش infrastructure إضافية (الـ default في Laravel 11+)", "No extra infrastructure (the default in Laravel 11+)"), t("بيضغط على الـ DB في الـ volume العالي", "Loads the DB at high volume")],
+        ['redis', t("سريع جداً، Horizon، الأشهر في production", "Very fast, Horizon, most common in production"), t("محتاج Redis مظبوط persistence", "Needs Redis with proper persistence")],
+        ['sqs', t("managed، scale لا نهائي", "Managed, effectively infinite scale"), t("حدود على الـ delay والـ payload", "Limits on delay and payload")],
+      ),
+    ]),
+    sec('jobs', t("كتابة Job صح", "Writing a job properly"), [
+      code('php', `
+        <?php
+        // php artisan make:job GenerateInvoicePdf
+        namespace App\\Jobs;
+
+        use Illuminate\\Contracts\\Queue\\ShouldQueue;
+        use Illuminate\\Foundation\\Queue\\Queueable;
+
+        class GenerateInvoicePdf implements ShouldQueue
+        {
+            use Queueable;
+
+            public int $tries = 5;
+            public int $timeout = 120;           // seconds before the worker kills it
+            public int $maxExceptions = 3;
+
+            public function __construct(public Invoice $invoice) {}
+
+            public function backoff(): array
+            {
+                return [10, 30, 120, 600];       // exponential-ish
+            }
+
+            public function handle(PdfRenderer $pdf): void
+            {
+                if ($this->invoice->pdf_path) {
+                    return;                      // idempotent: already done
+                }
+
+                $path = $pdf->render('invoices.show', ['invoice' => $this->invoice])
+                    ->storeOn('private', "invoices/{$this->invoice->number}.pdf");
+
+                $this->invoice->update(['pdf_path' => $path]);
+            }
+
+            public function failed(?\\Throwable $e): void
+            {
+                $this->invoice->update(['pdf_status' => 'failed']);
+                // alert the team / notify the customer
+            }
+        }
+      `, {
+        notes: [
+          [10, "Laravel 11+: الـ trait الموحد `Queueable` بيجمع `Dispatchable, InteractsWithQueue, Queueable, SerializesModels`.", "Laravel 11+: the unified `Queueable` trait bundles `Dispatchable, InteractsWithQueue, Queueable, SerializesModels`."],
+          [16, "الـ model بيتخزن كـ id بس في الـ payload ويتعمله reload — الـ payload صغير والبيانات fresh.", "The model is serialised as an id and reloaded — small payload and fresh data."],
+          [23, "الـ dependencies بتتحقن في `handle()` مش في الـ constructor (الـ constructor بيتعمله serialize).", "Dependencies are injected into `handle()`, not the constructor (the constructor's state is serialised)."],
+          [25, "**Idempotency**: الـ job ممكن يتنفذ أكتر من مرة (retry، worker مات). لازم يبقى آمن.", "**Idempotency**: a job may run more than once (retries, a dead worker). It must be safe to repeat."],
+        ],
+      }),
+      code('php', `
+        <?php
+        GenerateInvoicePdf::dispatch($invoice);                              // default queue
+        GenerateInvoicePdf::dispatch($invoice)->onQueue('pdf')->delay(now()->addMinutes(2));
+        GenerateInvoicePdf::dispatchIf($invoice->isPaid(), $invoice);
+        GenerateInvoicePdf::dispatchSync($invoice);                          // run now, no queue
+        GenerateInvoicePdf::dispatch($invoice)->afterResponse();             // after sending the HTTP response (FPM)
+        dispatch(fn () => Cache::forget('stats'))->afterCommit();            // queued closure
+      `, {
+        notes: [[6, "`afterResponse` لحاجات صغيرة (أقل من ثانية) من غير worker — بس بتحجز الـ PHP-FPM process.", "`afterResponse` suits tiny tasks (under a second) without a worker — but it holds the PHP-FPM process."]],
+      }),
+      mistake("تبعت array كبيرة أو collection فيها آلاف الـ models للـ job. الـ payload بيكبر في Redis ويبقى stale. ابعت ids أو model واحد، والـ job يجيب اللي محتاجه.",
+        "Passing large arrays or collections with thousands of models into a job. The payload balloons in Redis and goes stale. Pass ids or a single model and let the job load what it needs."),
+    ]),
+    sec('workers', t("الـ Workers والـ retries والـ failed jobs", "Workers, retries and failed jobs"), [
+      code('bash', `
+        php artisan queue:work redis --queue=high,default,low --tries=3 --timeout=90 --sleep=3 --max-jobs=1000 --max-time=3600
+        php artisan queue:restart          # graceful restart after deploy (workers keep old code in memory!)
+        php artisan queue:failed           # list failed jobs
+        php artisan queue:retry all        # or a specific uuid
+        php artisan queue:prune-failed --hours=168
+      `, {
+        notes: [
+          [1, "الترتيب في `--queue` أولوية: `high` بيتفضى الأول.", "Order in `--queue` is priority: `high` drains first."],
+          [1, "`--max-jobs`/`--max-time` بيخلوا الـ worker يعيد تشغيل نفسه دورياً ضد الـ memory leaks.", "`--max-jobs`/`--max-time` make the worker restart periodically to contain memory leaks."],
+          [2, "الـ worker long-running: بعد أي deploy لازم `queue:restart` وإلا هيفضل شغال بالكود القديم.", "Workers are long-running: after any deploy run `queue:restart` or they keep running old code."],
+        ],
+      }),
+      warn("`timeout` للـ job لازم يكون **أقل** من `retry_after` في `config/queue.php` بكام ثانية. لو العكس، الـ queue هتفتكر الـ job مات وتديه لـ worker تاني وهو لسه شغال — نفس الـ job هيتنفذ مرتين في نفس الوقت.",
+        "A job's `timeout` must be several seconds **shorter** than `retry_after` in `config/queue.php`. Otherwise the queue assumes the job died and hands it to another worker while it is still running — the same job runs twice concurrently."),
+      code('ini', `
+        ; /etc/supervisor/conf.d/laravel-worker.conf
+        [program:laravel-worker]
+        process_name=%(program_name)s_%(process_num)02d
+        command=php /var/www/app/artisan queue:work redis --sleep=3 --tries=3 --max-time=3600
+        autostart=true
+        autorestart=true
+        stopasgroup=true
+        killasgroup=true
+        user=www-data
+        numprocs=4
+        redirect_stderr=true
+        stdout_logfile=/var/www/app/storage/logs/worker.log
+        stopwaitsecs=3600
+      `, {
+        notes: [
+          [9, "4 workers بالتوازي. Supervisor بيرجعهم لو ماتوا.", "Four parallel workers; Supervisor revives them if they die."],
+          [13, "`stopwaitsecs` أكبر من أطول job عشان الـ shutdown يبقى graceful.", "`stopwaitsecs` exceeds the longest job so shutdown is graceful."],
+        ],
+      }),
+    ]),
+    sec('chains-batches', t("الـ Chains والـ Batches والـ Job middleware", "Chains, batches and job middleware"), [
+      code('php', `
+        <?php
+        use Illuminate\\Support\\Facades\\Bus;
+        use Illuminate\\Bus\\Batch;
+
+        // Chain: sequential; if one fails, the rest do not run
+        Bus::chain([
+            new ProcessUpload($upload),
+            new GenerateThumbnails($upload),
+            new NotifyUploader($upload),
+        ])->catch(fn (\\Throwable $e) => $upload->markFailed())->onQueue('media')->dispatch();
+
+        // Batch: parallel with progress tracking (needs job_batches table)
+        $batch = Bus::batch(
+            $customers->map(fn ($c) => new SendNewsletter($c->id, $campaign->id))
+        )->then(fn (Batch $b) => $campaign->markSent())
+         ->catch(fn (Batch $b, \\Throwable $e) => Log::warning('newsletter partial failure', ['batch' => $b->id]))
+         ->finally(fn (Batch $b) => Cache::forget("campaign:{$campaign->id}:sending"))
+         ->allowFailures()
+         ->name("Newsletter #{$campaign->id}")
+         ->dispatch();
+
+        Bus::findBatch($batch->id)->progress();   // 0..100 for a progress bar
+      `, {
+        notes: [
+          [6, "الـ chain مناسب لخطوات معتمدة على بعض.", "A chain suits interdependent steps."],
+          [14, "الـ batch لشغل مستقل بالتوازي، والـ jobs لازم تستخدم `Batchable` trait.", "A batch runs independent work in parallel; its jobs must use the `Batchable` trait."],
+          [18, "`allowFailures` بيكمل الـ batch حتى لو jobs فشلت.", "`allowFailures` keeps the batch going despite failed jobs."],
+        ],
+      }),
+      code('php', `
+        <?php
+        use Illuminate\\Contracts\\Queue\\ShouldBeUnique;
+        use Illuminate\\Queue\\Middleware\\{RateLimited, WithoutOverlapping, ThrottlesExceptions};
+
+        class SyncStoreInventory implements ShouldQueue, ShouldBeUnique
+        {
+            use Queueable;
+
+            public int $uniqueFor = 600;
+            public function __construct(public int $storeId) {}
+            public function uniqueId(): string { return (string) $this->storeId; }
+
+            public function middleware(): array
+            {
+                return [
+                    new WithoutOverlapping($this->storeId),        // never two syncs of one store at once
+                    new RateLimited('erp-api'),                     // RateLimiter::for('erp-api', ...)
+                    (new ThrottlesExceptions(5, 10 * 60))->backoff(5), // circuit-breaker-ish for a flaky API
+                ];
+            }
+
+            public function handle(ErpClient $erp): void { /* ... */ }
+        }
+      `, {
+        notes: [
+          [5, "`ShouldBeUnique`: لو فيه job بنفس الـ uniqueId في الـ queue، الجديد مش هيتضاف.", "`ShouldBeUnique`: if a job with the same uniqueId is queued, the new one is not added."],
+          [18, "بعد 5 exceptions يوقف المحاولات 10 دقايق — بيحمي الـ API الخارجي.", "After 5 exceptions it pauses attempts for 10 minutes — protecting the external API."],
+        ],
+      }),
+      tip("**Horizon** (`composer require laravel/horizon`) بيديك dashboard لـ Redis queues: throughput، الـ wait time، الـ failed jobs، و auto-balancing للـ workers بين الـ queues. في production مع Redis استخدمه بدل Supervisor لكل queue لوحدها (Horizon نفسه بيشتغل تحت Supervisor).",
+        "**Horizon** (`composer require laravel/horizon`) gives a dashboard for Redis queues: throughput, wait times, failed jobs and auto-balancing workers across queues. In production with Redis, use it instead of per-queue Supervisor programs (Horizon itself runs under Supervisor)."),
+    ]),
+    sec('scheduling', t("الـ Task scheduling", "Task scheduling"), [
+      p("بدل ما تكتب 20 سطر cron على السيرفر، بتكتب الجدول في الكود (version controlled) وسطر cron واحد بيشغل `schedule:run` كل دقيقة.",
+        "Instead of writing 20 cron lines on the server, you define the schedule in code (version controlled) and a single cron line runs `schedule:run` every minute."),
+      code('php', `
+        <?php
+        // routes/console.php (Laravel 11+)
+        use Illuminate\\Support\\Facades\\Schedule;
+
+        Schedule::command('orders:cancel-unpaid')->everyFiveMinutes()->withoutOverlapping();
+        Schedule::command('reports:daily')->dailyAt('02:00')->timezone('Africa/Cairo')->onOneServer();
+        Schedule::job(new PruneStaleCarts)->hourly();
+        Schedule::command('sanctum:prune-expired --hours=24')->daily();
+        Schedule::command('backup:run')->daily()->at('03:30')
+            ->onFailure(fn () => Notification::route('slack', config('services.slack.ops'))->notify(new BackupFailed))
+            ->pingOnSuccess(config('services.healthchecks.backup'));
+      `, {
+        notes: [
+          [5, "`withoutOverlapping` بيمنع تشغيل نسخة جديدة لو القديمة لسه شغالة.", "`withoutOverlapping` prevents a new run while the previous one is still going."],
+          [6, "`onOneServer` مع أكتر من server: يشتغل على واحد بس (محتاج cache مشترك زي Redis).", "`onOneServer` with several servers: run on just one (needs a shared cache like Redis)."],
+          [10, "ping لخدمة heartbeat — لو الـ backup ما اشتغلش خالص هتعرف.", "Ping a heartbeat service — you will know if the backup never ran at all."],
+        ],
+      }),
+      code('bash', `
+        # crontab -e   (server)
+        * * * * * cd /var/www/app && php artisan schedule:run >> /dev/null 2>&1
+
+        # local development
+        php artisan schedule:work
+        php artisan schedule:list
+      `),
+      version("Laravel 11+: الـ `app/Console/Kernel.php` اتشال؛ الـ schedule بيتكتب في `routes/console.php` أو بـ `->withSchedule()` في `bootstrap/app.php`.",
+        "Laravel 11+: `app/Console/Kernel.php` was removed; schedules live in `routes/console.php` or `->withSchedule()` in `bootstrap/app.php`."),
+      best("كل scheduled task تقيلة خليها تعمل dispatch لـ job بدل ما تشتغل جوه الـ scheduler process. كده الـ scheduler يفضل سريع، والشغل ياخد retries والـ monitoring بتاع الـ queue.",
+        "Make every heavy scheduled task dispatch a job instead of running inside the scheduler process. The scheduler stays fast and the work gains the queue's retries and monitoring."),
+    ]),
+  ],
+  quiz: [
+    { q: t("الـ job timeout = 120 و `retry_after` = 90. إيه المشكلة؟", "Job timeout = 120 and `retry_after` = 90. What goes wrong?"),
+      options: [t("مفيش", "Nothing"), t("الـ job ممكن يتنفذ مرتين بالتوازي", "The job may run twice concurrently"), t("الـ job مش هيشتغل", "The job never runs"), t("الـ worker هيقف", "The worker stops")],
+      answer: 1, explanation: t("بعد 90 ثانية الـ queue بتعتبر الـ job ضاع وبتديه لـ worker تاني.", "After 90 seconds the queue considers the job lost and hands it to another worker."), difficulty: 'advanced' },
+    { q: t("بعد deploy الـ workers لسه بيشغلوا الكود القديم. الحل؟", "After a deploy the workers still run old code. Fix?"),
+      options: ['`php artisan cache:clear`', '`php artisan queue:restart`', '`composer dump-autoload`', '`php artisan optimize`'],
+      answer: 1, explanation: t("الـ workers processes طويلة؛ `queue:restart` بيخليهم يخلصوا الـ job الحالي ويقفلوا وSupervisor يرجعهم.", "Workers are long-lived; `queue:restart` makes them finish the current job and exit, and Supervisor restarts them."), difficulty: 'intermediate' },
+    { q: t("10,000 إيميل newsletter مستقلين مع progress bar. الأنسب؟", "10,000 independent newsletter emails with a progress bar. Best fit?"),
+      options: ['Chain', 'Batch', 'dispatchSync', 'afterResponse'],
+      answer: 1, explanation: t("الـ batch للشغل المتوازي المستقل وفيه `progress()`.", "A batch is for independent parallel work and offers `progress()`."), difficulty: 'intermediate' },
+    { q: t("ليه الـ jobs لازم تبقى idempotent؟", "Why must jobs be idempotent?"),
+      options: [t("أسرع", "Speed"), t("لأنها ممكن تتنفذ أكتر من مرة (retries/crashes)", "They may execute more than once (retries/crashes)"), t("Laravel بيرفضها غير كده", "Laravel rejects others"), t("عشان الـ Horizon", "For Horizon")],
+      answer: 1, explanation: t("الـ queues بتضمن at-least-once غالباً، مش exactly-once.", "Queues typically guarantee at-least-once, not exactly-once delivery."), difficulty: 'intermediate' },
+  ],
+  exercises: [
+    {
+      title: t("إلغاء الأوردرات غير المدفوعة", "Cancelling unpaid orders"), difficulty: 'advanced',
+      requirements: [
+        t("كل 5 دقايق: الأوردرات `pending` أقدم من 30 دقيقة تتلغي ويرجع المخزون", "Every 5 minutes: `pending` orders older than 30 minutes are cancelled and stock released"),
+        t("الشغل يتعمل في jobs (job لكل order) ومش يتكرر لو الـ scheduler اتأخر", "Work happens in jobs (one per order) and must not duplicate if the scheduler lags"),
+        t("الـ job آمن لو اتنفذ مرتين", "The job is safe to run twice"),
+      ],
+      solution: { lang: 'php', code: `<?php
+// routes/console.php
+Schedule::call(function () {
+    Order::where('status', 'pending')
+        ->where('created_at', '<', now()->subMinutes(30))
+        ->select('id')
+        ->chunkById(500, fn ($orders) => $orders->each(
+            fn ($o) => CancelUnpaidOrder::dispatch($o->id)
+        ));
+})->everyFiveMinutes()->name('cancel-unpaid')->withoutOverlapping()->onOneServer();
+
+class CancelUnpaidOrder implements ShouldQueue, ShouldBeUnique
+{
+    use Queueable;
+
+    public function __construct(public int $orderId) {}
+    public function uniqueId(): string { return (string) $this->orderId; }
+
+    public function handle(): void
+    {
+        DB::transaction(function () {
+            $order = Order::lockForUpdate()->find($this->orderId);
+            if (! $order || $order->status !== 'pending') {
+                return; // already paid or cancelled → idempotent no-op
+            }
+            foreach ($order->items as $item) {
+                Product::whereKey($item->product_id)->increment('stock', $item->quantity);
+            }
+            $order->update(['status' => 'cancelled', 'cancelled_at' => now()]);
+        });
+    }
+}` },
+      explanation: t("الـ `ShouldBeUnique` بيمنع تكرار الـ job في الـ queue، والـ `lockForUpdate` + فحص الـ status جوه الـ transaction بيخلوه idempotent حتى لو الدفع وصل في نفس اللحظة.", "`ShouldBeUnique` prevents duplicate queued jobs, while `lockForUpdate` plus the status check inside the transaction make it idempotent even if payment arrives at the same moment."),
+    },
+  ],
+  interview: [
+    { q: t("إزاي تضمن إن job بيكلم payment API ما يخصمش مرتين؟", "How do you ensure a job calling a payment API never charges twice?"),
+      a: t("Idempotency key ثابت (مثلاً order id) بيتبعت للـ provider، حفظ حالة الـ charge في الـ DB قبل وبعد، الـ job يشيك على الحالة قبل ما يكلم الـ API، و `WithoutOverlapping` على الـ order. الـ retries ساعتها آمنة.",
+        "A stable idempotency key (e.g. the order id) sent to the provider, persisting the charge state before and after, the job checking state before calling the API, and `WithoutOverlapping` on the order. Retries then become safe."),
+      level: 'advanced', kind: 'scenario' },
+    { q: t("database queue ولا Redis؟", "Database or Redis queue?"),
+      a: t("الـ database كويس للبداية والـ volume القليل (مفيش infrastructure جديدة). Redis أسرع بكتير، بيدعم Horizon، وبيشيل الضغط من الـ DB الأساسية. لما الـ jobs تبقى آلاف في الدقيقة أو محتاج visibility، انقل لـ Redis.",
+        "Database is fine for starting out and low volume (no new infrastructure). Redis is much faster, supports Horizon and takes load off the primary DB. Once you process thousands of jobs per minute or need visibility, move to Redis."),
+      level: 'mid', kind: 'concept' },
+    { q: t("قارن Laravel queues بـ BullMQ في Node.", "Compare Laravel queues with BullMQ in Node."),
+      a: t("الاتنين على Redis وبيقدموا retries و backoff و delayed jobs و priorities. Laravel بيدي abstraction فوق drivers متعددة (database/SQS) و batches و Horizon. BullMQ أكتر low-level، فيه flows (parent/child) و rate limiting على مستوى الـ queue، وبيستفيد من الـ async I/O في Node للـ concurrency جوه worker واحد. تفاصيل في [[caching-messaging]].",
+        "Both run on Redis and provide retries, backoff, delayed jobs and priorities. Laravel abstracts multiple drivers (database/SQS) and adds batches and Horizon. BullMQ is lower-level, with flows (parent/child) and queue-level rate limiting, and leverages Node's async I/O for concurrency within a single worker. More in [[caching-messaging]]."),
+      level: 'advanced', kind: 'concept' },
+  ],
+  related: ['laravel-events-observers', 'laravel-cache-redis-broadcasting', 'laravel-deployment', 'laravel-project-background-jobs', 'caching-messaging'],
+  realWorld: [
+    t("توليد فواتير PDF وإرسالها في الخلفية", "Generating and emailing PDF invoices in the background"),
+    t("Newsletter لعشرات الآلاف بـ batches و progress bar", "A newsletter to tens of thousands via batches and a progress bar"),
+    t("Sync يومي مع ERP خارجي بـ rate limiting", "A daily ERP sync with rate limiting"),
+  ],
+};
+
+const lessons: Lesson[] = [containerAdvanced, eventsObservers, queuesJobs];
 export default lessons;

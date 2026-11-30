@@ -192,7 +192,7 @@ const lesson: Lesson = {
       q: t('كام صيغة جمع في العربي حسب CLDR؟', 'How many plural categories does Arabic have in CLDR?'),
       options: ['2', '3', '6'],
       answer: 2,
-      explanation: t('zero, one, two, few, many, other.', 'zero, one, two, few, many, other.'),
+      explanation: t('ستة: zero و one و two و few و many و other.', 'Six: zero, one, two, few, many, other.'),
       difficulty: 'intermediate',
     },
     {

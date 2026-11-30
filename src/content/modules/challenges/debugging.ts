@@ -180,7 +180,7 @@ function cheapestFirst(items) {
         difficulty: 'intermediate',
         requirements: [
           t('الـ widget ده بيتعمل mount و unmount كتير، والـ memory بتزيد. لاقي السبب وصلّحه:', 'This widget mounts and unmounts often, and memory keeps growing. Find the cause and fix it:'),
-          t('`function mount(el) { window.addEventListener("resize", () => el.textContent = innerWidth); setInterval(() => poll(el), 1000); }`', '`function mount(el) { window.addEventListener("resize", () => el.textContent = innerWidth); setInterval(() => poll(el), 1000); }`'),
+          t('الكود: `function mount(el) { window.addEventListener("resize", () => el.textContent = innerWidth); setInterval(() => poll(el), 1000); }`', 'The code: `function mount(el) { window.addEventListener("resize", () => el.textContent = innerWidth); setInterval(() => poll(el), 1000); }`'),
         ],
         hints: [t('الـ listener والـ interval ماسكين reference لـ `el` حتى بعد ما يتشال من الـ DOM.', 'The listener and interval hold a reference to `el` even after it leaves the DOM.')],
         expected: t('`mount` يرجع `unmount` بينضّف كل حاجة؛ heap snapshot بعد 100 mount/unmount مافيهوش detached elements.', '`mount` returns an `unmount` that cleans everything; a heap snapshot after 100 mount/unmount cycles shows no detached elements.'),

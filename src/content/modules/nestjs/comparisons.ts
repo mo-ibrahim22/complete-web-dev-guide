@@ -482,6 +482,253 @@ export class SmsModule {}`,
       t('الـ modular monolith في Nest بيقابله في Laravel packages داخلية أو domain folders زي ما في Laravel modules packages.', 'A Nest modular monolith corresponds in Laravel to internal packages or domain folders, as in Laravel modules packages.'),
     ],
   },
+  // ───────────────────────────────────────────────────────────── 3. Pipeline & ORMs
+  {
+    id: 'nestjs-vs-pipeline-orm',
+    title: t('Guards و Interceptors vs Laravel Middleware و Policies، و TypeORM vs Prisma vs Mongoose', 'Guards and Interceptors vs Laravel Middleware and Policies, and TypeORM vs Prisma vs Mongoose'),
+    summary: t(
+      'إزاي الـ request pipeline في Nest (guards، interceptors، pipes) بيقابل Laravel middleware و Gates/Policies و Form Requests، ومقارنة عملية بين TypeORM و Prisma و Mongoose (و Eloquent كمرجع).',
+      'How Nest\'s request pipeline (guards, interceptors, pipes) maps to Laravel middleware, Gates/Policies and Form Requests, plus a practical comparison of TypeORM, Prisma and Mongoose (with Eloquent as reference).',
+    ),
+    difficulty: 'intermediate',
+    minutes: 22,
+    group: G,
+    prerequisites: ['nestjs-vs-laravel', 'nestjs-request-pipeline', 'nestjs-typeorm'],
+    objectives: [
+      t('تترجم أي Laravel middleware أو policy للـ Nest building block الصح', 'Translate any Laravel middleware or policy into the right Nest building block'),
+      t('تقارن Form Requests بـ DTOs + ValidationPipe', 'Compare Form Requests with DTOs + ValidationPipe'),
+      t('تختار بين TypeORM و Prisma و Mongoose لحالة معينة', 'Choose between TypeORM, Prisma and Mongoose for a given case'),
+    ],
+    sections: [
+      sec('mapping', t('خريطة الـ pipeline', 'Pipeline map'), [
+        p(
+          "في Laravel تقريباً كل حاجة cross-cutting بتتعمل **middleware** (auth، throttle، CORS، logging). Nest قسّم نفس المسؤوليات على أدوات متخصصة، كل واحدة في مرحلة معينة ولها context مختلف.",
+          "In Laravel, almost every cross-cutting concern is **middleware** (auth, throttle, CORS, logging). Nest splits those responsibilities across specialized tools, each at a specific stage with different context.",
+        ),
+        table(
+          [t('Laravel', 'Laravel'), t('Nest المقابل', 'Nest equivalent'), t('ملاحظة', 'Note')],
+          [t('Global/route middleware (CORS، trim strings)', 'Global/route middleware (CORS, trim strings)'), 'Middleware', t('قبل الـ routing، زي بعض تقريباً', 'Before routing, nearly identical')],
+          [t('`auth:sanctum` middleware', '`auth:sanctum` middleware'), t('AuthGuard (global APP_GUARD)', 'AuthGuard (global APP_GUARD)'), t('Guard عارف الـ handler ويقرا `@Public()`', 'A guard knows the handler and reads `@Public()`')],
+          [t('`can:update,post` / Gates / Policies', '`can:update,post` / Gates / Policies'), t('Authz guard + metadata، أو CASL، أو check في الـ service', 'Authz guard + metadata, or CASL, or a service check'), t('Nest مالوش Policies رسمية', 'Nest has no official Policies')],
+          [t('`throttle:60,1`', '`throttle:60,1`'), t('`ThrottlerGuard` + `@Throttle()`', '`ThrottlerGuard` + `@Throttle()`'), t('Guard كمان', 'Also a guard')],
+          [t('Middleware بيعدّل الـ response بعد `$next`', 'Middleware altering the response after `$next`'), 'Interceptor', t('`next.handle().pipe(map(...))`', '`next.handle().pipe(map(...))`')],
+          ['Form Request', t('DTO + ValidationPipe', 'DTO + ValidationPipe'), t('الـ `authorize()` بتاع Form Request ← guard', 'Form Request `authorize()` → a guard')],
+          [t('Exception Handler (`render`)', 'Exception Handler (`render`)'), 'Exception filter', t('ممكن يبقى per-controller كمان', 'Can also be per-controller')],
+          [t('API Resources', 'API Resources'), t('Serialization interceptor (`ClassSerializerInterceptor`) أو response DTOs', 'Serialization interceptor (`ClassSerializerInterceptor`) or response DTOs'), ''],
+        ),
+      ]),
+      sec('guards-policies', t('Guards vs Middleware و Policies', 'Guards vs Middleware and Policies'), [
+        code('php', `
+          // Laravel: Policy
+          class PostPolicy
+          {
+              public function update(User $user, Post $post): bool
+              {
+                  return $user->id === $post->user_id || $user->hasRole('editor');
+              }
+          }
+
+          // controller
+          public function update(UpdatePostRequest $request, Post $post)
+          {
+              $this->authorize('update', $post);      // 403 if false
+              $post->update($request->validated());
+              return new PostResource($post);
+          }
+        `, {
+          title: t('Laravel', 'Laravel'),
+          notes: [
+            [12, 'الـ route model binding جاب الـ `$post` تلقائياً، والـ policy بتاخده جاهز.', 'Route model binding loaded `$post` automatically and the policy receives it ready.'],
+          ],
+        }),
+        code('typescript', `
+          // Nest: a policy-like service + guard-free check inside the use case
+          @Injectable()
+          export class PostPolicy {
+            canUpdate(user: AuthUser, post: Post) {
+              return user.id === post.authorId || user.roles.includes('editor');
+            }
+          }
+
+          @Patch(':id')
+          async update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdatePostDto, @CurrentUser() user: AuthUser) {
+            const post = await this.posts.findOrFail(id);
+            if (!this.policy.canUpdate(user, post)) throw new ForbiddenException();
+            return this.posts.update(post, dto);
+          }
+        `, {
+          title: t('Nest', 'Nest'),
+          notes: [
+            [2, 'Nest مالوش route model binding، فالـ ownership check محتاج الـ entity — ومكانه الطبيعي بعد ما تجيبها.', 'Nest has no route model binding, so an ownership check needs the entity — its natural place is right after loading it.'],
+            [12, 'Role checks عامة (`@Roles`) تتعمل في guard؛ الـ ownership بالـ entity تتعمل هنا أو بـ CASL.', 'Generic role checks (`@Roles`) belong in a guard; entity ownership belongs here or in CASL.'],
+          ],
+        }),
+        info(
+          "الفرق الجوهري: Laravel middleware بيشتغل على الـ request بس (مايعرفش الـ controller method)، بينما الـ Nest guard عنده `ExecutionContext` فيقدر يقرا metadata الـ handler. عشان كده `@Roles('admin')` على method بيشتغل بشكل طبيعي في Nest.",
+          "The key difference: Laravel middleware works on the request only (it does not know the controller method), while a Nest guard has `ExecutionContext` and can read handler metadata. That is why `@Roles('admin')` on a method works naturally in Nest.",
+        ),
+      ]),
+      sec('interceptors', t('Interceptors vs Laravel Middleware', 'Interceptors vs Laravel Middleware'), [
+        code('php', `
+          class AddTimingHeader
+          {
+              public function handle(Request $request, Closure $next)
+              {
+                  $start = microtime(true);
+                  $response = $next($request);
+                  $response->headers->set('X-Time-Ms', (int) ((microtime(true) - $start) * 1000));
+                  return $response;
+              }
+          }
+        `, { title: t('Laravel: before/after في middleware', 'Laravel: before/after in middleware') }),
+        code('typescript', `
+          @Injectable()
+          export class TimingInterceptor implements NestInterceptor {
+            intercept(ctx: ExecutionContext, next: CallHandler) {
+              const start = performance.now();
+              const res = ctx.switchToHttp().getResponse();
+              return next.handle().pipe(
+                tap(() => res.setHeader('X-Time-Ms', Math.round(performance.now() - start))),
+              );
+            }
+          }
+        `, { title: t('Nest: نفس الفكرة بـ interceptor', 'Nest: the same idea as an interceptor') }),
+        p(
+          "الشكل واحد (before ← next ← after). الفرق إن الـ interceptor بيستقبل الـ **return value** بتاع الـ handler كـ data (قبل الـ serialization)، فتقدر تعدّل الـ object نفسه، تعمل cache للنتيجة، أو `timeout()`/`retry()` بـ RxJS. الـ Laravel middleware بيستقبل Response object جاهز.",
+          "The shape is the same (before → next → after). The difference: an interceptor receives the handler's **return value** as data (before serialization), so you can transform the object, cache the result, or apply `timeout()`/`retry()` with RxJS. Laravel middleware receives a finished Response object.",
+        ),
+      ]),
+      sec('orms', t('TypeORM vs Prisma vs Mongoose (و Eloquent)', 'TypeORM vs Prisma vs Mongoose (and Eloquent)'), [
+        code('typescript', `
+          // TypeORM (Data Mapper)
+          const orders = await this.orderRepo.find({
+            where: { userId, status: 'paid' },
+            relations: { items: true },
+            order: { createdAt: 'DESC' }, take: 20,
+          });
+
+          // Prisma
+          const orders = await this.prisma.order.findMany({
+            where: { userId, status: 'PAID' },
+            include: { items: true },
+            orderBy: { createdAt: 'desc' }, take: 20,
+          });
+
+          // Mongoose
+          const orders = await this.orderModel
+            .find({ userId, status: 'paid' })
+            .sort({ createdAt: -1 }).limit(20)
+            .lean();                         // items embedded in the document
+        `, {
+          notes: [
+            [9, 'في Prisma الـ return type بيتحسب من الـ `include`: `items` موجودة في الـ type بس لو طلبتها.', 'In Prisma the return type is computed from `include`: `items` exists in the type only if requested.'],
+            [19, '`.lean()` بيرجّع plain objects من غير Mongoose documents — أسرع بكتير للقراءة.', '`.lean()` returns plain objects instead of Mongoose documents — much faster for reads.'],
+          ],
+        }),
+        code('php', `
+          // Eloquent (Active Record) for reference
+          $orders = Order::with('items')
+              ->where('user_id', $userId)->where('status', 'paid')
+              ->latest()->take(20)->get();
+        `, { title: t('Eloquent للمقارنة', 'Eloquent for reference') }),
+        table(
+          [t('', ''), 'TypeORM', 'Prisma', 'Mongoose', 'Eloquent'],
+          [t('Pattern', 'Pattern'), t('Data Mapper (و Active Record اختياري)', 'Data Mapper (optional Active Record)'), t('Query builder مولّد من schema', 'Generated client from a schema'), t('ODM لـ MongoDB', 'ODM for MongoDB'), 'Active Record'],
+          [t('مصدر الحقيقة', 'Source of truth'), t('Entities بـ decorators', 'Decorated entities'), '`schema.prisma`', t('Schemas', 'Schemas'), t('Migrations + DB', 'Migrations + DB')],
+          [t('Type safety', 'Type safety'), t('متوسطة', 'Medium'), t('ممتازة', 'Excellent'), t('متوسطة', 'Medium'), t('ضعيفة (runtime)', 'Weak (runtime)')],
+          [t('Complex SQL', 'Complex SQL'), t('QueryBuilder قوي', 'Strong QueryBuilder'), t('`$queryRaw` أو TypedSQL', '`$queryRaw` or TypedSQL'), t('Aggregation pipeline', 'Aggregation pipeline'), t('Query builder ممتاز', 'Excellent query builder')],
+          [t('Migrations', 'Migrations'), t('generate من الـ entities', 'Generated from entities'), '`prisma migrate dev/deploy`', t('مفيش رسمي', 'None official'), '`php artisan migrate`'],
+          [t('Pitfalls', 'Pitfalls'), t('lazy relations، `synchronize`، maintenance أبطأ', 'Lazy relations, `synchronize`, slower maintenance'), t('Joins كانت بـ queries منفصلة (اتحسنت بـ relationJoins)', 'Joins were separate queries (improved with relationJoins)'), t('Schema drift، populate كتير = N+1', 'Schema drift, heavy populate = N+1'), t('N+1 من غير `with`', 'N+1 without `with`')],
+        ),
+        best(
+          "للمشاريع الجديدة على Postgres/MySQL: Prisma اختيار آمن لأغلب الفرق. TypeORM لو محتاج Data Mapper كلاسيكي أو entities بـ decorators. Mongoose لما البيانات documents فعلاً. وفي الحالات الثلاثة اتعلم SQL/الـ query planner — الـ ORM مش بديل.",
+          "For new Postgres/MySQL projects, Prisma is a safe choice for most teams. TypeORM if you want a classic Data Mapper or decorator entities. Mongoose when the data is truly documents. In all three, learn SQL/the query planner — an ORM is no substitute.",
+        ),
+        mistake(
+          "إنك تختار MongoDB عشان \"مفيش schema وأسهل\". البيانات الـ relational (orders، users، payments) هتخليك تعمل joins يدوي و transactions معقدة. الـ schema بيتنقل من الـ DB للـ code مش بيختفي.",
+          "Choosing MongoDB because \"no schema is easier\". Relational data (orders, users, payments) forces manual joins and complex transactions. The schema moves from the DB into code; it does not disappear.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('Laravel `can:update,post` middleware بيقابله في Nest إيه غالباً؟', 'What usually corresponds to Laravel\'s `can:update,post` middleware in Nest?'),
+        options: [t('Pipe', 'A pipe'), t('Authz guard أو ownership check في الـ service/CASL', 'An authz guard or an ownership check in the service/CASL'), t('Exception filter', 'An exception filter'), t('Middleware', 'Middleware')],
+        answer: 1,
+        explanation: t('Nest مالوش Policies رسمية؛ الـ authz بيتعمل في guards أو في الـ use case.', 'Nest has no official Policies; authz happens in guards or the use case.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('Form Request في Laravel بيقابله؟', 'A Laravel Form Request corresponds to?'),
+        options: [t('DTO + ValidationPipe (والـ `authorize` ← guard)', 'DTO + ValidationPipe (with `authorize` → a guard)'), t('Interceptor', 'An interceptor'), t('Module', 'A module'), t('Entity', 'An entity')],
+        answer: 0,
+        explanation: t('الـ rules ← decorators على الـ DTO، والـ authorize ← guard.', 'Rules → decorators on the DTO; authorize → a guard.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('ميزة Prisma الأوضح على TypeORM؟', 'Prisma\'s clearest advantage over TypeORM?'),
+        options: [t('بيدعم MongoDB بس', 'MongoDB only'), t('Type safety للـ results حسب الـ select/include', 'Result type safety derived from select/include'), t('مفيش migrations', 'No migrations'), t('Active Record', 'Active Record')],
+        answer: 1,
+        explanation: t('الـ generated client بيعرف بالظبط شكل الـ result.', 'The generated client knows the exact result shape.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('ترجم Laravel controller لـ Nest', 'Translate a Laravel controller to Nest'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('Laravel: `Route::middleware([\'auth:sanctum\', \'throttle:10,1\'])->post(\'/comments\', ...)` مع `StoreCommentRequest` (body required max 1000) و `CommentResource`', 'Laravel: `Route::middleware([\'auth:sanctum\', \'throttle:10,1\'])->post(\'/comments\', ...)` with `StoreCommentRequest` (body required max 1000) and `CommentResource`'),
+          t('اكتب المكافئ في Nest', 'Write the Nest equivalent'),
+        ],
+        solution: {
+          lang: 'typescript',
+          code: `export class CreateCommentDto {
+  @IsUUID() postId: string;
+  @IsString() @IsNotEmpty() @MaxLength(1000) body: string;
+}
+
+export class CommentResponse {
+  @Expose() id: string;
+  @Expose() body: string;
+  @Expose() createdAt: Date;
+}
+
+@Controller('comments')
+export class CommentsController {
+  constructor(private readonly comments: CommentsService) {}
+
+  @Post()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })   // global JwtAuthGuard + ThrottlerGuard
+  async create(@CurrentUser() u: AuthUser, @Body() dto: CreateCommentDto) {
+    const c = await this.comments.create(u.id, dto);
+    return plainToInstance(CommentResponse, c, { excludeExtraneousValues: true });
+  }
+}`,
+        },
+        explanation: t('Middleware ← guards، Form Request ← DTO، API Resource ← response DTO بـ `@Expose`.', 'Middleware → guards, Form Request → DTO, API Resource → response DTO with `@Expose`.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('Nest Guards vs Laravel Middleware & Policies.', 'Nest guards vs Laravel middleware and policies.'),
+        a: t('Laravel middleware بيشوف الـ request بس؛ الـ policies بتتنادى بـ `authorize()` على model. Nest guard بيشتغل بعد الـ middleware وعنده `ExecutionContext` (الـ class والـ handler والـ metadata) فيعمل authn و role-based authz بشكل declarative. الـ ownership checks اللي محتاجة الـ entity بتتعمل في الـ service أو CASL لأن مفيش route model binding.', 'Laravel middleware sees only the request; policies are invoked via `authorize()` on a model. A Nest guard runs after middleware with `ExecutionContext` (class, handler, metadata), so it handles authn and role-based authz declaratively. Ownership checks needing the entity happen in the service or CASL, since there is no route model binding.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+      {
+        q: t('TypeORM vs Prisma vs Mongoose — امتى كل واحد؟', 'TypeORM vs Prisma vs Mongoose — when to use each?'),
+        a: t('Prisma: SQL مع أعلى type safety و DX، مناسب لأغلب المشاريع الجديدة. TypeORM: لو عايز Data Mapper بـ decorators، QueryBuilder مرن، أو codebase قائمة عليه. Mongoose: MongoDB مع schemas و middleware hooks، للبيانات الـ document-oriented. المعيار: شكل البيانات أولاً، ثم خبرة الفريق، ثم الـ tooling.', 'Prisma: SQL with the best type safety and DX, suitable for most new projects. TypeORM: when you want a decorator-based Data Mapper, a flexible QueryBuilder, or an existing codebase uses it. Mongoose: MongoDB with schemas and middleware hooks for document-oriented data. Criteria: data shape first, then team experience, then tooling.'),
+        level: 'mid',
+        kind: 'concept',
+      },
+    ],
+    related: ['nestjs-vs-laravel', 'nestjs-vs-queues', 'nestjs-guards', 'nestjs-interceptors', 'nestjs-prisma', 'nestjs-mongoose', 'laravel'],
+    realWorld: [
+      t('Migration من Laravel API لـ Nest غالباً بيمشي endpoint بـ endpoint ورا نفس الـ gateway، وجدول الـ mapping ده هو الـ checklist.', 'A migration from a Laravel API to Nest usually goes endpoint by endpoint behind one gateway, and this mapping table is the checklist.'),
+      t('فرق كتير بتبدأ بـ TypeORM وبتنقل لـ Prisma عشان الـ type safety والـ migrations الأوضح.', 'Many teams start on TypeORM and move to Prisma for type safety and clearer migrations.'),
+    ],
+  },
 ];
 
 export default lessons;

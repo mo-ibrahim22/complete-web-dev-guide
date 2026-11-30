@@ -3,9 +3,11 @@ import bundleOptimization from './lessons/bundle-optimization';
 import renderingOptimization from './lessons/rendering-optimization';
 import webVitals from './lessons/web-vitals';
 import accessibilitySeo from './lessons/accessibility-seo';
+import security from './lessons/security';
 
 export const lessons: Lesson[] = [  bundleOptimization,
   renderingOptimization,
   webVitals,
   accessibilitySeo,
+  security,
 ];

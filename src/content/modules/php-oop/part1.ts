@@ -1275,6 +1275,426 @@ foreach ([new Standard(), new Express(), new Pickup()] as $m) {
       t('الـ payment gateways في المتاجر المصرية (Paymob، Fawry، Kashier) بتتعمل غالبا كـ implementations لنفس الـ interface عشان الـ checkout يفضل واحد.', 'Payment gateways in Egyptian stores (Paymob, Fawry, Kashier) are typically implementations of one interface so checkout stays the same.'),
     ],
   },
+
+  // ─────────────────────────────────────────────── php-oop-abstract-interfaces
+  {
+    id: 'php-oop-abstract-interfaces',
+    title: t('الـ Abstraction: Abstract Classes والـ Interfaces', 'Abstraction: Abstract Classes and Interfaces'),
+    summary: t(
+      'إزاي تفصل الـ "إيه" عن الـ "إزاي": interfaces كعقود، abstract classes كهياكل جزئية، الفرق بينهم وإمتى تستخدم كل واحد، والـ built-in interfaces زي `Countable` و `IteratorAggregate` و `Stringable`.',
+      'Separating the "what" from the "how": interfaces as contracts, abstract classes as partial skeletons, how they differ and when to use each, plus built-in interfaces such as `Countable`, `IteratorAggregate` and `Stringable`.',
+    ),
+    difficulty: 'intermediate',
+    minutes: 20,
+    group: pillars,
+    prerequisites: ['php-oop-inheritance-polymorphism'],
+    objectives: [
+      t('تفهم الـ abstraction كإخفاء للتفاصيل ورا عقد', 'Understand abstraction as hiding details behind a contract'),
+      t('تكتب interfaces وتنفذ أكتر من واحد في class واحدة', 'Write interfaces and implement several in one class'),
+      t('تكتب abstract class فيها شغل مشترك و abstract methods', 'Write an abstract class with shared logic and abstract methods'),
+      t('تختار بين interface و abstract class', 'Choose between an interface and an abstract class'),
+      t('تستخدم built-in interfaces عشان objects بتاعتك تشتغل مع `count()` و `foreach`', 'Use built-in interfaces so your objects work with `count()` and `foreach`'),
+    ],
+    sections: [
+      sec('idea', t('الـ Abstraction يعني إيه؟', 'What is abstraction?'), [
+        p(
+          "لما بتطلب أكل من تطبيق، انت بتتعامل مع \"زرار اطلب\" — مايهمكش المطعم بيطبخ إزاي ولا المندوب هياخد أنهي طريق. ده abstraction: **عقد واضح** (إيه اللي هيحصل) من غير تفاصيل التنفيذ. في الكود: الـ checkout بيكلم `PaymentGateway` ومايعرفش إذا كان Paymob ولا Stripe ولا fake في الـ test.",
+          'When you order food through an app you deal with an "Order" button — you do not care how the restaurant cooks or which route the courier takes. That is abstraction: **a clear contract** (what will happen) without implementation details. In code, checkout talks to a `PaymentGateway` without knowing whether it is Paymob, Stripe or a test fake.',
+        ),
+        diagram(`
+          classDiagram
+            class PaymentGateway {
+              <<interface>>
+              +charge(Money amount, string token) PaymentResult
+              +refund(string txId) void
+            }
+            class PaymobGateway
+            class StripeGateway
+            class FakeGateway
+            PaymentGateway <|.. PaymobGateway
+            PaymentGateway <|.. StripeGateway
+            PaymentGateway <|.. FakeGateway
+            CheckoutService --> PaymentGateway : depends on
+        `, t('الـ CheckoutService بيعتمد على الـ interface بس', 'CheckoutService depends only on the interface')),
+      ]),
+      sec('interfaces', t('الـ Interfaces', 'Interfaces'), [
+        p(
+          "الـ interface قائمة methods `public` من غير body (وممكن constants). أي class بتعمل `implements` لازم تنفذهم كلهم بنفس الـ signatures (مع قواعد الـ variance اللي شفناها في [[php-oop-inheritance-polymorphism]]). الـ class تقدر تنفذ **أكتر من interface**، والـ interface تقدر تعمل `extends` لأكتر من interface.",
+          'An interface is a list of `public` methods without bodies (plus optional constants). Any class that `implements` it must provide all of them with compatible signatures (under the variance rules from [[php-oop-inheritance-polymorphism]]). A class may implement **several interfaces**, and an interface may `extend` several interfaces.',
+        ),
+        code('php', `
+          <?php
+          declare(strict_types=1);
+
+          interface Cache
+          {
+              public const DEFAULT_TTL = 3600;
+
+              public function get(string $key): mixed;
+              public function set(string $key, mixed $value, int $ttl = self::DEFAULT_TTL): void;
+              public function delete(string $key): void;
+          }
+
+          interface Clearable
+          {
+              public function clear(): void;
+          }
+
+          final class ArrayCache implements Cache, Clearable
+          {
+              /** @var array<string, array{0:mixed,1:int}> */
+              private array $items = [];
+
+              public function get(string $key): mixed
+              {
+                  [$value, $expires] = $this->items[$key] ?? [null, 0];
+                  return $expires > time() ? $value : null;
+              }
+
+              public function set(string $key, mixed $value, int $ttl = self::DEFAULT_TTL): void
+              {
+                  $this->items[$key] = [$value, time() + $ttl];
+              }
+
+              public function delete(string $key): void { unset($this->items[$key]); }
+              public function clear(): void { $this->items = []; }
+          }
+
+          function cachedRate(Cache $cache): float
+          {
+              $rate = $cache->get('usd_egp');
+              if ($rate === null) {
+                  $rate = 48.7;                      // pretend API call
+                  $cache->set('usd_egp', $rate, 600);
+              }
+              return $rate;
+          }
+
+          $c = new ArrayCache();
+          echo cachedRate($c), PHP_EOL;
+          var_dump($c instanceof Cache, $c instanceof Clearable);
+        `, {
+          notes: [
+            [6, 'الـ interfaces تقدر يكون فيها constants (ومن PHP 8.1 تقدر تبقى `final const`).', 'Interfaces may hold constants (and since PHP 8.1 they can be `final const`).'],
+            [8, 'مفيش body — بس العقد.', 'No body — just the contract.'],
+            [18, 'class واحدة بتنفذ interfaces متعددة.', 'One class implementing multiple interfaces.'],
+            [38, 'الـ function بتطلب العقد مش الـ class: تقدر تديها `RedisCache` بكرة من غير تعديل.', 'The function asks for the contract, not the class: pass a `RedisCache` tomorrow without changes.'],
+          ],
+          output: `
+            48.7
+            bool(true)
+            bool(true)
+          `,
+        }),
+        version(
+          "PHP 8.4: الـ interfaces بقت تقدر تعلن **properties** بـ hooks (مثلا `public string $name { get; }`)، فالـ class المنفذة لازم توفر property تتقري.",
+          'PHP 8.4: interfaces can now declare **properties** with hooks (e.g. `public string $name { get; }`), so implementing classes must provide a readable property.',
+        ),
+        tip(
+          "سمّي الـ interfaces بالـ capability أو الدور: `Cache`، `UserRepository`، `Clock`، `Arrayable`. لاحقة `Interface` (زي `CacheInterface`) عرف PSR و Symfony، والاتنين مقبولين — المهم الثبات في المشروع.",
+          'Name interfaces after the capability or role: `Cache`, `UserRepository`, `Clock`, `Arrayable`. The `Interface` suffix (`CacheInterface`) is the PSR/Symfony convention; both are fine — consistency within the project is what matters.',
+        ),
+      ]),
+      sec('abstract', t('الـ Abstract classes', 'Abstract classes'), [
+        p(
+          "الـ abstract class نص class: مايتعملهاش `new`، ممكن يكون فيها state (properties) وcode مشترك، وفيها `abstract` methods لازم الـ children تنفذها. استخدمها لما يكون فيه **implementation مشترك حقيقي** بين classes من نفس العيلة.",
+          'An abstract class is a half-built class: it cannot be instantiated, may hold state (properties) and shared code, and declares `abstract` methods its children must implement. Use it when there is **real shared implementation** among classes of the same family.',
+        ),
+        code('php', `
+          <?php
+          declare(strict_types=1);
+
+          abstract class CsvImporter
+          {
+              private int $imported = 0;
+              private array $errors = [];
+
+              final public function import(string $path): array
+              {
+                  $fh = fopen($path, 'r');
+                  $header = fgetcsv($fh);
+                  $line = 1;
+                  while (($row = fgetcsv($fh)) !== false) {
+                      $line++;
+                      $data = array_combine($header, $row);
+                      try {
+                          $this->validate($data);
+                          $this->persist($data);
+                          $this->imported++;
+                      } catch (InvalidArgumentException $e) {
+                          $this->errors[] = "line {$line}: " . $e->getMessage();
+                      }
+                  }
+                  fclose($fh);
+                  return ['imported' => $this->imported, 'errors' => $this->errors];
+              }
+
+              abstract protected function validate(array $row): void;
+              abstract protected function persist(array $row): void;
+          }
+
+          final class ProductImporter extends CsvImporter
+          {
+              protected function validate(array $row): void
+              {
+                  if (!is_numeric($row['price'] ?? null)) {
+                      throw new InvalidArgumentException('price must be numeric');
+                  }
+              }
+
+              protected function persist(array $row): void
+              {
+                  // INSERT INTO products ... (see the PDO lesson)
+              }
+          }
+
+          // new CsvImporter();   // Error: Cannot instantiate abstract class
+          print_r((new ProductImporter())->import('products.csv'));
+        `, {
+          notes: [
+            [4, '`abstract class`: قالب، مش حاجة تعملها instance.', '`abstract class`: a template, not something you instantiate.'],
+            [9, 'الـ loop والـ error handling مشتركين ومكتوبين مرة واحدة.', 'The loop and error handling are shared and written once.'],
+            ['29-30', 'الأجزاء اللي بتختلف — كل importer ينفذها.', 'The varying parts — each importer implements them.'],
+            [48, 'محاولة `new` على abstract class = Error.', '`new` on an abstract class is an Error.'],
+          ],
+          output: `
+            Array
+            (
+                [imported] => 2
+                [errors] => Array
+                    (
+                        [0] => line 3: price must be numeric
+                    )
+            )
+          `,
+        }),
+        info(
+          "abstract class ممكن تنفذ interface من غير ما تنفذ كل الـ methods بتاعته — اللي ناقص بيبقى abstract ضمنيا والـ child الـ concrete هو اللي يكمله. ده pattern شائع: `interface Importer` + `abstract class BaseImporter implements Importer`.",
+          'An abstract class may implement an interface without implementing all of its methods — the missing ones are implicitly abstract and the concrete child completes them. A common pattern: `interface Importer` + `abstract class BaseImporter implements Importer`.',
+        ),
+      ]),
+      sec('compare', t('Interface ولا Abstract class؟', 'Interface or abstract class?'), [
+        table(
+          ['', 'Interface', 'Abstract class'],
+          [t('بتعمل إيه', 'Purpose'), t('عقد (what)', 'A contract (what)'), t('هيكل جزئي (what + some how)', 'A partial skeleton (what + some how)')],
+          [t('State (properties)', 'State (properties)'), t('لأ (بس property hooks في 8.4)', 'No (only hooked properties in 8.4)'), t('أيوه', 'Yes')],
+          [t('Code', 'Code'), t('لأ', 'No'), t('أيوه', 'Yes')],
+          [t('Constructor', 'Constructor'), t('لأ (عمليا)', 'No (in practice)'), t('أيوه', 'Yes')],
+          [t('العدد لكل class', 'How many per class'), t('كتير', 'Many'), t('واحدة بس', 'Only one')],
+          [t('Visibility', 'Visibility'), t('`public` بس', '`public` only'), t('أي visibility', 'Any visibility')],
+          [t('الربط', 'Coupling'), t('ضعيف', 'Loose'), t('أقوى (inheritance)', 'Tighter (inheritance)')],
+        ),
+        p(
+          "القاعدة العملية: **ابدأ بـ interface** لأي حاجة هتتحقن كـ dependency أو ليها أكتر من implementation. ضيف abstract class *جنب* الـ interface لو لقيت implementations كتير بتكرر نفس الكود. والكود اللي بيستخدمها يطلب الـ interface دايما، مش الـ abstract class.",
+          'Practical rule: **start with an interface** for anything injected as a dependency or with multiple implementations. Add an abstract class *alongside* the interface if several implementations repeat the same code. Consumers should always type-hint the interface, not the abstract class.',
+        ),
+        mistake(
+          "إنك تعمل interface لكل class \"عشان الـ best practice\" حتى لو مفيش غير implementation واحدة ومش هيبقى فيه تانية (مثلا `OrderTotalCalculatorInterface`). ده بيزود ملفات من غير فايدة. الـ interfaces مكانها الحدود: DB، APIs خارجية، الوقت، الـ mail، الـ cache.",
+          'Creating an interface for every class "as best practice" even when there is and will be only one implementation (say `OrderTotalCalculatorInterface`). That adds files without benefit. Interfaces belong at boundaries: the DB, external APIs, time, mail, cache.',
+        ),
+      ]),
+      sec('builtin', t('Built-in interfaces مهمة', 'Important built-in interfaces'), [
+        p(
+          "PHP عندها interfaces جاهزة لو نفذتها، الـ objects بتاعتك بتشتغل مع الـ language features زي `count()` و `foreach` و `json_encode` و `(string)`.",
+          'PHP ships interfaces that, once implemented, let your objects work with language features such as `count()`, `foreach`, `json_encode` and `(string)` casts.',
+        ),
+        code('php', `
+          <?php
+          declare(strict_types=1);
+
+          final class ProductCollection implements Countable, IteratorAggregate, JsonSerializable
+          {
+              /** @param list<array{name:string, price:int}> $items */
+              public function __construct(private array $items = []) {}
+
+              public function count(): int { return count($this->items); }
+
+              public function getIterator(): Generator
+              {
+                  yield from $this->items;
+              }
+
+              public function jsonSerialize(): array
+              {
+                  return ['count' => $this->count(), 'data' => $this->items];
+              }
+          }
+
+          $products = new ProductCollection([
+              ['name' => 'Mouse', 'price' => 350],
+              ['name' => 'Laptop', 'price' => 25000],
+          ]);
+
+          echo count($products), PHP_EOL;
+          foreach ($products as $p) {
+              echo $p['name'], PHP_EOL;
+          }
+          echo json_encode($products), PHP_EOL;
+        `, {
+          notes: [
+            [9, '`Countable` → `count($obj)` يشتغل.', '`Countable` → `count($obj)` works.'],
+            [11, '`IteratorAggregate` → `foreach` يشتغل. الـ Generator أسهل طريقة ترجع Iterator.', '`IteratorAggregate` → `foreach` works. A Generator is the easiest way to return an Iterator.'],
+            [16, '`JsonSerializable` → بتتحكم في شكل الـ JSON.', '`JsonSerializable` → you control the JSON shape.'],
+          ],
+          output: `
+            2
+            Mouse
+            Laptop
+            {"count":2,"data":[{"name":"Mouse","price":350},{"name":"Laptop","price":25000}]}
+          `,
+        }),
+        table(
+          ['Interface', t('بيفعّل', 'Enables')],
+          ['`Countable`', '`count($obj)`'],
+          ['`IteratorAggregate` / `Iterator`', '`foreach ($obj as ...)`'],
+          ['`ArrayAccess`', '`$obj[\'key\']`'],
+          ['`JsonSerializable`', '`json_encode($obj)`'],
+          ['`Stringable`', t('أي class فيها `__toString()` بتنفذه أوتوماتيك (PHP 8.0+)', 'Any class with `__toString()` implements it automatically (PHP 8.0+)')],
+          ['`Throwable`', t('الأساس لـ `Exception` و `Error` (مش هتنفذه مباشرة)', 'The root of `Exception` and `Error` (never implemented directly)')],
+        ),
+        best(
+          "اعتمد على abstractions في الـ constructors والـ parameters (`Cache` مش `RedisCache`)، خلي الـ interfaces صغيرة ومركزة (Interface Segregation — في [[php-oop-solid]])، واستخدم abstract classes بس لما يبقى فيه code مشترك فعلا.",
+          'Depend on abstractions in constructors and parameters (`Cache`, not `RedisCache`), keep interfaces small and focused (Interface Segregation — see [[php-oop-solid]]), and use abstract classes only when there is real shared code.',
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('class تقدر تنفذ كام interface؟', 'How many interfaces can a class implement?'),
+        options: [t('واحد', 'One'), t('اتنين', 'Two'), t('أي عدد', 'Any number'), t('صفر لو عندها parent', 'Zero if it has a parent')],
+        answer: 2,
+        explanation: t('`implements A, B, C` — بس `extends` واحد بس.', '`implements A, B, C` — but only one `extends`.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('أنهي واحدة ممكن يكون فيها properties عادية و constructor؟', 'Which can have regular properties and a constructor?'),
+        options: [t('Interface', 'Interface'), t('Abstract class', 'Abstract class'), t('الاتنين', 'Both'), t('ولا واحدة', 'Neither')],
+        answer: 1,
+        explanation: t('الـ interface عقد بس، من غير state.', 'An interface is only a contract, without state.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('عايز `foreach ($cart as $item)` يشتغل على object. تنفذ إيه؟', 'You want `foreach ($cart as $item)` to work on an object. What do you implement?'),
+        options: ['`Countable`', '`IteratorAggregate`', '`JsonSerializable`', '`Stringable`'],
+        answer: 1,
+        explanation: t('`getIterator()` ترجع Iterator (أو Generator).', '`getIterator()` returns an Iterator (or a Generator).'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('الـ `CheckoutService` المفروض يطلب إيه في الـ constructor؟', 'What should `CheckoutService` type-hint in its constructor?'),
+        options: ['`PaymobGateway`', '`PaymentGateway` (interface)', '`AbstractGateway`', '`object`'],
+        answer: 1,
+        explanation: t('الاعتماد على الـ interface بيخلي التبديل والـ testing سهل.', 'Depending on the interface makes swapping and testing easy.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Storage abstraction للملفات', 'A storage abstraction for files'),
+        difficulty: 'intermediate',
+        requirements: [
+          t('interface `FileStorage` فيه `put(string $path, string $contents): void`، `get(string $path): ?string`، `exists(string $path): bool`', 'An interface `FileStorage` with `put(string $path, string $contents): void`, `get(string $path): ?string`, `exists(string $path): bool`'),
+          t('implementation `LocalStorage` بتكتب في folder، و `InMemoryStorage` للـ tests', 'Implementations `LocalStorage` writing to a folder, and `InMemoryStorage` for tests'),
+          t('`AvatarService` بياخد `FileStorage` ويحفظ صورة باسم `avatars/{userId}.png`', '`AvatarService` takes a `FileStorage` and saves an image as `avatars/{userId}.png`'),
+          t('امنع الـ path traversal (`..`) في `LocalStorage`', 'Block path traversal (`..`) in `LocalStorage`'),
+        ],
+        solution: {
+          lang: 'php',
+          code: `<?php
+declare(strict_types=1);
+
+interface FileStorage
+{
+    public function put(string $path, string $contents): void;
+    public function get(string $path): ?string;
+    public function exists(string $path): bool;
+}
+
+final class LocalStorage implements FileStorage
+{
+    public function __construct(private string $root) {}
+
+    private function full(string $path): string
+    {
+        if (str_contains($path, '..')) {
+            throw new InvalidArgumentException('Invalid path');
+        }
+        return rtrim($this->root, '/') . '/' . ltrim($path, '/');
+    }
+
+    public function put(string $path, string $contents): void
+    {
+        $full = $this->full($path);
+        if (!is_dir(dirname($full))) {
+            mkdir(dirname($full), 0755, true);
+        }
+        file_put_contents($full, $contents, LOCK_EX);
+    }
+
+    public function get(string $path): ?string
+    {
+        return $this->exists($path) ? file_get_contents($this->full($path)) : null;
+    }
+
+    public function exists(string $path): bool { return is_file($this->full($path)); }
+}
+
+final class InMemoryStorage implements FileStorage
+{
+    private array $files = [];
+    public function put(string $path, string $contents): void { $this->files[$path] = $contents; }
+    public function get(string $path): ?string { return $this->files[$path] ?? null; }
+    public function exists(string $path): bool { return isset($this->files[$path]); }
+}
+
+final class AvatarService
+{
+    public function __construct(private FileStorage $storage) {}
+
+    public function save(int $userId, string $png): string
+    {
+        $path = "avatars/{$userId}.png";
+        $this->storage->put($path, $png);
+        return $path;
+    }
+}
+
+$svc = new AvatarService(new InMemoryStorage());
+echo $svc->save(7, 'PNGDATA'); // avatars/7.png`,
+        },
+        explanation: t(
+          '`AvatarService` مايعرفش الملفات بتتحفظ فين. في الـ production تديله `LocalStorage` أو S3 implementation، وفي الـ tests `InMemoryStorage` سريعة ومن غير disk. ده بالظبط اللي Laravel `Storage` facade و Flysystem بيعملوه.',
+          '`AvatarService` does not know where files go. In production pass `LocalStorage` or an S3 implementation; in tests the fast, disk-free `InMemoryStorage`. This is exactly what Laravel\'s `Storage` facade and Flysystem do.',
+        ),
+      },
+    ],
+    interview: [
+      {
+        q: t('إيه الفرق بين interface و abstract class، وإمتى تختار كل واحد؟', 'What is the difference between an interface and an abstract class, and when do you choose each?'),
+        a: t(
+          'الـ interface عقد public بس من غير state ولا code (غير constants و hooked properties في 8.4)، والـ class تنفذ منه كتير. الـ abstract class ممكن يكون فيها state و code و constructor و protected members، والـ class ترث من واحدة بس. اختار interface للـ dependencies والحدود (Repository، Gateway، Cache). اختار abstract class لما implementations كتير بتشارك code حقيقي (Template Method)، وغالبا يبقى فيه interface فوقها.',
+          'An interface is a public-only contract with no state or code (apart from constants and 8.4 hooked properties), and a class may implement many. An abstract class may hold state, code, a constructor and protected members, and a class can extend only one. Choose interfaces for dependencies and boundaries (Repository, Gateway, Cache). Choose an abstract class when implementations share real code (Template Method), usually with an interface above it.',
+        ),
+        level: 'junior',
+        kind: 'concept',
+        followUps: [t('ينفع abstract class من غير أي abstract method؟', 'Can an abstract class have no abstract methods?')],
+      },
+      {
+        q: t('ليه الـ interfaces بتسهل الـ unit testing؟', 'Why do interfaces make unit testing easier?'),
+        a: t(
+          'لأن الـ class اللي بتختبرها بتعتمد على عقد مش على implementation حقيقي بيكلم DB أو API. في الـ test بتديها fake أو mock بينفذ نفس الـ interface، فالـ test سريع ومعزول ومش محتاج network.',
+          'Because the class under test depends on a contract rather than a real implementation that hits a DB or API. In the test you pass a fake or mock implementing the same interface, so the test is fast, isolated and network-free.',
+        ),
+        level: 'junior',
+        kind: 'concept',
+      },
+    ],
+    related: ['php-oop-inheritance-polymorphism', 'php-oop-dependency-injection', 'php-oop-solid', 'patterns'],
+    realWorld: [
+      t('PSR-3 (`LoggerInterface`) و PSR-16 (`CacheInterface`) و PSR-18 (HTTP client) interfaces بيخلوا أي library تشتغل مع أي implementation.', 'PSR-3 (`LoggerInterface`), PSR-16 (`CacheInterface`) and PSR-18 (HTTP client) interfaces let any library work with any implementation.'),
+      t('Laravel contracts (`Illuminate\\Contracts\\...`) كلها interfaces والـ container بيربطها بالـ implementations.', 'Laravel contracts (`Illuminate\\Contracts\\...`) are all interfaces that the container binds to implementations.'),
+    ],
+  },
 ];
 
 export default lessons;

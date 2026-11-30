@@ -4,9 +4,10 @@ import mediaQueries from './responsive/media-queries';
 import layouts from './responsive/layouts';
 import typography from './responsive/typography';
 import images from './responsive/images';
+import containerQueries from './responsive/container-queries';
 
 const mod: ModuleContent = {
   id: 'responsive',
-  lessons: [fundamentals, mediaQueries, layouts, typography, images],
+  lessons: [fundamentals, mediaQueries, layouts, typography, images, containerQueries],
 };
 export default mod;

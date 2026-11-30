@@ -4,11 +4,14 @@ A bilingual (Egyptian Arabic 🇪🇬 / English) learning platform that takes a 
 professional: web foundations, modern frontend (TypeScript, Tailwind, Angular, React, Next.js), backend (Node.js,
 Express, NestJS, PHP, Laravel), databases, software engineering, system design, projects and interview preparation.
 
+**Live site:** https://mohamedibrahim-at-areeb.github.io/complete-web-dev-guide/
+
 ```bash
 npm install
 npm run dev        # http://localhost:5173
 npm run build      # type-check + production build into dist/
 npm run validate   # validate all curriculum content
+npm run deploy     # build and publish to GitHub Pages (gh-pages branch)
 ```
 
 ## Stack

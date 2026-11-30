@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "deploy": "bash scripts/deploy.sh",
     "validate": "tsx scripts/validate.ts"
   },
   "dependencies": {

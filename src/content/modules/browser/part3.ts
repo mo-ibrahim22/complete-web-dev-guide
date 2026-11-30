@@ -505,5 +505,231 @@ function logout2() { bc.postMessage('logout'); location.assign('/login'); }` },
       t('Gmail و Google Docs بيستخدموا IndexedDB للـ offline mode.', 'Gmail and Google Docs use IndexedDB for offline mode.'),
     ],
   },
+  {
+    id: 'browser-rendering',
+    title: t('الـ Browser Rendering: Reflow و Repaint', 'Browser Rendering: Reflow and Repaint'),
+    summary: t(
+      'الـ critical rendering path من HTML لـ pixels (DOM، CSSOM، render tree، layout، paint، composite)، يعني إيه reflow و repaint، الـ layout thrashing وإزاي تتجنبه، والـ animations اللي بتشتغل على الـ compositor.',
+      'The critical rendering path from HTML to pixels (DOM, CSSOM, render tree, layout, paint, composite), what reflow and repaint mean, layout thrashing and how to avoid it, and compositor-only animations.',
+    ),
+    difficulty: 'advanced',
+    minutes: 22,
+    prerequisites: ['browser-dom', 'browser-event-loop'],
+    objectives: [
+      t('تشرح مراحل الـ rendering pipeline بالترتيب', 'Explain the rendering pipeline stages in order'),
+      t('تعرف أنهي CSS properties بتعمل layout أو paint أو composite بس', 'Know which CSS properties trigger layout, paint, or composite only'),
+      t('تكتشف وتصلح الـ layout thrashing', 'Detect and fix layout thrashing'),
+      t('تستخدم `requestAnimationFrame` و `transform` لـ animations ناعمة', 'Use `requestAnimationFrame` and `transform` for smooth animations'),
+    ],
+    sections: [
+      sec('pipeline', t('من HTML لـ pixels', 'From HTML to pixels'), [
+        p(
+          "لما الـ browser يستلم HTML بيعمل سلسلة خطوات اسمها **critical rendering path**: يحوّل الـ HTML لـ **DOM**، والـ CSS لـ **CSSOM**، يجمعهم في **render tree** (العناصر الظاهرة بس — `display: none` مش فيها)، يحسب **layout** (مكان وحجم كل box)، يعمل **paint** (يرسم الـ pixels في layers)، وفي الآخر **composite** (يركّب الـ layers على الـ GPU). الهدف 60 frame في الثانية، يعني عندك حوالي **16ms** لكل frame — والـ JS بتاعك جزء منهم.",
+          'When the browser receives HTML it runs a chain of steps called the **critical rendering path**: parse HTML into the **DOM** and CSS into the **CSSOM**, combine them into the **render tree** (visible elements only — `display: none` is excluded), compute **layout** (position and size of every box), **paint** (draw pixels into layers), and finally **composite** (assemble layers on the GPU). The target is 60 frames per second, giving roughly **16ms** per frame — and your JS is part of that budget.',
+        ),
+        diagram(`
+          flowchart LR
+            H["HTML"] --> DOM["DOM"]
+            C["CSS"] --> CSSOM["CSSOM"]
+            DOM --> RT["Render tree"]
+            CSSOM --> RT
+            RT --> L["Layout - reflow"]
+            L --> P["Paint - repaint"]
+            P --> CO["Composite - GPU"]
+            JS["JavaScript"] -.->|"changes DOM/styles"| DOM
+        `),
+        info(
+          'الـ CSS **render-blocking**: الـ browser مابيرسمش حاجة لحد ما الـ CSS يتحمل (عشان مايعرضش صفحة من غير style ويرجع يغيّرها). والـ `<script>` العادي **parser-blocking** — عشان كده بنستخدم `defer` أو `type="module"`.',
+          'CSS is **render-blocking**: the browser paints nothing until CSS loads (to avoid flashing unstyled content). A plain `<script>` is **parser-blocking** — hence `defer` or `type="module"`.',
+        ),
+      ]),
+      sec('reflow-repaint', t('Reflow مقابل Repaint مقابل Composite', 'Reflow vs repaint vs composite'), [
+        p(
+          "مش كل تغيير بنفس التكلفة. **Reflow (layout)**: تغيير بيأثر على الحجم أو المكان (`width`، `top`، `font-size`، إضافة عنصر) ⇒ الـ browser يعيد حساب الـ layout، وغالبًا لعناصر كتير حواليه، وبعدين paint و composite. **Repaint**: تغيير شكل من غير هندسة (`color`، `background`، `box-shadow`) ⇒ paint + composite. **Composite only**: `transform` و `opacity` على عنصر في layer لوحده ⇒ الـ GPU بيحركه من غير layout ولا paint. ده الأرخص.",
+          'Not every change costs the same. **Reflow (layout)**: changes affecting size or position (`width`, `top`, `font-size`, adding an element) => the browser recomputes layout, often for many surrounding elements, then paints and composites. **Repaint**: visual changes without geometry (`color`, `background`, `box-shadow`) => paint + composite. **Composite only**: `transform` and `opacity` on an element in its own layer => the GPU moves it with no layout or paint. The cheapest.',
+        ),
+        table(
+          [t('التغيير', 'Change'), 'Layout', 'Paint', 'Composite', t('التكلفة', 'Cost')],
+          ['`width`, `height`, `margin`, `top`, `left`, `font-size`', '✔', '✔', '✔', t('عالية', 'High')],
+          ['`color`, `background-color`, `box-shadow`, `visibility`', '—', '✔', '✔', t('متوسطة', 'Medium')],
+          ['`transform`, `opacity`', '—', '—', '✔', t('قليلة', 'Low')],
+        ),
+        code('css', `
+          /* Janky: animates layout every frame */
+          .toast.bad  { transition: top 300ms; }
+          .toast.bad.show { top: 20px; }
+
+          /* Smooth: compositor-only */
+          .toast { transition: transform 300ms, opacity 300ms; transform: translateY(-100%); opacity: 0; }
+          .toast.show { transform: translateY(0); opacity: 1; }
+        `, {
+          notes: [['6', '`transform` مابيأثرش على مكان العناصر التانية، فمفيش reflow.', '`transform` does not affect other elements\' positions, so there is no reflow.']],
+        }),
+        tip(
+          '`will-change: transform` بيقول للـ browser يجهز layer مقدمًا. استخدمه على عناصر محددة قبل الـ animation بس — كل layer بياخد GPU memory.',
+          '`will-change: transform` tells the browser to prepare a layer in advance. Use it only on specific elements about to animate — each layer costs GPU memory.',
+        ),
+      ]),
+      sec('thrashing', t('الـ Layout thrashing', 'Layout thrashing'), [
+        p(
+          "الـ browser **بيأجل** الـ layout لآخر الـ frame عشان يجمّع التغييرات. بس لو انت **قريت** قيمة layout (`offsetHeight`، `getBoundingClientRect()`، `scrollTop`، `getComputedStyle`) بعد ما **كتبت** style، الـ browser مضطر يعمل **forced synchronous layout** فورًا عشان يديك رقم صح. لو عملت كده جوه loop (اكتب، اقرا، اكتب، اقرا...) بتعمل layout مع كل iteration — ده الـ **layout thrashing**.",
+          'The browser **defers** layout to the end of the frame to batch changes. But if you **read** a layout value (`offsetHeight`, `getBoundingClientRect()`, `scrollTop`, `getComputedStyle`) after **writing** a style, the browser must perform a **forced synchronous layout** immediately to give you a correct number. Doing that in a loop (write, read, write, read...) triggers layout on every iteration — that is **layout thrashing**.',
+        ),
+        code('javascript', `
+          const items = document.querySelectorAll('.card');
+
+          // BAD: read/write interleaved => N forced layouts
+          items.forEach(el => {
+            const h = el.offsetHeight;          // read  (forces layout)
+            el.style.height = h * 2 + 'px';     // write (invalidates layout)
+          });
+
+          // GOOD: batch all reads, then all writes => 1 layout
+          const heights = [...items].map(el => el.offsetHeight);   // reads
+          items.forEach((el, i) => { el.style.height = heights[i] * 2 + 'px'; }); // writes
+        `, {
+          notes: [
+            ['5', 'من تاني iteration، القراية دي بتجبر layout لأن الـ iteration اللي قبلها كتبت.', 'From the second iteration on, this read forces layout because the previous iteration wrote.'],
+            ['10-11', 'نمط "read then write" — مكتبات زي fastdom بتعمله ليك.', 'The "read then write" pattern — libraries like fastdom do this for you.'],
+          ],
+        }),
+        p(
+          "للـ animations المبنية على JS، استخدم `requestAnimationFrame`: بينادي الـ callback **قبل** الـ paint الجاي مباشرة، مرة لكل frame، وبيقف لوحده لما التاب تبقى في الخلفية. `setTimeout(fn, 16)` مش متزامن مع الشاشة فبيعمل frames مكررة أو ضايعة. راجع [[browser-event-loop]].",
+          'For JS-driven animations use `requestAnimationFrame`: it calls back right **before** the next paint, once per frame, and pauses automatically in background tabs. `setTimeout(fn, 16)` is not synced to the display, causing doubled or dropped frames. See [[browser-event-loop]].',
+        ),
+        code('javascript', `
+          function animate(el, duration = 600) {
+            const start = performance.now();
+            function frame(now) {
+              const progress = Math.min((now - start) / duration, 1);
+              el.style.transform = \`translateX(\${progress * 300}px)\`;  // composite-only
+              if (progress < 1) requestAnimationFrame(frame);
+            }
+            requestAnimationFrame(frame);
+          }
+        `),
+        mistake(
+          'تعمل animation لـ `left` أو `width` بـ JS كل frame على عناصر كتير. على موبايل متوسط ده بيبقى 20 fps. استخدم `transform: translate/scale`.',
+          'Animating `left` or `width` with JS every frame on many elements. On a mid-range phone that drops to 20 fps. Use `transform: translate/scale`.',
+        ),
+      ]),
+      sec('tools-practices', t('الأدوات وأفضل الممارسات', 'Tools and best practices'), [
+        ul(
+          ['DevTools → Performance: سجّل وشوف المستطيلات البنفسجي (Layout) مع تحذير "Forced reflow".', 'DevTools → Performance: record and look for purple Layout blocks with a "Forced reflow" warning.'],
+          ['DevTools → Rendering: فعّل "Paint flashing" تشوف إيه بيتعاد رسمه، و "Layer borders".', 'DevTools → Rendering: enable "Paint flashing" to see what repaints, and "Layer borders".'],
+          ['اعمل تعديلات DOM كتير مرة واحدة: `DocumentFragment` أو `replaceChildren()` أو بناء HTML string.', 'Batch many DOM changes: a `DocumentFragment`, `replaceChildren()`, or building one HTML string.'],
+          ['غيّر `class` واحد بدل ما تعدل 5 inline styles.', 'Toggle one `class` instead of editing five inline styles.'],
+          ['`content-visibility: auto` على sections طويلة برا الشاشة بيأجل الـ layout والـ paint بتاعها.', '`content-visibility: auto` on long off-screen sections defers their layout and paint.'],
+          ['`contain: layout paint` بيعزل component عشان التغييرات جواه ماتأثرش على باقي الصفحة.', '`contain: layout paint` isolates a component so internal changes do not affect the rest of the page.'],
+        ),
+        version(
+          '`content-visibility` مدعوم في Chrome 85+ و Firefox 125+ و Safari 18+.',
+          '`content-visibility` is supported in Chrome 85+, Firefox 125+ and Safari 18+.',
+        ),
+        best(
+          'حدد الـ dimensions للصور والـ embeds (`width`/`height` أو `aspect-ratio`) عشان تمنع layout shifts (CLS) لما تتحمل.',
+          'Set dimensions on images and embeds (`width`/`height` or `aspect-ratio`) to prevent layout shifts (CLS) as they load.',
+        ),
+        warn(
+          'ماتعملش micro-optimization من غير قياس. ابدأ بالـ Performance panel، لاقي الـ long task أو الـ forced reflow الحقيقي، وبعدين صلّح.',
+          'Do not micro-optimize without measuring. Start with the Performance panel, find the real long task or forced reflow, then fix it.',
+        ),
+      ]),
+      sec('playground', t('جرّب بنفسك', 'Try it yourself'), [
+        playground({
+          html: `<div id="wrap"></div>`,
+          css: `.box { height: 10px; margin: 1px 0; background: steelblue; }`,
+          js: `const wrap = document.getElementById('wrap');
+const frag = document.createDocumentFragment();
+for (let i = 0; i < 1500; i++) { const d = document.createElement('div'); d.className = 'box'; frag.append(d); }
+wrap.append(frag);
+const boxes = [...wrap.children];
+
+let t0 = performance.now();
+boxes.forEach(b => { const w = b.offsetWidth; b.style.width = (w - 1) + 'px'; });
+console.log('interleaved read/write:', (performance.now() - t0).toFixed(1), 'ms');
+
+t0 = performance.now();
+const widths = boxes.map(b => b.offsetWidth);
+boxes.forEach((b, i) => { b.style.width = (widths[i] - 1) + 'px'; });
+console.log('batched reads then writes:', (performance.now() - t0).toFixed(1), 'ms');`,
+        }),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('أنهي property أرخص في الـ animation؟', 'Which property is cheapest to animate?'),
+        options: ['left', 'width', 'transform', 'margin-top'],
+        answer: 2,
+        explanation: t('`transform` composite-only؛ الباقي بيعمل layout.', '`transform` is composite-only; the rest trigger layout.'),
+        difficulty: 'beginner',
+      },
+      {
+        q: t('الكود ده بيعمل إيه: `el.style.width = "100px"; console.log(el.offsetWidth);`؟', 'What does this do: `el.style.width = "100px"; console.log(el.offsetWidth);`?'),
+        options: [t('ولا حاجة خاصة', 'Nothing special'), t('forced synchronous layout', 'A forced synchronous layout'), t('repaint بس', 'Only a repaint'), t('error', 'An error')],
+        answer: 1,
+        explanation: t('القراية بعد الكتابة بتجبر الـ browser يحسب الـ layout فورًا.', 'Reading after writing forces the browser to compute layout immediately.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('`visibility: hidden` مقابل `display: none` في الـ render tree؟', '`visibility: hidden` vs `display: none` in the render tree?'),
+        options: [
+          t('الاتنين مش موجودين', 'Both are absent'),
+          t('`display: none` مش موجود؛ `visibility: hidden` موجود وبياخد مساحة', '`display: none` is absent; `visibility: hidden` is present and takes space'),
+          t('الاتنين موجودين', 'Both are present'),
+          t('العكس', 'The opposite'),
+        ],
+        answer: 1,
+        explanation: t('عشان كده تبديل `display` بيعمل reflow، و `visibility` repaint بس.', 'That is why toggling `display` reflows, while `visibility` only repaints.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('صلّح infinite scroll بيعمل jank', 'Fix a janky infinite scroll'),
+        difficulty: 'advanced',
+        requirements: [
+          t('الكود ده بيضيف 50 item واحد واحد ويقرا `scrollHeight` بعد كل واحد. صلّحه:', 'This code appends 50 items one by one and reads `scrollHeight` after each. Fix it:'),
+          t('الكود: `items.forEach(i => { list.innerHTML += render(i); if (list.scrollHeight > max) trim(); })`', 'The code: `items.forEach(i => { list.innerHTML += render(i); if (list.scrollHeight > max) trim(); })`'),
+        ],
+        hints: [
+          t('`innerHTML +=` بيعيد parse كل الـ list في كل مرة — O(n²) — وبيمسح الـ listeners.', '`innerHTML +=` re-parses the whole list every time — O(n²) — and wipes listeners.'),
+        ],
+        expected: t('layout واحد بعد إضافة الـ batch كله.', 'A single layout after appending the whole batch.'),
+        solution: { lang: 'javascript', code: `function appendBatch(list, items, max) {
+  const frag = document.createDocumentFragment();
+  for (const item of items) {
+    const li = document.createElement('li');
+    li.textContent = item.title;          // safe from XSS too
+    frag.append(li);
+  }
+  list.append(frag);                      // one DOM insertion (write)
+  requestAnimationFrame(() => {
+    if (list.scrollHeight > max) trim();  // one read, after the write batch
+  });
+}` },
+        explanation: t('الـ fragment بيجمع كل الكتابات في insertion واحد، والقراية بقت مرة واحدة. ولو الـ list ضخمة جدًا، الحل الأكبر هو virtualization (رسم الظاهر بس).', 'The fragment batches every write into one insertion, and the read happens once. For very large lists, the bigger fix is virtualization (render only what is visible).'),
+      },
+    ],
+    interview: [
+      {
+        q: t('إيه الفرق بين reflow و repaint؟', 'What is the difference between reflow and repaint?'),
+        a: t('الـ reflow (layout) إعادة حساب أحجام وأماكن العناصر — غالي لأنه بيأثر على عناصر كتير وبيتبعه paint. الـ repaint إعادة رسم pixels من غير تغيير هندسة (لون، خلفية). و `transform`/`opacity` ممكن يتجنبوا الاتنين ويروحوا للـ composite بس.', 'Reflow (layout) recomputes element sizes and positions — expensive because it cascades to many elements and is followed by paint. Repaint redraws pixels without geometry changes (color, background). `transform`/`opacity` can skip both and only composite.'),
+        level: 'junior',
+        kind: 'concept',
+      },
+      {
+        q: t('صفحة بتعمل scroll بتقطيع. تبدأ منين؟', 'A page scrolls with stutter. Where do you start?'),
+        a: t('أسجل في Performance panel وأنا بعمل scroll: أدور على long tasks، forced reflows في scroll handlers، paint areas كبيرة (Paint flashing). الأسباب الشائعة: scroll listener بيقرا layout ويكتب (أحوله لـ IntersectionObserver أو rAF + passive)، `box-shadow`/`filter` تقيلة على عناصر كتير، صور من غير dimensions، أو `background-attachment: fixed`.', 'Record in the Performance panel while scrolling: look for long tasks, forced reflows in scroll handlers, large paint areas (Paint flashing). Common causes: a scroll listener reading and writing layout (move to IntersectionObserver or rAF + passive), heavy `box-shadow`/`filter` on many elements, images without dimensions, or `background-attachment: fixed`.'),
+        level: 'mid',
+        kind: 'debugging',
+      },
+    ],
+    related: ['browser-dom', 'browser-event-loop', 'browser-events', 'browser-debounce-throttle', 'performance'],
+    realWorld: [
+      t('Core Web Vitals (INP و CLS) بيقيسوا مباشرة نتايج المشاكل دي، وجوجل بيستخدمهم في الـ ranking.', 'Core Web Vitals (INP and CLS) directly measure these problems, and Google uses them in ranking.'),
+      t('مكتبات الـ animation زي Framer Motion و GSAP بتفضّل `transform` و `opacity` للسبب ده.', 'Animation libraries like Framer Motion and GSAP prefer `transform` and `opacity` for this reason.'),
+    ],
+  },
 ];
 export default lessons;

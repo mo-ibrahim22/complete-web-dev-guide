@@ -2366,6 +2366,311 @@ async sync(@ConnectedSocket() s: Socket, @MessageBody() dto: SyncDto) {
       t('علامة الصح الواحدة والاتنين في WhatsApp = server ack و delivery/read receipts.', 'WhatsApp\'s single and double ticks = server ack and delivery/read receipts.'),
     ],
   },
+  // ───────────────────────────────────────────────────────────── 8. Microservices e-commerce
+  {
+    id: 'nestjs-project-microservices-shop',
+    title: t('مشروع: E-commerce مبني بـ Microservices', 'Project: Microservices-based E-commerce'),
+    summary: t(
+      'نفكك الـ e-commerce لـ services: API gateway، orders، inventory، payments، notifications — Nx monorepo، contracts مشتركة، RabbitMQ للـ events، saga بالـ choreography للـ checkout، database per service، و tracing.',
+      'Split the e-commerce backend into services: API gateway, orders, inventory, payments, notifications — an Nx monorepo, shared contracts, RabbitMQ for events, a choreography saga for checkout, database per service, and tracing.',
+    ),
+    difficulty: 'advanced',
+    minutes: 25,
+    group: G,
+    prerequisites: ['nestjs-project-ecommerce', 'nestjs-microservices-transports', 'nestjs-microservices-gateway'],
+    objectives: [
+      t('تحدد حدود الـ services من الـ domain مش من الجداول', 'Draw service boundaries from the domain, not from tables'),
+      t('تبني checkout موزّع بـ saga و compensating actions بدل distributed transaction', 'Build a distributed checkout with a saga and compensating actions instead of a distributed transaction'),
+      t('تشارك contracts بين الـ services بـ type safety', 'Share contracts between services with type safety'),
+      t('تراقب request ماشي في 5 services بـ correlation IDs و OpenTelemetry', 'Observe a request across 5 services with correlation IDs and OpenTelemetry'),
+    ],
+    sections: [
+      sec('why', t('الأول: هل محتاج microservices أصلاً؟', 'First: do you even need microservices?'), [
+        p(
+          "بص بصراحة: الـ monolith اللي عملناه في [[nestjs-project-ecommerce]] هيخدم أغلب المتاجر سنين. الـ microservices بتحل مشاكل **تنظيمية وتشغيلية**: 5 فرق بتعمل deploy مستقل، الـ catalog محتاج 20 instance والـ payments 2، والـ payments محتاجة عزل عشان PCI. لو معندكش المشاكل دي، إنت بتشتري تعقيد من غير مقابل. المشروع ده بيفترض إننا وصلنا للمرحلة دي فعلاً.",
+          "Honestly: the monolith from [[nestjs-project-ecommerce]] will serve most stores for years. Microservices solve **organizational and operational** problems: 5 teams deploying independently, the catalog needing 20 instances while payments needs 2, and payments needing isolation for PCI. Without those problems you are buying complexity for nothing. This project assumes we really have reached that stage.",
+        ),
+        table(
+          [t('Service', 'Service'), t('بيملك', 'Owns'), t('DB', 'DB'), t('بيتكلم إزاي', 'Talks via')],
+          ['gateway', t('auth، routing، rate limiting، aggregation', 'Auth, routing, rate limiting, aggregation'), t('مفيش', 'None'), t('HTTP من برّه، TCP/RMQ لجوه', 'HTTP outside, TCP/RMQ inside')],
+          ['catalog', t('products، prices', 'Products, prices'), 'Postgres + Redis', t('request-response', 'Request-response')],
+          ['orders', t('orders والـ saga state', 'Orders and saga state'), 'Postgres', t('events', 'Events')],
+          ['inventory', t('stock و reservations', 'Stock and reservations'), 'Postgres', t('events', 'Events')],
+          ['payments', t('charges، refunds، webhooks', 'Charges, refunds, webhooks'), t('Postgres منفصل', 'Separate Postgres'), t('events', 'Events')],
+          ['notifications', t('email/SMS/push', 'Email/SMS/push'), 'Redis (BullMQ)', t('events بس', 'Events only')],
+        ),
+        warn(
+          "Database per service مش اختيار شكلي: لو orders بيعمل JOIN على جدول inventory، إنت عندك distributed monolith — كل عيوب الاتنين ومفيش ميزة.",
+          "Database per service is not cosmetic: if orders JOINs the inventory table, you have a distributed monolith — the drawbacks of both and the benefits of neither.",
+        ),
+      ]),
+      sec('repo', t('الـ Monorepo والـ Contracts', 'The monorepo and contracts'), [
+        code('text', `
+          apps/
+            gateway/        src/main.ts  -> NestFactory.create (HTTP)
+            orders/         src/main.ts  -> createMicroservice (RMQ)
+            inventory/
+            payments/
+            notifications/
+          libs/
+            contracts/      events.ts, commands.ts, patterns.ts   (pure types + constants)
+            observability/  otel.ts, correlation.interceptor.ts
+            testing/        rmq-test-harness.ts
+        `),
+        code('typescript', `
+          // libs/contracts/src/events.ts
+          export const Events = {
+            OrderCreated: 'order.created.v1',
+            StockReserved: 'inventory.reserved.v1',
+            StockRejected: 'inventory.rejected.v1',
+            PaymentSucceeded: 'payment.succeeded.v1',
+            PaymentFailed: 'payment.failed.v1',
+            OrderCancelled: 'order.cancelled.v1',
+          } as const;
+
+          export interface EventEnvelope<T> {
+            eventId: string;          // uuid, used for dedup
+            correlationId: string;    // same across the whole checkout
+            occurredAt: string;
+            data: T;
+          }
+          export interface OrderCreated { orderId: string; userId: string; items: { sku: string; qty: number }[]; totalCents: number; }
+          export interface StockReserved { orderId: string; reservationId: string; }
+        `, {
+          notes: [
+            [4, 'الـ `.v1` في اسم الـ event: لو احتجت تغيّر الـ shape بشكل breaking، تعمل v2 والـ consumers يهاجروا براحتهم.', 'The `.v1` suffix: for a breaking shape change, publish v2 and let consumers migrate at their own pace.'],
+            [12, 'كل event في envelope موحّد: id للـ dedup و correlationId للـ tracing.', 'Every event uses a uniform envelope: an id for dedup and a correlationId for tracing.'],
+          ],
+        }),
+        tip(
+          "الـ `libs/contracts` تبقى types و constants بس — ممنوع business logic. لو بقت shared logic، الـ services بقت coupled تاني وكل تعديل محتاج deploy للكل.",
+          "Keep `libs/contracts` to types and constants only — no business logic. Once it holds shared logic, services are coupled again and every change needs a deploy of all of them.",
+        ),
+      ]),
+      sec('saga', t('الـ Checkout saga (choreography)', 'The checkout saga (choreography)'), [
+        p(
+          "في الـ monolith كان الـ checkout transaction واحدة. هنا الـ stock في DB والـ order في DB والدفع في DB تالتة — مفيش transaction واحدة تغطيهم (وبلاش 2PC). الحل: **saga** — سلسلة خطوات local، ولكل خطوة **compensating action** لو اللي بعدها فشل.",
+          "In the monolith, checkout was one transaction. Here stock, orders and payments live in three databases — no single transaction spans them (and avoid 2PC). The solution: a **saga** — a chain of local steps, each with a **compensating action** if a later step fails.",
+        ),
+        diagram(`
+          sequenceDiagram
+            participant GW as Gateway
+            participant O as Orders
+            participant I as Inventory
+            participant P as Payments
+            participant N as Notifications
+            GW->>O: create order (command)
+            O->>O: order PENDING + outbox
+            O-)I: order.created
+            I->>I: reserve stock
+            alt stock ok
+              I-)P: inventory.reserved
+              P->>P: charge
+              alt payment ok
+                P-)O: payment.succeeded
+                O->>O: order CONFIRMED
+                O-)N: order.confirmed
+              else payment failed
+                P-)I: payment.failed
+                I->>I: release reservation (compensate)
+                P-)O: payment.failed
+                O->>O: order CANCELLED
+              end
+            else no stock
+              I-)O: inventory.rejected
+              O->>O: order CANCELLED
+            end
+        `),
+        code('typescript', `
+          // apps/inventory/src/inventory.controller.ts
+          @Controller()
+          export class InventoryController {
+            constructor(private readonly inventory: InventoryService, private readonly inbox: InboxService) {}
+
+            @EventPattern(Events.OrderCreated)
+            async onOrderCreated(@Payload() evt: EventEnvelope<OrderCreated>, @Ctx() ctx: RmqContext) {
+              const channel = ctx.getChannelRef();
+              const msg = ctx.getMessage();
+              try {
+                await this.inbox.once(evt.eventId, () => this.inventory.reserve(evt));
+                channel.ack(msg);
+              } catch (e) {
+                const retriable = !(e instanceof DomainError);
+                channel.nack(msg, false, retriable && !msg.fields.redelivered);
+              }
+            }
+
+            @EventPattern(Events.PaymentFailed)
+            async onPaymentFailed(@Payload() evt: EventEnvelope<{ orderId: string }>, @Ctx() ctx: RmqContext) {
+              await this.inbox.once(evt.eventId, () => this.inventory.release(evt.data.orderId));
+              ctx.getChannelRef().ack(ctx.getMessage());
+            }
+          }
+
+          // InventoryService.reserve (inside one local transaction)
+          async reserve(evt: EventEnvelope<OrderCreated>) {
+            await this.ds.transaction(async (em) => {
+              const ok = await this.tryDecrementAll(em, evt.data.items);       // FOR UPDATE, sorted skus
+              const event = ok
+                ? { type: Events.StockReserved, data: { orderId: evt.data.orderId, reservationId: randomUUID() } }
+                : { type: Events.StockRejected, data: { orderId: evt.data.orderId } };
+              await em.insert(Outbox, { ...event, correlationId: evt.correlationId });
+            });
+          }
+        `, {
+          notes: [
+            [7, 'الـ `noAck: false` في الـ RMQ options لازم عشان نعمل ack يدوي بعد ما الشغل يخلص.', '`noAck: false` in the RMQ options is required so we ack manually after the work is done.'],
+            [11, 'الـ inbox table بيسجّل الـ eventIds اللي اتعالجت (في نفس الـ transaction) — RabbitMQ at-least-once، فالـ dedup إجباري.', 'The inbox table records processed eventIds (in the same transaction) — RabbitMQ is at-least-once, so dedup is mandatory.'],
+            [15, 'Retry مرة واحدة للأخطاء المؤقتة؛ بعدها `requeue=false` يبعتها للـ dead-letter exchange.', 'Retry once for transient errors; after that `requeue=false` sends it to the dead-letter exchange.'],
+            [20, 'ده الـ compensating action: رجّع الـ stock المحجوز لما الدفع يفشل.', 'This is the compensating action: release reserved stock when payment fails.'],
+            [32, 'حتى الـ "رفض" event — الـ saga بتتقدم بالـ events في الحالتين، والـ outbox بيضمن إنها تتنشر.', 'Even rejection is an event — the saga advances by events either way, and the outbox guarantees publication.'],
+          ],
+        }),
+        table(
+          [t('', ''), t('Choreography', 'Choreography'), t('Orchestration', 'Orchestration')],
+          [t('مين بيقرر الخطوة الجاية', 'Who decides the next step'), t('كل service بيسمع ويتصرف', 'Each service listens and reacts'), t('orchestrator مركزي (مثلاً في orders)', 'A central orchestrator (e.g. in orders)')],
+          [t('مناسب لـ', 'Fits'), t('3-4 خطوات', '3-4 steps'), t('flows طويلة بشروط كتير', 'Long flows with many branches')],
+          [t('العيب', 'Drawback'), t('الـ flow مش مكتوب في مكان واحد', 'The flow is not written in one place'), t('الـ orchestrator ممكن يبقى god service', 'The orchestrator can become a god service')],
+          [t('أدوات', 'Tools'), 'RabbitMQ/Kafka events', t('Temporal، state machine في الـ DB', 'Temporal, a DB state machine')],
+        ),
+      ]),
+      sec('gateway', t('الـ Gateway والـ queries عبر الـ services', 'The gateway and cross-service queries'), [
+        code('typescript', `
+          @Controller('orders')
+          export class OrdersGatewayController {
+            constructor(@Inject('ORDERS') private readonly orders: ClientProxy, @Inject('CATALOG') private readonly catalog: ClientProxy) {}
+
+            @Post()
+            @HttpCode(202)
+            create(@CurrentUser() u: AuthUser, @Body() dto: CreateOrderDto, @Headers('idempotency-key') key: string) {
+              return this.orders.send(Commands.CreateOrder, { userId: u.id, key, ...dto }).pipe(timeout(3000));
+            }
+
+            @Get(':id')
+            async get(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() u: AuthUser) {
+              const order = await firstValueFrom(this.orders.send(Commands.GetOrder, { id, userId: u.id }).pipe(timeout(2000)));
+              const products = await firstValueFrom(
+                this.catalog.send(Commands.GetProductsBySku, order.items.map((i) => i.sku)).pipe(
+                  timeout(1000),
+                  catchError(() => of([])),
+                ),
+              );
+              return { ...order, items: order.items.map((i) => ({ ...i, product: products.find((p) => p.sku === i.sku) ?? null })) };
+            }
+          }
+        `, {
+          notes: [
+            [6, '`202 Accepted`: الـ order اتعمل بس لسه مخلصش (الـ saga شغالة). الـ client يعمل polling أو يسمع WebSocket.', '`202 Accepted`: the order exists but is not final (the saga is running). The client polls or listens on a WebSocket.'],
+            [8, 'أي call بين services لازم `timeout` — من غيره request واحد معلّق بيحجز resources للأبد.', 'Every inter-service call needs a `timeout` — without it a hung request holds resources forever.'],
+            [17, 'Graceful degradation: لو الـ catalog واقع، نرجّع الـ order من غير تفاصيل المنتج بدل 500.', 'Graceful degradation: if the catalog is down, return the order without product details instead of a 500.'],
+          ],
+        }),
+        info(
+          "الـ order بيحفظ snapshot من اسم المنتج والسعر وقت الشراء — فأغلب الشاشات مش محتاجة الـ catalog أصلاً. ده بيقلل الـ coupling وقت الـ runtime.",
+          "The order stores a snapshot of product name and price at purchase — so most screens do not need the catalog at all. That reduces runtime coupling.",
+        ),
+      ]),
+      sec('observability', t('الـ Observability والـ Deployment', 'Observability and deployment'), [
+        code('typescript', `
+          // libs/observability/src/otel.ts — imported FIRST in every main.ts
+          const sdk = new NodeSDK({
+            serviceName: process.env.SERVICE_NAME,
+            traceExporter: new OTLPTraceExporter({ url: process.env.OTEL_EXPORTER_OTLP_ENDPOINT }),
+            instrumentations: [getNodeAutoInstrumentations()],
+          });
+          sdk.start();
+        `, {
+          notes: [
+            [6, 'الـ auto-instrumentation بيعمل spans لـ HTTP و pg و amqplib و ioredis، وبينقل الـ trace context في الـ headers.', 'Auto-instrumentation creates spans for HTTP, pg, amqplib and ioredis, and propagates trace context in headers.'],
+          ],
+        }),
+        ul(
+          ["كل log line فيها `correlationId` و `service` (pino) ← تقدر تفلتر checkout واحد في Loki/Elastic عبر الـ 5 services.", "Every log line carries `correlationId` and `service` (pino) → filter one checkout across all 5 services in Loki/Elastic."],
+          ["Dashboard لكل queue: rate، consumer lag، و DLQ size؛ alert لو DLQ > 0.", "A dashboard per queue: rate, consumer lag and DLQ size; alert if DLQ > 0."],
+          ["Docker image لكل app من نفس الـ Dockerfile بـ build arg `APP`؛ CI بيعمل build للـ apps المتأثرة بس (`nx affected`).", "One Docker image per app from the same Dockerfile with an `APP` build arg; CI builds only affected apps (`nx affected`)."],
+          ["Kubernetes: deployment لكل service، HPA على CPU للـ gateway وعلى queue depth للـ consumers.", "Kubernetes: one deployment per service, HPA on CPU for the gateway and on queue depth for consumers."],
+          ["Contract tests: الـ consumer بيكتب test على الـ event shape اللي متوقعه، والـ producer CI بيشغّله (Pact).", "Contract tests: the consumer writes a test of the event shape it expects, and the producer's CI runs it (Pact)."],
+        ),
+        mistake(
+          "إنك تبدأ مشروع جديد بـ 8 microservices من أول يوم. ابدأ بـ modular monolith بحدود واضحة (زي [[nestjs-architecture-structure]])، وافصل service لما يبقى فيه سبب قابل للقياس.",
+          "Starting a new project with 8 microservices on day one. Start with a modular monolith with clear boundaries (as in [[nestjs-architecture-structure]]), and extract a service when there is a measurable reason.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('ليه بنستخدم saga بدل distributed transaction؟', 'Why use a saga instead of a distributed transaction?'),
+        options: [t('أسرع في الكتابة', 'Faster to write'), t('2PC بيقفل resources عبر services وبيقلل الـ availability، والـ brokers أصلاً مش بتدعمه كويس', '2PC locks resources across services, hurts availability, and brokers barely support it'), t('الـ saga بتضمن isolation', 'Sagas guarantee isolation'), t('Nest مبيدعمش transactions', 'Nest has no transactions')],
+        answer: 1,
+        explanation: t('الـ saga بتدّيك eventual consistency بخطوات local و compensations، على حساب الـ isolation.', 'A saga gives eventual consistency with local steps and compensations, at the cost of isolation.'),
+        difficulty: 'advanced',
+      },
+      {
+        q: t('Inventory استقبل نفس `order.created` مرتين. المفروض؟', 'Inventory received the same `order.created` twice. What should happen?'),
+        options: [t('يحجز مرتين', 'Reserve twice'), t('الـ inbox يكتشف الـ eventId ويتجاهل التانية', 'The inbox detects the eventId and ignores the second'), t('يرمي error', 'Throw an error'), t('يعمل nack', 'Nack it')],
+        answer: 1,
+        explanation: t('الـ at-least-once delivery مع consumer idempotent = effectively-once.', 'At-least-once delivery + an idempotent consumer = effectively-once.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('إيه علامة الـ distributed monolith؟', 'What signals a distributed monolith?'),
+        options: [t('كل service ليه Dockerfile', 'Each service has a Dockerfile'), t('services بتشارك نفس الـ DB ولازم تتعمل deploy مع بعض', 'Services share a DB and must deploy together'), t('استخدام RabbitMQ', 'Using RabbitMQ'), t('وجود gateway', 'Having a gateway')],
+        answer: 1,
+        explanation: t('الـ coupling في الـ data والـ deploy بيلغي كل فايدة الفصل.', 'Data and deploy coupling cancels every benefit of splitting.'),
+        difficulty: 'intermediate',
+      },
+    ],
+    exercises: [
+      {
+        title: t('Saga timeout', 'Saga timeout'),
+        difficulty: 'advanced',
+        requirements: [
+          t('لو order فضل `PENDING` أكتر من 10 دقايق (event ضاع أو service واقف)، الغيه', 'If an order stays `PENDING` over 10 minutes (lost event or service down), cancel it'),
+          t('انشر `order.cancelled.v1` عشان inventory يرجّع الحجز و payments يعمل refund لو اتخصم', 'Publish `order.cancelled.v1` so inventory releases stock and payments refunds if charged'),
+        ],
+        solution: {
+          lang: 'typescript',
+          code: `@Cron(CronExpression.EVERY_MINUTE)
+async expireStuckOrders() {
+  await this.ds.transaction(async (em) => {
+    const stuck: { id: string; correlation_id: string }[] = await em.query(\`
+      UPDATE orders SET status = 'CANCELLED', cancel_reason = 'saga_timeout'
+      WHERE status = 'PENDING' AND created_at < now() - interval '10 minutes'
+      RETURNING id, correlation_id\`);
+    if (stuck.length) {
+      await em.insert(Outbox, stuck.map((o) => ({
+        type: Events.OrderCancelled, correlationId: o.correlation_id, data: { orderId: o.id },
+      })));
+    }
+  });
+}
+// inventory: @EventPattern(Events.OrderCancelled) -> release (idempotent)
+// payments:  @EventPattern(Events.OrderCancelled) -> refund if a charge exists (idempotent)`,
+        },
+        explanation: t('كل saga محتاجة timeout، لأن غياب الـ event نفسه نوع من الفشل.', 'Every saga needs a timeout, because a missing event is itself a failure mode.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('صمم checkout في microservices architecture.', 'Design checkout in a microservices architecture.'),
+        a: t('Orders بيعمل order PENDING + outbox event. Inventory بيحجز (local TX + outbox) وينشر reserved/rejected. Payments بيخصم وينشر succeeded/failed. Compensations: release stock و cancel order. كل consumer idempotent بـ inbox، manual ack، DLQ، saga timeout، correlationId و OpenTelemetry. الـ gateway بيرجّع 202 والـ client بيتابع الحالة.', 'Orders creates a PENDING order + outbox event. Inventory reserves (local TX + outbox) and publishes reserved/rejected. Payments charges and publishes succeeded/failed. Compensations: release stock and cancel the order. Every consumer is idempotent via an inbox, with manual ack, DLQ, a saga timeout, correlationId and OpenTelemetry. The gateway returns 202 and the client tracks status.'),
+        level: 'advanced',
+        kind: 'scenario',
+        followUps: [t('إمتى تختار orchestration بدل choreography؟', 'When would you choose orchestration over choreography?')],
+      },
+      {
+        q: t('إزاي تعمل versioning للـ events؟', 'How do you version events?'),
+        a: t('Additive changes (حقول اختيارية جديدة) مش breaking. للـ breaking: اسم جديد `.v2`، الـ producer ينشر الاتنين فترة، الـ consumers يهاجروا، وبعدين v1 يتشال. ومع contract tests عشان تكتشف الكسر في الـ CI.', 'Additive changes (new optional fields) are non-breaking. For breaking ones: a new `.v2` name, the producer publishes both for a while, consumers migrate, then v1 is removed. Add contract tests to catch breakage in CI.'),
+        level: 'advanced',
+        kind: 'concept',
+      },
+    ],
+    related: ['nestjs-microservices-intro', 'nestjs-microservices-transports', 'nestjs-microservices-gateway', 'nestjs-project-ecommerce', 'distributed'],
+    realWorld: [
+      t('Amazon و Uber بيستخدموا sagas للـ flows اللي بتعدّي على services كتير، وغالباً بـ orchestrators زي Temporal/Cadence.', 'Amazon and Uber use sagas for flows spanning many services, often with orchestrators like Temporal/Cadence.'),
+      t('Shopify فضلت modular monolith كبير وبتفصل services بحذر — دليل إن الـ monolith مش عيب.', 'Shopify stayed a large modular monolith and extracts services carefully — proof that a monolith is not a flaw.'),
+    ],
+  },
 ];
 
 export default lessons;

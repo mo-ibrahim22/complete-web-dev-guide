@@ -296,6 +296,261 @@ it.each([
       t('اختبار الـ guards لوحدها بيمنع ثغرات صلاحيات قبل ما توصل production.', 'Testing guards in isolation catches authorisation bugs before production.'),
     ],
   },
+  // ───────────────────────────────────────────────────────────── 2. Integration & e2e
+  {
+    id: 'nestjs-testing-e2e',
+    title: t('Integration و E2E Testing: Supertest و Testcontainers والـ Auth', 'Integration and E2E Testing: Supertest, Testcontainers and Auth'),
+    summary: t(
+      'إزاي تشغّل الـ app كله في الـ test، تختبر الـ endpoints بـ supertest، تستخدم PostgreSQL حقيقية بـ Testcontainers، وتختبر الـ authentication والـ authorization.',
+      'How to boot the whole app in tests, hit endpoints with supertest, use a real PostgreSQL via Testcontainers, and test authentication and authorisation.',
+    ),
+    difficulty: 'advanced',
+    minutes: 24,
+    group: G,
+    prerequisites: ['nestjs-testing-unit'],
+    objectives: [
+      t('تبني e2e test بـ `createNestApplication` و supertest', 'Build e2e tests with `createNestApplication` and supertest'),
+      t('تطبّق نفس الـ global config (pipes، prefix) في الـ test', 'Apply the same global config (pipes, prefix) in tests'),
+      t('تشغّل DB حقيقية معزولة بـ Testcontainers وتنظفها بين الـ tests', 'Run an isolated real DB with Testcontainers and clean it between tests'),
+      t('تختبر flows الـ auth: 401 و 403 و refresh', 'Test auth flows: 401, 403 and refresh'),
+    ],
+    sections: [
+      sec('setup', t('أول E2E Test', 'A first e2e test'), [
+        p(
+          "الـ e2e test بيبني الـ `AppModule` الحقيقي وبيشغّل HTTP server حقيقي (من غير port — supertest بيستخدم `app.getHttpServer()` مباشرة). المشكلة الكلاسيكية: الإعدادات اللي في `main.ts` (`useGlobalPipes`، `setGlobalPrefix`، `enableVersioning`) **مش** بتتطبق لوحدها. الحل: حطها في function مشتركة.",
+          "An e2e test builds the real `AppModule` and starts a real HTTP server (no port needed — supertest uses `app.getHttpServer()` directly). The classic trap: settings in `main.ts` (`useGlobalPipes`, `setGlobalPrefix`, `enableVersioning`) are **not** applied automatically. The fix: put them in a shared function.",
+        ),
+        code('typescript', `
+          // src/setup-app.ts
+          export function setupApp(app: INestApplication) {
+            app.setGlobalPrefix('api');
+            app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
+            app.enableShutdownHooks();
+            return app;
+          }
+          // main.ts:  const app = setupApp(await NestFactory.create(AppModule)); await app.listen(3000);
+        `, {
+          notes: [[1, 'أو الأحسن: سجّل الـ pipe كـ `APP_PIPE` provider في الـ AppModule، فيتطبق تلقائياً في الـ tests.', 'Even better: register the pipe as an `APP_PIPE` provider in AppModule so it applies automatically in tests.']],
+        }),
+        code('typescript', `
+          // test/tasks.e2e-spec.ts
+          import request from 'supertest';
+
+          describe('Tasks (e2e)', () => {
+            let app: INestApplication;
+
+            beforeAll(async () => {
+              const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+                .overrideProvider(MailService).useValue({ send: jest.fn() })
+                .compile();
+              app = setupApp(moduleRef.createNestApplication());
+              await app.init();
+            });
+
+            afterAll(() => app.close());
+
+            it('POST /api/tasks validates the body', () =>
+              request(app.getHttpServer())
+                .post('/api/tasks')
+                .send({ title: '', hacker: true })
+                .expect(400)
+                .expect(({ body }) => {
+                  expect(body.message).toEqual(expect.arrayContaining([
+                    'title should not be empty',
+                    'property hacker should not exist',
+                  ]));
+                }));
+          });
+        `, {
+          notes: [
+            [9, 'بنبدّل الخدمات الخارجية (mail، payment gateway) بس — الباقي حقيقي.', 'Only external services (mail, payment gateway) are replaced — everything else is real.'],
+            [12, '`init()` بيشغّل الـ lifecycle hooks ويسجّل الـ routes من غير `listen`.', '`init()` runs lifecycle hooks and registers routes without `listen`.'],
+            [15, 'من غير `close()` Jest بيفضل مستني الـ DB connections: "Jest did not exit".', 'Without `close()` Jest hangs on open DB connections: "Jest did not exit".'],
+          ],
+          output: `PASS test/tasks.e2e-spec.ts
+  Tasks (e2e)
+    ✓ POST /api/tasks validates the body (38 ms)`,
+        }),
+      ]),
+      sec('db', t('DB حقيقية بـ Testcontainers', 'A real DB with Testcontainers'), [
+        p(
+          "الـ mocks مش بتكشف أخطاء الـ SQL ولا الـ constraints ولا الـ migrations. Testcontainers بيشغّل Postgres في Docker container لكل test run، وبيدّيك connection string. مفيش «شغالة عندي ومش شغالة في CI».",
+          "Mocks do not catch SQL errors, constraint violations or migration issues. Testcontainers starts Postgres in a Docker container per test run and hands you the connection string. No more \"works on my machine but not in CI\".",
+        ),
+        code('typescript', `
+          // test/global-setup.ts  (jest "globalSetup")
+          import { PostgreSqlContainer } from '@testcontainers/postgresql';
+
+          export default async () => {
+            const pg = await new PostgreSqlContainer('postgres:17-alpine').start();
+            process.env.DATABASE_URL = pg.getConnectionUri();
+            (globalThis as any).__PG__ = pg;
+          };
+
+          // test/global-teardown.ts
+          export default async () => { await (globalThis as any).__PG__?.stop(); };
+        `, {
+          title: t('تشغيل Postgres مرة واحدة لكل الـ suite', 'Start Postgres once per suite'),
+          notes: [[5, 'نفس الـ major version اللي في production عشان الـ behaviour يطابق.', 'Same major version as production so behaviour matches.']],
+        }),
+        code('typescript', `
+          // test/utils/db.ts
+          export async function resetDb(app: INestApplication) {
+            const ds = app.get(DataSource);
+            const tables = ds.entityMetadatas.map((m) => \`"\${m.tableName}"\`).join(', ');
+            await ds.query(\`TRUNCATE \${tables} RESTART IDENTITY CASCADE\`);
+          }
+
+          // in the spec
+          beforeAll(async () => {
+            // ... createNestApplication, init
+            await app.get(DataSource).runMigrations(); // test the real migrations
+          });
+          beforeEach(() => resetDb(app));
+        `, {
+          notes: [
+            [5, '`TRUNCATE ... CASCADE` أسرع بكتير من `DELETE` ومن إعادة إنشاء الـ schema.', '`TRUNCATE ... CASCADE` is much faster than `DELETE` or recreating the schema.'],
+            [11, 'تشغيل الـ migrations بدل `synchronize: true` بيختبر الـ migrations نفسها.', 'Running migrations instead of `synchronize: true` tests the migrations themselves.'],
+          ],
+        }),
+        table(
+          [t('الاستراتيجية', 'Strategy'), t('السرعة', 'Speed'), t('العزل', 'Isolation'), t('ملاحظة', 'Note')],
+          [t('TRUNCATE قبل كل test', 'TRUNCATE before each test'), t('كويسة', 'Good'), t('كامل', 'Full'), t('الأبسط والأكثر أماناً', 'Simplest and safest')],
+          [t('transaction + rollback لكل test', 'Transaction + rollback per test'), t('الأسرع', 'Fastest'), t('كامل', 'Full'), t('صعب لو الكود بيفتح transactions لوحده', 'Hard if code opens its own transactions')],
+          [t('DB منفصلة لكل Jest worker', 'Separate DB per Jest worker'), t('عالية بالتوازي', 'High in parallel'), t('كامل', 'Full'), t('استخدم `JEST_WORKER_ID` في اسم الـ DB', 'Use `JEST_WORKER_ID` in the DB name')],
+          ['SQLite in-memory', t('سريعة', 'Fast'), t('كامل', 'Full'), t('مش زي Postgres — بتخبي bugs', 'Not Postgres — hides bugs')],
+        ),
+      ]),
+      sec('auth', t('اختبار الـ Auth', 'Testing auth'), [
+        code('typescript', `
+          async function loginAs(app: INestApplication, role: 'admin' | 'customer') {
+            const email = \`\${role}-\${Date.now()}@test.local\`;
+            await app.get(UsersService).createWithRole({ email, password: 'Passw0rd!' }, role);
+            const res = await request(app.getHttpServer())
+              .post('/api/auth/login').send({ email, password: 'Passw0rd!' }).expect(200);
+            return res.body.accessToken as string;
+          }
+
+          it('401 without a token', () =>
+            request(app.getHttpServer()).get('/api/admin/users').expect(401));
+
+          it('403 for a customer', async () => {
+            const token = await loginAs(app, 'customer');
+            await request(app.getHttpServer()).get('/api/admin/users').auth(token, { type: 'bearer' }).expect(403);
+          });
+
+          it('200 for an admin', async () => {
+            const token = await loginAs(app, 'admin');
+            await request(app.getHttpServer()).get('/api/admin/users').auth(token, { type: 'bearer' }).expect(200);
+          });
+
+          it('rotates the refresh token and rejects reuse', async () => {
+            const agent = request.agent(app.getHttpServer()); // keeps cookies
+            await agent.post('/api/auth/login').send({ email: 'a@test.local', password: 'Passw0rd!' });
+            const first = await agent.post('/api/auth/refresh').expect(200);
+            const oldCookie = first.headers['set-cookie'];
+            await agent.post('/api/auth/refresh').expect(200);
+            await request(app.getHttpServer()).post('/api/auth/refresh').set('Cookie', oldCookie).expect(401);
+          });
+        `, {
+          notes: [
+            [1, 'بنعمل login حقيقي بدل ما نزوّر JWT — كده بنختبر الـ strategy والـ guard فعلاً.', 'We log in for real instead of forging a JWT — this actually exercises the strategy and guard.'],
+            [22, '`request.agent` بيحفظ الـ cookies بين الـ requests زي المتصفح.', '`request.agent` keeps cookies across requests like a browser.'],
+            [27, 'reuse detection: الـ refresh token القديم لازم يترفض بعد الـ rotation.', 'Reuse detection: the old refresh token must be rejected after rotation.'],
+          ],
+        }),
+        tip(
+          "اختبر الـ 401 و 403 لكل endpoint حساس في table-driven test (`it.each`) — أرخص حماية ضد إن حد ينسى `@UseGuards` على route جديد.",
+          "Test 401 and 403 for every sensitive endpoint in a table-driven test (`it.each`) — the cheapest protection against someone forgetting `@UseGuards` on a new route.",
+        ),
+      ]),
+      sec('practices', t('أفضل ممارسات وأخطاء شائعة', 'Best practices and common mistakes'), [
+        ul(
+          ["شغّل الـ e2e بـ `--runInBand` أو DB لكل worker — الـ tests المتوازية على نفس الـ DB بتتداخل.", "Run e2e with `--runInBand` or one DB per worker — parallel tests on one DB interfere."],
+          ["استخدم factories (`makeUser({ role: 'admin' })`) بدل JSON fixtures طويلة.", "Use factories (`makeUser({ role: 'admin' })`) instead of long JSON fixtures."],
+          ["الوقت: استخدم `jest.useFakeTimers()` أو inject `Clock` provider بدل `Date.now()` المباشر.", "Time: use `jest.useFakeTimers()` or inject a `Clock` provider instead of calling `Date.now()` directly."],
+          ["الـ queues: في الـ e2e إما تبدّل الـ producer بـ mock وتتأكد إن الـ job اتضاف، أو تشغّل Redis container وتستنى الـ job يخلص.", "Queues: in e2e either replace the producer with a mock and assert the job was added, or run a Redis container and wait for the job to finish."],
+        ),
+        mistake(
+          "`synchronize: true` في الـ tests: الـ schema بيتعمل من الـ entities مش من الـ migrations، فـ migration بايظة بتعدي الـ CI وتقع في production.",
+          "`synchronize: true` in tests: the schema is built from entities, not migrations, so a broken migration passes CI and fails in production.",
+        ),
+        best(
+          "خلي الـ CI يشغّل: lint → unit → e2e (بـ Testcontainers أو service containers في GitHub Actions) → build. والـ coverage مقياس مساعد مش هدف.",
+          "Have CI run: lint → unit → e2e (via Testcontainers or GitHub Actions service containers) → build. Treat coverage as a signal, not a goal.",
+        ),
+      ]),
+    ],
+    quiz: [
+      {
+        q: t('ليه الـ ValidationPipe مش شغال في الـ e2e test رغم إنه شغال في الـ app؟', 'Why does ValidationPipe not run in an e2e test although it works in the app?'),
+        options: [t('supertest بيمنعه', 'supertest blocks it'), t('اتسجل بـ `useGlobalPipes` في `main.ts` والـ test مش بيشغّل `main.ts`', 'It was registered with `useGlobalPipes` in `main.ts`, which tests do not run'), t('Jest مش بيدعم decorators', 'Jest lacks decorators'), t('لازم port', 'A port is required')],
+        answer: 1,
+        explanation: t('استخدم `setupApp()` مشتركة أو `APP_PIPE`.', 'Use a shared `setupApp()` or `APP_PIPE`.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('أحسن طريقة لاختبار migrations؟', 'Best way to test migrations?'),
+        options: ['synchronize: true', t('تشغيلها على Postgres حقيقية في الـ tests', 'Run them on real Postgres in tests'), 'SQLite', t('يدوي', 'Manually')],
+        answer: 1,
+        explanation: t('Testcontainers + `runMigrations()`.', 'Testcontainers + `runMigrations()`.'),
+        difficulty: 'intermediate',
+      },
+      {
+        q: t('`request.agent(server)` بيفيد في إيه؟', 'What is `request.agent(server)` useful for?'),
+        options: [t('السرعة', 'Speed'), t('حفظ الـ cookies بين الـ requests', 'Keeping cookies across requests'), t('mock للـ DB', 'Mocking the DB'), t('التوازي', 'Parallelism')],
+        answer: 1,
+        explanation: t('مفيد لـ sessions و refresh tokens في cookies.', 'Useful for sessions and refresh tokens stored in cookies.'),
+        difficulty: 'beginner',
+      },
+    ],
+    exercises: [
+      {
+        title: t('حماية كل الـ admin routes', 'Guard every admin route'),
+        difficulty: 'advanced',
+        requirements: [
+          t('`it.each` على list من `[method, path]` لكل الـ admin endpoints', '`it.each` over a list of `[method, path]` for every admin endpoint'),
+          t('تتأكد من 401 بدون token و 403 بـ customer token', 'Assert 401 without a token and 403 with a customer token'),
+        ],
+        solution: {
+          lang: 'typescript',
+          code: `const adminRoutes: [string, string][] = [
+  ['get', '/api/admin/users'],
+  ['delete', '/api/admin/users/1'],
+  ['patch', '/api/admin/settings'],
+];
+
+describe.each(adminRoutes)('%s %s', (method, path) => {
+  it('401 anonymous', () => (request(app.getHttpServer()) as any)[method](path).expect(401));
+  it('403 customer', async () => {
+    const token = await loginAs(app, 'customer');
+    await (request(app.getHttpServer()) as any)[method](path).auth(token, { type: 'bearer' }).expect(403);
+  });
+});`,
+        },
+        explanation: t('أي route admin جديد بيتضاف للـ list، والـ test بيكشف لو الـ guard اتنسى.', 'Every new admin route is added to the list, and the test catches a forgotten guard.'),
+      },
+    ],
+    interview: [
+      {
+        q: t('إيه الفرق بين integration و e2e test في Nest؟ وإزاي تختار DB للـ tests؟', 'Difference between integration and e2e tests in Nest, and how do you choose a test DB?'),
+        a: t('الـ integration بيختبر module أو مجموعة providers مع dependencies حقيقية (DB) من غير HTTP. الـ e2e بيشغّل الـ app كله ويضرب HTTP بـ supertest. للـ DB: نفس الـ engine والـ version بتاع production عبر Testcontainers، مع migrations حقيقية و TRUNCATE بين الـ tests. SQLite بتخبي فروق (JSONB، locking، case sensitivity).', 'Integration tests exercise a module or providers with real dependencies (DB) without HTTP. E2E tests boot the whole app and hit HTTP with supertest. For the DB: the same engine and version as production via Testcontainers, with real migrations and TRUNCATE between tests. SQLite hides differences (JSONB, locking, case sensitivity).'),
+        level: 'mid',
+        kind: 'concept',
+      },
+      {
+        q: t('الـ e2e tests بتعدي لوحدها وبتفشل مع بعض. ليه؟', 'E2E tests pass individually but fail together. Why?'),
+        a: t('state مشترك: DB مش بتتنضف، tests متوازية على نفس الـ DB، singletons فيها cache، أو mocks مش بتتعمل reset. الحل: reset في `beforeEach`، `--runInBand` أو DB لكل worker، `jest.clearAllMocks()`، وبيانات unique (emails بـ timestamp).', 'Shared state: the DB is not cleaned, parallel tests share one DB, singletons hold cache, or mocks are not reset. Fix: reset in `beforeEach`, `--runInBand` or a DB per worker, `jest.clearAllMocks()`, and unique data (timestamped emails).'),
+        level: 'mid',
+        kind: 'debugging',
+      },
+    ],
+    related: ['nestjs-testing-unit', 'nestjs-deploy-observability', 'testing'],
+    realWorld: [
+      t('GitHub Actions بيشغّل Testcontainers على `ubuntu-latest` من غير إعداد إضافي.', 'GitHub Actions runs Testcontainers on `ubuntu-latest` with no extra setup.'),
+      t('اختبارات الـ 401/403 بتتعمل gate إجباري قبل الـ merge في فرق الـ fintech.', 'Fintech teams make 401/403 tests a mandatory gate before merge.'),
+    ],
+  },
 ];
 
 export default lessons;

@@ -4,15 +4,16 @@ A bilingual (Egyptian Arabic 🇪🇬 / English) learning platform that takes a 
 professional: web foundations, modern frontend (TypeScript, Tailwind, Angular, React, Next.js), backend (Node.js,
 Express, NestJS, PHP, Laravel), databases, software engineering, system design, projects and interview preparation.
 
-**Live site:** https://mohamedibrahim-at-areeb.github.io/complete-web-dev-guide/
+**Live site:** https://mo-ibrahim22.github.io/complete-web-dev-guide/
 
 ```bash
 npm install
 npm run dev        # http://localhost:5173
 npm run build      # type-check + production build into dist/
 npm run validate   # validate all curriculum content
-npm run deploy     # build and publish to GitHub Pages (gh-pages branch)
 ```
+
+Every push to `main` is validated, built and deployed to GitHub Pages by `.github/workflows/deploy.yml`.
 
 ## Stack
 React 19 · TypeScript · Vite · Tailwind CSS v4 · React Router (hash routing, works on any static host) ·

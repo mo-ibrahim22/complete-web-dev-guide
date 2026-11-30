@@ -247,7 +247,7 @@ const lesson: Lesson = {
       kind: 'scenario',
     },
   ],
-  related: ['security-password-hashing', 'security-owasp-top10', 'security-authn-vs-authz', 'scalability', 'redis', 'laravel'],
+  related: ['security-password-hashing', 'security-owasp-top10', 'security-authn-vs-authz', 'scalability', 'caching-messaging', 'laravel'],
   realWorld: [
     t('GitHub API: 5000 request في الساعة للـ authenticated، وبيرجع `x-ratelimit-remaining` في كل response.', 'The GitHub API: 5000 requests/hour when authenticated, returning `x-ratelimit-remaining` on every response.'),
     t('Stripe بيستخدم token buckets متعددة بما فيها concurrency limiter على الـ requests الشغالة في نفس الوقت.', 'Stripe uses multiple token buckets including a concurrency limiter on in-flight requests.'),

@@ -8,6 +8,7 @@ import { LessonPage } from './pages/LessonPage';
 import { BookmarksPage } from './pages/BookmarksPage';
 import { InterviewPage } from './pages/InterviewPage';
 import { ProgressPage } from './pages/ProgressPage';
+import { AboutPage } from './pages/AboutPage';
 import { NotFound } from './pages/NotFound';
 
 export default function App() {
@@ -23,6 +24,7 @@ export default function App() {
               <Route path="bookmarks" element={<BookmarksPage />} />
               <Route path="interview" element={<InterviewPage />} />
               <Route path="progress" element={<ProgressPage />} />
+              <Route path="about" element={<AboutPage />} />
               <Route path="*" element={<NotFound />} />
             </Route>
           </Routes>

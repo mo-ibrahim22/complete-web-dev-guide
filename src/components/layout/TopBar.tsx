@@ -1,5 +1,5 @@
 import { Link, NavLink } from 'react-router-dom';
-import { Bookmark, GraduationCap, Keyboard, Menu, Moon, Search, Settings, Sun, Mic } from 'lucide-react';
+import { Bookmark, GraduationCap, Info, Keyboard, Menu, Moon, Search, Settings, Sun, Mic } from 'lucide-react';
 import { useT } from '../../i18n/useT';
 import { useApp } from '../../store/AppState';
 import { useProgress } from '../../hooks/useProgress';
@@ -14,7 +14,7 @@ export function TopBar() {
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
   const navCls = ({ isActive }: { isActive: boolean }) =>
-    `hidden items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm md:inline-flex ${isActive ? 'bg-sunk text-fg' : 'text-muted hover:bg-sunk hover:text-fg'}`;
+    `hidden items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm lg:inline-flex ${isActive ? 'bg-sunk text-fg' : 'text-muted hover:bg-sunk hover:text-fg'}`;
 
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-bg/85 backdrop-blur-md">
@@ -51,6 +51,9 @@ export function TopBar() {
           <NavLink to="/bookmarks" className={navCls}>
             <Bookmark size={15} /> {tr('bookmarks')}
           </NavLink>
+          <NavLink to="/about" className={navCls}>
+            <Info size={15} /> {tr('about')}
+          </NavLink>
           <NavLink to="/progress" className={({ isActive }) => `flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm ${isActive ? 'bg-sunk' : 'hover:bg-sunk'}`} title={tr('overall')}>
             <ProgressRing value={progress.overall} size={20} stroke={3} />
             <span className="hidden font-mono text-xs text-muted sm:inline">{num(Math.round(progress.overall * 100))}%</span>
@@ -78,16 +81,19 @@ export function TopBar() {
           </button>
         </nav>
       </div>
-      {/* mobile secondary nav */}
-      <div className="flex gap-1 overflow-x-auto border-t border-line px-3 py-1 md:hidden">
-        <NavLink to="/" end className={({ isActive }) => `inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs ${isActive ? 'bg-sunk text-fg' : 'text-muted'}`}>
-          <GraduationCap size={13} /> {tr('curriculum')}
+      {/* mobile and tablet secondary nav */}
+      <div className="flex gap-1 overflow-x-auto border-t border-line px-3 py-1 lg:hidden">
+        <NavLink to="/" end className={({ isActive }) => `inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs ${isActive ? 'bg-sunk text-fg' : 'text-muted'}`}>
+          <GraduationCap size={13} className="max-[359px]:hidden" /> {tr('curriculum')}
         </NavLink>
-        <NavLink to="/interview" className={({ isActive }) => `inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs ${isActive ? 'bg-sunk text-fg' : 'text-muted'}`}>
-          <Mic size={13} /> {tr('interview')}
+        <NavLink to="/interview" className={({ isActive }) => `inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs ${isActive ? 'bg-sunk text-fg' : 'text-muted'}`}>
+          <Mic size={13} className="max-[359px]:hidden" /> {tr('interview')}
         </NavLink>
-        <NavLink to="/bookmarks" className={({ isActive }) => `inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs ${isActive ? 'bg-sunk text-fg' : 'text-muted'}`}>
-          <Bookmark size={13} /> {tr('bookmarks')}
+        <NavLink to="/bookmarks" className={({ isActive }) => `inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs ${isActive ? 'bg-sunk text-fg' : 'text-muted'}`}>
+          <Bookmark size={13} className="max-[359px]:hidden" /> {tr('bookmarks')}
+        </NavLink>
+        <NavLink to="/about" className={({ isActive }) => `inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs ${isActive ? 'bg-sunk text-fg' : 'text-muted'}`}>
+          <Info size={13} className="max-[359px]:hidden" /> {tr('about')}
         </NavLink>
       </div>
     </header>

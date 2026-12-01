@@ -17,6 +17,7 @@ export const ui = {
   bookmarks: { ar: 'المحفوظات', en: 'Bookmarks' },
   interview: { ar: 'الإنترفيو', en: 'Interview' },
   progress: { ar: 'التقدم', en: 'Progress' },
+  about: { ar: 'عن المشروع', en: 'About' },
   settings: { ar: 'التفضيلات', en: 'Preferences' },
   language: { ar: 'اللغة', en: 'Language' },
   theme: { ar: 'المظهر', en: 'Theme' },

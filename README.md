@@ -53,3 +53,9 @@ current lesson, and persists in localStorage. Code blocks and diagrams are alway
 ### Keyboard shortcuts
 `Ctrl/⌘ K` or `/` search · `J`/`K` next/previous lesson · `M` mark complete · `B` bookmark ·
 `Alt L` language · `Alt T` theme · `?` help.
+
+## Author & Maintainer
+**Muhammad Ibrahim**, Software Engineer ·
+[LinkedIn](https://www.linkedin.com/in/mo-ibrahim22/) · [GitHub](https://github.com/mo-ibrahim22)
+
+Corrections, new lessons and feature ideas are welcome via issues and pull requests.

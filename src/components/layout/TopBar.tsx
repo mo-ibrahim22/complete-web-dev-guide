@@ -30,7 +30,7 @@ export function TopBar() {
         <button
           type="button"
           onClick={ui.openSearch}
-          className="mx-2 flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border border-line bg-sunk px-3 text-sm text-subtle transition hover:border-line-strong md:max-w-md"
+          className="mx-2 hidden h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border border-line bg-sunk px-3 text-sm text-subtle transition hover:border-line-strong md:max-w-md lg:flex"
           aria-label={tr('search')}
         >
           <Search size={15} className="shrink-0" />
@@ -41,6 +41,10 @@ export function TopBar() {
         </button>
 
         <nav className="ms-auto flex items-center gap-0.5">
+          {/* Below lg the search box would be squeezed to nothing, so it becomes an icon. */}
+          <button type="button" onClick={ui.openSearch} className="rounded-lg p-2 text-muted hover:bg-sunk hover:text-fg lg:hidden" aria-label={tr('search')} title={tr('search')}>
+            <Search size={18} />
+          </button>
           <NavLink to="/interview" className={navCls}>
             <Mic size={15} /> {tr('interview')}
           </NavLink>
@@ -53,11 +57,13 @@ export function TopBar() {
           </NavLink>
 
           <div className="mx-1 flex rounded-lg border border-line p-0.5 text-xs" role="group" aria-label={tr('language')}>
-            <button type="button" onClick={() => setLang('ar')} className={`rounded-md px-2 py-1 font-medium ${lang === 'ar' ? 'bg-accent text-accent-fg' : 'text-muted hover:text-fg'}`} lang="ar" aria-pressed={lang === 'ar'}>
-              العربية
+            <button type="button" onClick={() => setLang('ar')} className={`rounded-md px-2 py-1 font-medium ${lang === 'ar' ? 'bg-accent text-accent-fg' : 'text-muted hover:text-fg'}`} lang="ar" aria-pressed={lang === 'ar'} aria-label="العربية">
+              <span className="sm:hidden">ع</span>
+              <span className="hidden sm:inline">العربية</span>
             </button>
-            <button type="button" onClick={() => setLang('en')} className={`rounded-md px-2 py-1 font-medium ${lang === 'en' ? 'bg-accent text-accent-fg' : 'text-muted hover:text-fg'}`} lang="en" aria-pressed={lang === 'en'}>
-              English
+            <button type="button" onClick={() => setLang('en')} className={`rounded-md px-2 py-1 font-medium ${lang === 'en' ? 'bg-accent text-accent-fg' : 'text-muted hover:text-fg'}`} lang="en" aria-pressed={lang === 'en'} aria-label="English">
+              <span className="sm:hidden">EN</span>
+              <span className="hidden sm:inline">English</span>
             </button>
           </div>
 

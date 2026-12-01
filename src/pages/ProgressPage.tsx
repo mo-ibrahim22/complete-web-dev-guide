@@ -28,7 +28,7 @@ export function ProgressPage() {
         <BarChart3 className="text-accent-text" /> {tr('progress')}
       </h1>
 
-      <div className="mt-6 grid gap-3 sm:grid-cols-3">
+      <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="flex items-center gap-4 rounded-xl border border-line bg-elev p-4">
           <ProgressRing value={progress.overall} size={56} stroke={6} />
           <div>
@@ -61,7 +61,7 @@ export function ProgressPage() {
               </h2>
               <span className="font-mono text-sm text-subtle">{num(Math.round(progress.stage(s.id) * 100))}%</span>
             </div>
-            <div className="grid gap-2 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {s.moduleIds.map((mid) => {
                 const m = moduleById.get(mid)!;
                 return (

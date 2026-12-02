@@ -11,7 +11,7 @@ const lessons: Lesson[] = [
     ),
     difficulty: 'advanced',
     minutes: 25,
-    group: t('مشاريع Full-Stack', 'Full-Stack Projects'),
+    group: t('Chat وإشعارات Real-time', 'Real-time Chat and Notifications'),
     prerequisites: ['projects-task-manager', 'node', 'caching-messaging'],
     objectives: [
       t('تفهم إمتى تستخدم WebSockets مقابل SSE مقابل polling', 'Know when to use WebSockets vs SSE vs polling'),

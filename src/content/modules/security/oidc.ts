@@ -10,7 +10,7 @@ const lesson: Lesson = {
   ),
   difficulty: 'advanced',
   minutes: 18,
-  group: t('الـ Authorization والـ Identity', 'Authorization and Identity'),
+  group: t('OAuth 2.0 و OpenID Connect والـ SSO', 'OAuth 2.0, OpenID Connect and SSO'),
   prerequisites: ['security-oauth2-pkce', 'security-jwt'],
   objectives: [
     t('تفرق بين الـ ID token والـ access token', 'Distinguish the ID token from the access token'),

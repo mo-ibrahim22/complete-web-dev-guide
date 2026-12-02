@@ -10,7 +10,7 @@ const lesson: Lesson = {
   ),
   difficulty: 'advanced',
   minutes: 22,
-  group: t('الـ Authorization والـ Identity', 'Authorization and Identity'),
+  group: t('OAuth 2.0 و OpenID Connect والـ SSO', 'OAuth 2.0, OpenID Connect and SSO'),
   prerequisites: ['security-jwt', 'security-refresh-token-rotation'],
   objectives: [
     t('تشرح الـ OAuth 2.0 كـ delegated authorization مش كـ login', 'Explain OAuth 2.0 as delegated authorization, not login'),

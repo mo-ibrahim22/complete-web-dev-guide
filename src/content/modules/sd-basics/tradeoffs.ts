@@ -10,7 +10,7 @@ const lesson: Lesson = {
   ),
   difficulty: 'intermediate',
   minutes: 18,
-  group: t('الأساسيات', 'Foundations'),
+  group: t('الـ Trade-offs', 'Trade-offs'),
   prerequisites: ['sd-basics-performance', 'sd-basics-capacity-estimation'],
   objectives: [
     t('تسمّي الـ trade-offs الأساسية وتشرح كل طرف فيها', 'Name the core trade-offs and explain both sides of each'),

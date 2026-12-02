@@ -1,7 +1,7 @@
 import { t, p, ul, code, diagram, table, tip, warn, mistake, best, version, sec } from '../../helpers';
 import type { Lesson } from '../../types';
 
-const advanced = t('PHP المتقدم', 'Advanced PHP');
+const group = t('الأمان والأداء', 'Security and Performance');
 
 const lessons: Lesson[] = [
   // ─────────────────────────────────────────────── php-security-auth
@@ -14,7 +14,7 @@ const lessons: Lesson[] = [
     ),
     difficulty: 'advanced',
     minutes: 22,
-    group: advanced,
+    group,
     prerequisites: ['php-forms-sessions', 'php-pdo'],
     objectives: [
       t('تخزن الباسوردات بـ `password_hash` (bcrypt/Argon2id) وتعمل rehash', 'Store passwords with `password_hash` (bcrypt/Argon2id) and rehash when needed'),

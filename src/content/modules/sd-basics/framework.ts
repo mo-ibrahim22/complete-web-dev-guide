@@ -10,7 +10,7 @@ const lesson: Lesson = {
   ),
   difficulty: 'intermediate',
   minutes: 22,
-  group: t('المنهجية', 'Method'),
+  group: t('إطار حل مسائل الـ System Design', 'System Design Framework'),
   prerequisites: ['sd-basics-intro', 'sd-basics-capacity-estimation', 'sd-basics-tradeoffs'],
   objectives: [
     t('تمشي على 7 خطوات ثابتة بدل ما ترسم boxes عشوائي', 'Follow seven fixed steps instead of drawing boxes at random'),

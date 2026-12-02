@@ -11,7 +11,7 @@ const lessons: Lesson[] = [
     ),
     difficulty: 'intermediate',
     minutes: 28,
-    group: t('الباك إند', 'Backend'),
+    group: t('Laravel', 'Laravel'),
     prerequisites: ['laravel', 'interview-prep-php'],
     objectives: [
       t('تشرح إزاي Laravel بيشتغل من جوه (container، providers، middleware pipeline)', 'Explain how Laravel works internally (container, providers, middleware pipeline)'),

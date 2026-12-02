@@ -10,7 +10,7 @@ const lesson: Lesson = {
   ),
   difficulty: 'advanced',
   minutes: 24,
-  group: t('تأمين الـ APIs', 'Securing APIs'),
+  group: t('OWASP Top 10 والـ APIs الآمنة', 'OWASP Top 10 and Secure APIs'),
   prerequisites: ['security-rbac-permissions', 'security-sql-injection', 'security-xss', 'security-csrf-cors'],
   objectives: [
     t('تعرف بنود الـ OWASP Top 10 و API Top 10 وتربطها بالدروس اللي فاتت', 'Know the OWASP Top 10 and API Top 10 items and connect them to earlier lessons'),

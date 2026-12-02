@@ -14,7 +14,7 @@ const lesson: Lesson = {
   ),
   difficulty: 'advanced',
   minutes: 22,
-  group: t('الاعتمادية', 'Reliability'),
+  group: t('الـ Migrations والـ Backups والأمان', 'Migrations, Backups and Security'),
   prerequisites: ['db-design-scaling'],
   objectives: [
     t('تحدد RPO و RTO وتختار استراتيجية backup بناءً عليهم', 'Define RPO and RTO and choose a backup strategy from them'),

@@ -58,6 +58,25 @@ for (const mod of all)
   }
 const resolves = (id: string) => lessonIds.has(id) || moduleIds.has(id);
 
+// Section names must be unique within a module: the sidebar and module page render one section per
+// run of consecutive lessons sharing a group and key it by the group name, so a repeated name
+// (e.g. "Advanced PHP" → "Databases" → "Advanced PHP") produces duplicate React keys.
+for (const mod of all) {
+  if (only.length && !only.includes(mod.id)) continue;
+  for (const lang of ['en', 'ar'] as const) {
+    const sections: string[] = [];
+    for (const l of mod.lessons) {
+      const name = l.group?.[lang] ?? '(no group)';
+      if (sections[sections.length - 1] !== name) sections.push(name);
+    }
+    const seen = new Set<string>();
+    for (const name of sections) {
+      if (seen.has(name)) errors.push(`${mod.id}: duplicate section name "${name}" (${lang}) — rename one of the groups so each section name is unique within the module`);
+      seen.add(name);
+    }
+  }
+}
+
 const LINK = /\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g;
 function checkLinks(where: string, v?: Localized) {
   if (!v) return;

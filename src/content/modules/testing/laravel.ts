@@ -10,7 +10,7 @@ const lesson: Lesson = {
   ),
   difficulty: 'intermediate',
   minutes: 22,
-  group: t('اختبار الـ Backend', 'Backend Testing'),
+  group: t('اختبار Laravel', 'Laravel Testing'),
   prerequisites: ['testing-intro', 'testing-test-doubles'],
   objectives: [
     t('تكتب unit و feature tests بـ Pest وتفهم مقابلها في PHPUnit', 'Write unit and feature tests with Pest and understand the PHPUnit equivalent'),

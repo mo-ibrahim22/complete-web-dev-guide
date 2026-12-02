@@ -11,7 +11,7 @@ const lessons: Lesson[] = [
     ),
     difficulty: 'intermediate',
     minutes: 28,
-    group: t('الباك إند', 'Backend'),
+    group: t('الـ APIs ومعمارية الـ Backend', 'APIs and Backend Architecture'),
     prerequisites: ['api-design', 'http'],
     objectives: [
       t('تصمم endpoints بـ resources و methods و status codes صح وتبرر اختياراتك', 'Design endpoints with correct resources, methods and status codes and justify your choices'),

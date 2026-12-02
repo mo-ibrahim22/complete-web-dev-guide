@@ -11,7 +11,7 @@ const lessons: Lesson[] = [
     ),
     difficulty: 'advanced',
     minutes: 30,
-    group: t('الباك إند', 'Backend'),
+    group: t('الـ APIs ومعمارية الـ Backend', 'APIs and Backend Architecture'),
     prerequisites: ['backend-arch', 'interview-prep-api-design'],
     objectives: [
       t('تبرر اختيار معماري (monolith، modular monolith، microservices) بناءً على الفريق والـ domain مش الموضة', 'Justify an architectural choice (monolith, modular monolith, microservices) based on team and domain, not fashion'),

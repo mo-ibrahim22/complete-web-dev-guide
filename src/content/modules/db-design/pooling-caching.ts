@@ -14,7 +14,7 @@ const lesson: Lesson = {
   ),
   difficulty: 'intermediate',
   minutes: 22,
-  group: t('الأداء', 'Performance'),
+  group: t('الـ Connection Pooling والـ Caching', 'Connection Pooling and Caching'),
   prerequisites: ['db-design-query-optimization'],
   objectives: [
     t('تفهم تكلفة الـ connection في PostgreSQL', 'Understand what a PostgreSQL connection costs'),

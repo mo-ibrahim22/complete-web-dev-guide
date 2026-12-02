@@ -1,7 +1,7 @@
 import { t, p, ul, code, diagram, table, tip, info, warn, mistake, best, version, sec } from '../../helpers';
 import type { Lesson } from '../../types';
 
-const advanced = t('PHP المتقدم', 'Advanced PHP');
+const group = t('الأمان والأداء', 'Security and Performance');
 
 const lessons: Lesson[] = [
   // ─────────────────────────────────────────────── php-runtime-performance
@@ -14,7 +14,7 @@ const lessons: Lesson[] = [
     ),
     difficulty: 'advanced',
     minutes: 20,
-    group: advanced,
+    group,
     prerequisites: ['php-intro', 'php-composer-psr'],
     objectives: [
       t('ترسم الـ PHP request lifecycle من Nginx لحد الـ response', 'Draw the PHP request lifecycle from Nginx to the response'),

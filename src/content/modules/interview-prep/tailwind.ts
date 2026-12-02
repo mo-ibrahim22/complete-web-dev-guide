@@ -11,7 +11,7 @@ const lessons: Lesson[] = [
     ),
     difficulty: 'intermediate',
     minutes: 18,
-    group: t('الفرونت إند', 'Frontend'),
+    group: t('Tailwind CSS', 'Tailwind CSS'),
     prerequisites: ['tailwind'],
     objectives: [
       t('تدافع عن (أو تنتقد) الـ utility-first بحجج حقيقية', 'Defend (or critique) utility-first with real arguments'),

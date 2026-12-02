@@ -14,7 +14,7 @@ const lesson: Lesson = {
   ),
   difficulty: 'advanced',
   minutes: 23,
-  group: t('الاعتمادية', 'Reliability'),
+  group: t('الـ Migrations والـ Backups والأمان', 'Migrations, Backups and Security'),
   prerequisites: ['db-design-transactions-concurrency'],
   objectives: [
     t('تفهم ليه ALTER TABLE ممكن يوقف production', 'Understand why ALTER TABLE can halt production'),

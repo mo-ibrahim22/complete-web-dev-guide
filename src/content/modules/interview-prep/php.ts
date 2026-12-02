@@ -11,7 +11,7 @@ const lessons: Lesson[] = [
     ),
     difficulty: 'intermediate',
     minutes: 26,
-    group: t('اللغات', 'Languages'),
+    group: t('PHP', 'PHP'),
     prerequisites: ['php', 'php-oop'],
     objectives: [
       t('تشرح موديل التنفيذ في PHP (shared-nothing) وأثره على التصميم', 'Explain PHP\'s execution model (shared-nothing) and its design implications'),

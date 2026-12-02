@@ -192,7 +192,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                         >
                           <ChevronDown size={14} aria-hidden="true" className={`shrink-0 text-subtle transition ${open ? '' : '-rotate-90 rtl:rotate-90'}`} />
                           <ModuleIcon name={m.icon} size={15} className={activeModuleId === mid ? 'text-accent-text' : 'text-subtle'} />
-                          <span className="w-5 shrink-0 font-mono text-[0.7rem] text-subtle">{num(m.number)}</span>
+                          <span className="shrink-0 font-mono text-[0.7rem] text-subtle">{num(m.number)}</span>
                           <span className={`min-w-0 flex-1 truncate ${activeModuleId === mid ? 'font-semibold' : ''}`}>{L(m.title)}</span>
                           <ProgressRing value={ratio} size={16} />
                         </button>

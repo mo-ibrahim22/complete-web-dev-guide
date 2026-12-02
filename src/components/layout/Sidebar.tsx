@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import { CheckCircle2, ChevronDown, Circle, History, Search, ChevronsDownUp, ChevronsUpDown } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Circle, History, LayoutList, Search, ChevronsDownUp, ChevronsUpDown } from 'lucide-react';
 import { groupedLessons, lessonById, lessonsOf, moduleById, stages } from '../../content';
 import { useT } from '../../i18n/useT';
 import { useApp } from '../../store/AppState';
@@ -202,9 +202,10 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                           <Link
                             to={`/module/${mid}`}
                             onClick={onNavigate}
-                            className={`block truncate rounded-md px-2 py-1 text-[0.8rem] ${location.pathname === `/module/${mid}` ? 'bg-accent-soft text-accent-text' : 'text-subtle hover:bg-sunk hover:text-fg'}`}
+                            className={`flex items-center gap-2 rounded-md px-2 py-1 text-[0.8rem] ${location.pathname === `/module/${mid}` ? 'bg-accent-soft text-accent-text' : 'text-subtle hover:bg-sunk hover:text-fg'}`}
                           >
-                            {tr('moduleOverview')}
+                            <LayoutList size={14} aria-hidden="true" className="shrink-0" />
+                            <span className="min-w-0 truncate">{tr('moduleOverview')}</span>
                           </Link>
                           {groups.map((g) => (
                             <div key={g.key || 'default'}>

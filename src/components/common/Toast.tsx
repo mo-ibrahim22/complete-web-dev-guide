@@ -13,7 +13,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider value={show}>
       {children}
-      <div aria-live="polite" className="pointer-events-none fixed bottom-6 left-1/2 z-[60]">
+      <div aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-6 z-[60] flex justify-center px-4">
         {msg && (
           <div key={msg.id} className="animate-toast rounded-lg border border-line bg-elev px-4 py-2 text-sm font-medium shadow-lg">
             {msg.text}

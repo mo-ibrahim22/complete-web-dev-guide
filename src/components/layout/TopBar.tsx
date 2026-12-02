@@ -84,16 +84,16 @@ export function TopBar() {
       {/* mobile and tablet secondary nav */}
       <div className="flex gap-1 overflow-x-auto border-t border-line px-3 py-1 lg:hidden">
         <NavLink to="/" end className={({ isActive }) => `inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs ${isActive ? 'bg-sunk text-fg' : 'text-muted'}`}>
-          <GraduationCap size={13} className="max-[359px]:hidden" /> {tr('curriculum')}
+          <GraduationCap size={13} className="max-[22.5rem]:hidden" /> {tr('curriculum')}
         </NavLink>
         <NavLink to="/interview" className={({ isActive }) => `inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs ${isActive ? 'bg-sunk text-fg' : 'text-muted'}`}>
-          <Mic size={13} className="max-[359px]:hidden" /> {tr('interview')}
+          <Mic size={13} className="max-[22.5rem]:hidden" /> {tr('interview')}
         </NavLink>
         <NavLink to="/bookmarks" className={({ isActive }) => `inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs ${isActive ? 'bg-sunk text-fg' : 'text-muted'}`}>
-          <Bookmark size={13} className="max-[359px]:hidden" /> {tr('bookmarks')}
+          <Bookmark size={13} className="max-[22.5rem]:hidden" /> {tr('bookmarks')}
         </NavLink>
         <NavLink to="/about" className={({ isActive }) => `inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs ${isActive ? 'bg-sunk text-fg' : 'text-muted'}`}>
-          <Info size={13} className="max-[359px]:hidden" /> {tr('about')}
+          <Info size={13} className="max-[22.5rem]:hidden" /> {tr('about')}
         </NavLink>
       </div>
     </header>

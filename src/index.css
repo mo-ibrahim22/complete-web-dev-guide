@@ -171,7 +171,7 @@ body {
 
 /* Code is always LTR, even inside RTL content */
 pre, code, kbd, .ltr { direction: ltr; unicode-bidi: isolate; }
-pre { text-align: left; }
+pre { text-align: start; }
 
 /* ───────────────────────── Lesson reading styles ───────────────────────── */
 .prose-lesson { font-size: var(--reading-size); line-height: 1.85; }
@@ -219,8 +219,8 @@ html[lang='en'] .prose-lesson { line-height: 1.75; }
   content: counter(line);
   display: inline-block;
   width: 2em;
-  margin-right: 1em;
-  text-align: right;
+  margin-inline-end: 1em;
+  text-align: end;
   color: var(--fg-subtle);
   opacity: 0.6;
   user-select: none;
@@ -237,7 +237,7 @@ mark.hit { background: rgb(16 185 129 / 0.25); color: inherit; border-radius: 2p
 /* Animations */
 @keyframes fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 .animate-fade-in { animation: fade-in 0.22s ease-out both; }
-@keyframes toast-in { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@keyframes toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 .animate-toast { animation: toast-in 0.2s ease-out both; }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

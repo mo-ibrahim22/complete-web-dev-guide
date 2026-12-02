@@ -89,7 +89,7 @@ export function Diagram({ source, caption }: { source: string | Localized; capti
             <button type="button" onClick={() => setZoom(false)} className="absolute end-3 top-3 rounded-md p-1.5 text-muted hover:bg-sunk" aria-label={tr('close')}>
               <X size={18} />
             </button>
-            <div className="mermaid-host [&_svg]:!max-w-none [&_svg]:min-w-[min(100%,900px)]" dangerouslySetInnerHTML={{ __html: svg }} />
+            <div className="mermaid-host [&_svg]:!max-w-none [&_svg]:min-w-[min(100%,56.25rem)]" dangerouslySetInnerHTML={{ __html: svg }} />
           </div>
         </div>
       )}

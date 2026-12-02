@@ -103,7 +103,7 @@ export function LessonPage() {
       <div className="fixed inset-x-0 top-14 z-30 h-0.5 bg-transparent" aria-hidden>
         <div className="reading-bar h-full bg-accent" style={{ transform: `scaleX(${progress})` }} />
       </div>
-      <div className="mx-auto flex max-w-[1400px] gap-10 px-4 py-8 sm:px-6 lg:px-10">
+      <div className="mx-auto flex max-w-[87.5rem] gap-10 px-4 py-8 sm:px-6 lg:px-10">
         <article className="min-w-0 max-w-3xl flex-1" key={lesson.id}>
           {/* breadcrumbs */}
           <nav className="mb-4 flex flex-wrap items-center gap-1.5 text-sm text-subtle">

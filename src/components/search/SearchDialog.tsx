@@ -29,10 +29,10 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
 
   // group by stage → module, preserving rank order of first appearance
   const grouped = useMemo(() => {
-    const map = new Map<string, { title: string; icon: string; stage: string; items: SearchResult[] }>();
+    const map = new Map<string, { id: string; title: string; icon: string; stage: string; items: SearchResult[] }>();
     for (const r of results) {
       const key = r.ref.module.id;
-      if (!map.has(key)) map.set(key, { title: L(r.ref.module.title), icon: r.ref.module.icon, stage: L(r.ref.stage.title), items: [] });
+      if (!map.has(key)) map.set(key, { id: key, title: L(r.ref.module.title), icon: r.ref.module.icon, stage: L(r.ref.stage.title), items: [] });
       map.get(key)!.items.push(r);
     }
     return [...map.values()];
@@ -81,7 +81,7 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
         {debounced && results.length === 0 && <div className="p-8 text-center text-sm text-subtle">{tr('noResults')}</div>}
         {debounced && results.length > 0 && <div className="px-2 pb-1 text-xs text-subtle">{tr('resultsCount', { n: num(results.length) })}</div>}
         {grouped.map((g) => (
-          <div key={g.title} className="mb-2">
+          <div key={g.id} className="mb-2">
             <div className="flex items-center gap-1.5 px-2 py-1 text-[0.72rem] font-semibold uppercase tracking-wide text-subtle">
               <ModuleIcon name={g.icon} size={13} /> {g.title} <span className="font-normal normal-case">· {g.stage}</span>
             </div>

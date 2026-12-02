@@ -2,6 +2,76 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Tailwind v4's preflight gives buttons the default cursor; restore the pointer on enabled controls. */
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  [role="tab"]:not([aria-disabled="true"]),
+  select:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+}
+
+/*
+ * Customizable <select> (appearance: base-select): the option list becomes stylable page content,
+ * so options get a pointer cursor and theme colours. It is still a native <select> — keyboard,
+ * screen-reader and form behaviour are unchanged. Browsers without support keep the native list.
+ */
+@supports (appearance: base-select) {
+  select,
+  ::picker(select) {
+    appearance: base-select;
+  }
+  select {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  select::picker-icon {
+    margin-inline-start: auto;
+    color: var(--fg-subtle);
+    transition: rotate 0.15s;
+  }
+  select:open::picker-icon {
+    rotate: 180deg;
+  }
+  ::picker(select) {
+    margin-block: 0.25rem;
+    padding: 0.25rem;
+    max-height: 20rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 0.5rem;
+    background: var(--bg-elev);
+    color: var(--fg);
+    box-shadow: 0 10px 30px rgb(0 0 0 / 0.25);
+  }
+  option {
+    gap: 0.5rem;
+    padding: 0.4rem 0.6rem;
+    border-radius: 0.375rem;
+    font-size: 0.875rem;
+    cursor: pointer;
+  }
+  option:hover,
+  option:focus-visible {
+    background: color-mix(in srgb, var(--fg) 9%, transparent);
+    outline: none;
+  }
+  option:checked {
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    font-weight: 500;
+  }
+  option::checkmark {
+    color: var(--accent-text);
+  }
+  option:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
+}
+
 /* ───────────────────────── Design tokens ───────────────────────── */
 :root {
   --bg: #f7f8fa;

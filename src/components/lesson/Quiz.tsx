@@ -1,10 +1,36 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { CheckCircle2, RotateCcw, Trophy, XCircle } from 'lucide-react';
 import type { QuizQuestion } from '../../content/types';
 import { useT } from '../../i18n/useT';
 import { useApp } from '../../store/AppState';
 import { RichText } from '../common/RichText';
 import { DifficultyBadge } from '../common/Badges';
+
+/** Options that sum up the others ("Both", "Neither", "All of them"…) read best last, so they keep their place. */
+const AGGREGATE = /^(both|neither|none|all\b)/i;
+
+/** Small seeded PRNG so an attempt keeps one stable option order across re-renders and language switches. */
+function rng(seed: number) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Display order for a question's options: shuffled, with aggregate options kept at the end. */
+function optionOrder(q: QuizQuestion, seed: number): number[] {
+  const text = (o: QuizQuestion['options'][number]) => (typeof o === 'string' ? o : o.en).trim();
+  const free = q.options.map((_, i) => i).filter((i) => !AGGREGATE.test(text(q.options[i])));
+  const pinned = q.options.map((_, i) => i).filter((i) => AGGREGATE.test(text(q.options[i])));
+  const rand = rng(seed);
+  for (let i = free.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [free[i], free[j]] = [free[j], free[i]];
+  }
+  return [...free, ...pinned];
+}
 
 export function Quiz({ lessonId, questions }: { lessonId: string; questions: QuizQuestion[] }) {
   const { tr, L, num } = useT();
@@ -13,9 +39,13 @@ export function Quiz({ lessonId, questions }: { lessonId: string; questions: Qui
   const [picked, setPicked] = useState<number | null>(null);
   const [checked, setChecked] = useState(false);
   const [answers, setAnswers] = useState<boolean[]>([]);
+  // New option order on every visit and every retry, so the answer's position can't be memorised.
+  const [seed, setSeed] = useState(() => Math.floor(Math.random() * 2 ** 31));
   const done = answers.length === questions.length && checked === false && index >= questions.length;
   const q = questions[Math.min(index, questions.length - 1)];
   const last = quizResults[lessonId];
+  const order = useMemo(() => optionOrder(q, seed + index), [q, seed, index]);
+  const letter = (originalIndex: number) => String.fromCharCode(65 + order.indexOf(originalIndex));
 
   const check = () => {
     if (picked === null) return;
@@ -37,6 +67,7 @@ export function Quiz({ lessonId, questions }: { lessonId: string; questions: Qui
     setPicked(null);
     setChecked(false);
     setAnswers([]);
+    setSeed(Math.floor(Math.random() * 2 ** 31));
   };
 
   if (done) {
@@ -81,7 +112,8 @@ export function Quiz({ lessonId, questions }: { lessonId: string; questions: Qui
         <RichText text={L(q.q)} />
       </p>
       <div className="mt-3 space-y-2" role="radiogroup">
-        {q.options.map((o, i) => {
+        {order.map((i, pos) => {
+          const o = q.options[i];
           const isAnswer = i === q.answer;
           const isPicked = i === picked;
           let cls = 'border-line hover:border-line-strong hover:bg-sunk';
@@ -99,7 +131,7 @@ export function Quiz({ lessonId, questions }: { lessonId: string; questions: Qui
               className={`flex w-full items-start gap-3 rounded-lg border px-3.5 py-2.5 text-start text-[0.95em] transition ${cls}`}
             >
               <span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[0.7rem] font-semibold ${isPicked ? 'border-accent text-accent-text' : 'border-line-strong text-subtle'}`}>
-                {String.fromCharCode(65 + i)}
+                {String.fromCharCode(65 + pos)}
               </span>
               <span className="min-w-0 flex-1">
                 <RichText text={L(o)} />
@@ -112,7 +144,7 @@ export function Quiz({ lessonId, questions }: { lessonId: string; questions: Qui
       </div>
       {checked && (
         <div className={`mt-4 rounded-lg border px-4 py-3 text-[0.95em] animate-fade-in ${picked === q.answer ? 'border-emerald-500/40 bg-emerald-500/5' : 'border-rose-500/40 bg-rose-500/5'}`}>
-          <div className="font-semibold">{picked === q.answer ? tr('correct') : `${tr('wrong')} — ${tr('correctAnswer')}: ${String.fromCharCode(65 + q.answer)}`}</div>
+          <div className="font-semibold">{picked === q.answer ? tr('correct') : `${tr('wrong')} — ${tr('correctAnswer')}: ${letter(q.answer)}`}</div>
           <div className="mt-1 text-muted">
             <RichText text={L(q.explanation)} />
           </div>

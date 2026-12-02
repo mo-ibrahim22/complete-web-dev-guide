@@ -261,7 +261,7 @@ const lessons: Lesson[] = [
         q: t('إيه أوثق طريقة تعرف بيها نوع الملف المرفوع؟', 'What is the most reliable way to determine an uploaded file\'s type?'),
         options: [t('`$_FILES[\'f\'][\'type\']`', '`$_FILES[\'f\'][\'type\']`'), t('الـ extension في الاسم', 'The filename extension'), t('`finfo` على المحتوى', '`finfo` on the content')],
         answer: 2,
-        explanation: t('الاتنين الأولانيين جايين من الـ client وممكن يتزوروا.', 'The first two come from the client and can be forged.'),
+        explanation: t("`$_FILES['f']['type']` والامتداد الاتنين جايين من الـ client وممكن يتزوروا.", "`$_FILES['f']['type']` and the file extension both come from the client and can be forged."),
         difficulty: 'beginner',
       },
       {

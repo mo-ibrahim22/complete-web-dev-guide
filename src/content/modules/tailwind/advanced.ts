@@ -244,7 +244,7 @@ export const lessons: Lesson[] = [
           t('مش ممكن', 'Not possible'),
         ],
         answer: 1,
-        explanation: t('الأول ده أسلوب v3. في v4 الـ config في الـ CSS.', 'The first is the v3 approach; in v4 configuration lives in CSS.'),
+        explanation: t("`darkMode: 'class'` ده أسلوب v3. في v4 الـ config في الـ CSS.", "`darkMode: 'class'` in tailwind.config.js is the v3 approach; in v4 configuration lives in CSS."),
         difficulty: 'intermediate',
       },
     ],

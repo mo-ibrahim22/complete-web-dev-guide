@@ -1762,7 +1762,7 @@ print_r(revenueByCity([
       },
       {
         q: t('أنهي واحد مفيهوش interpolation؟', 'Which one does NOT interpolate?'),
-        options: ['"..."', 'heredoc', 'nowdoc', t('الاتنين الأوائل', 'The first two')],
+        options: ['"..."', 'heredoc', 'nowdoc', t('`"..."` و heredoc', '`"..."` and heredoc')],
         answer: 2,
         explanation: t('الـ nowdoc زي الـ single quotes.', 'Nowdoc behaves like single quotes.'),
         difficulty: 'beginner',

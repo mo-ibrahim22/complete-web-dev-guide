@@ -35,25 +35,35 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   // Scrolling is scoped to this sidebar's own scroll area (the desktop sidebar and the
   // mobile drawer are separate instances) and never moves the page itself.
   const scrollRef = useRef<HTMLDivElement>(null);
-  const scrollToEl = (el: Element | null | undefined, mode: 'nearest' | 'start') => {
+  // 'nearest': minimal scroll · 'start': to the top · 'start-if-hidden': to the top only when not fully visible.
+  const scrollToEl = (el: Element | null | undefined, mode: 'nearest' | 'start' | 'start-if-hidden') => {
     const box = scrollRef.current;
     if (!box || !el) return;
     const top = el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
     const bottom = top + el.getBoundingClientRect().height;
-    if (mode === 'start') box.scrollTo({ top: Math.max(0, top - 8) });
+    const hidden = top < box.scrollTop || bottom > box.scrollTop + box.clientHeight;
+    if (mode === 'start' || (mode === 'start-if-hidden' && hidden)) box.scrollTo({ top: Math.max(0, top - 8) });
+    else if (mode === 'start-if-hidden') return;
     else if (top < box.scrollTop) box.scrollTo({ top: Math.max(0, top - 8) });
     else if (bottom > box.scrollTop + box.clientHeight) box.scrollTo({ top: bottom - box.clientHeight + 8 });
   };
 
-  // Reveal the active lesson only when the lesson changes (or the sidebar mounts) —
-  // not when the user expands or collapses another module, which must not yank the
-  // scroll position back to the current lesson.
+  // Reveal the active lesson (or, on a module page, the module) only when it changes or the
+  // sidebar mounts — not when the user expands or collapses another module, which must not
+  // yank the scroll position back to the current item.
+  const activeModulePage = !activeLessonId && location.pathname.startsWith('/module/') ? activeModuleId : undefined;
   const pendingLesson = useRef<string | undefined>(activeLessonId);
+  const pendingModulePage = useRef<string | undefined>(activeModulePage);
   const pendingModule = useRef<string | undefined>(undefined);
   const lastLesson = useRef(activeLessonId);
+  const lastModulePage = useRef(activeModulePage);
   if (lastLesson.current !== activeLessonId) {
     lastLesson.current = activeLessonId;
     pendingLesson.current = activeLessonId;
+  }
+  if (lastModulePage.current !== activeModulePage) {
+    lastModulePage.current = activeModulePage;
+    pendingModulePage.current = activeModulePage;
   }
 
   useEffect(() => {
@@ -70,6 +80,13 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       if (el) {
         pendingLesson.current = undefined;
         scrollToEl(el, 'nearest');
+      }
+    }
+    if (pendingModulePage.current) {
+      const el = box.querySelector(`[data-side-module="${CSS.escape(pendingModulePage.current)}"] > div`);
+      if (el) {
+        pendingModulePage.current = undefined;
+        scrollToEl(el, 'start-if-hidden');
       }
     }
   });

@@ -37,6 +37,8 @@
     rotate: 180deg;
   }
   ::picker(select) {
+    /* Chrome defaults to opening on whichever side has more room; prefer below and flip only if it doesn't fit. */
+    position-try-order: normal;
     margin-block: 0.25rem;
     padding: 0.25rem;
     max-height: 20rem;

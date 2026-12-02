@@ -186,6 +186,10 @@ function MockInterview({ pool }: { pool: Item[] }) {
   const [revealed, setRevealed] = useState(false);
   const [ratings, setRatings] = useState<Rating[]>([]);
 
+  // Fixed steps up to 100; when the filtered pool is smaller than that, offer "All (n)".
+  const countOptions = [3, 5, 10, 15, 20, 30, 50, 100].filter((n) => n < pool.length);
+  if (pool.length && pool.length <= 100) countOptions.push(pool.length);
+
   const start = () => {
     setSession(shuffle(pool).slice(0, Math.min(count, pool.length)));
     setIndex(0);
@@ -209,9 +213,9 @@ function MockInterview({ pool }: { pool: Item[] }) {
           <label className="flex flex-col gap-1 text-xs text-subtle">
             {tr('numQuestions')}
             <select value={count} onChange={(e) => setCount(Number(e.target.value))} className="rounded-lg border border-line bg-bg px-2.5 py-2 text-sm text-fg">
-              {[3, 5, 10, 15].map((n) => (
+              {countOptions.map((n) => (
                 <option key={n} value={n}>
-                  {num(n)}
+                  {n === pool.length ? `${tr('all')} (${num(n)})` : num(n)}
                 </option>
               ))}
             </select>

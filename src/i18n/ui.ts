@@ -90,6 +90,7 @@ export const ui = {
   showAnswer: { ar: 'اظهر الإجابة', en: 'Show answer' },
   hideAnswer: { ar: 'اخفي الإجابة', en: 'Hide answer' },
   followUps: { ar: 'أسئلة متابعة', en: 'Follow-up questions' },
+  followUpsHint: { ar: 'أسئلة ممكن الإنترفيوير يسألها بعد كده — جرّب تجاوب عليها بنفسك.', en: 'Questions an interviewer may ask next — try answering them yourself.' },
   commonMistakes: { ar: 'غلطات شائعة', en: 'Common mistakes' },
   copy: { ar: 'انسخ', en: 'Copy' },
   copied: { ar: 'اتنسخ!', en: 'Copied!' },

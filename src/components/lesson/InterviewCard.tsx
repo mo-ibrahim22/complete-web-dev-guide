@@ -27,7 +27,8 @@ export function InterviewAnswer({ q }: { q: InterviewQuestion }) {
           <div className="flex items-center gap-1.5 text-sm font-semibold text-muted">
             <CornerDownRight size={15} /> {tr('followUps')}
           </div>
-          <ul className="mt-1 list-disc space-y-1 ps-6 text-[0.95em] text-muted">
+          <div className="mt-0.5 text-xs text-subtle">{tr('followUpsHint')}</div>
+          <ul className="mt-1.5 list-disc space-y-1 ps-6 text-[0.95em] text-muted">
             {q.followUps.map((f, i) => (
               <li key={i}>
                 <RichText text={L(f)} />

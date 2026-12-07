@@ -173,6 +173,9 @@ body {
 
 /* Code is always LTR, even inside RTL content */
 pre, code, kbd, .ltr { direction: ltr; unicode-bidi: isolate; }
+/* Show code exactly as typed (=== stays three characters) — JetBrains Mono's ligatures also get
+   painted outside their box when inline code sits inside RTL text in Chrome. */
+pre, code, kbd { font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0; }
 pre { text-align: start; }
 
 /* ───────────────────────── Lesson reading styles ───────────────────────── */

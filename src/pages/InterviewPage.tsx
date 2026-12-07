@@ -190,6 +190,17 @@ function MockInterview({ pool }: { pool: Item[] }) {
   const countOptions = [3, 5, 10, 15, 20, 30, 50, 100].filter((n) => n < pool.length);
   if (pool.length && pool.length <= 100) countOptions.push(pool.length);
 
+  // A session belongs to the filters it was started with: when they change, go back to the setup
+  // screen, and keep the chosen question count valid for the new pool.
+  useEffect(() => {
+    setSession(null);
+    setIndex(0);
+    setAnswer('');
+    setRevealed(false);
+    setRatings([]);
+    if (countOptions.length && !countOptions.includes(count)) setCount(countOptions.filter((n) => n <= count).pop() ?? countOptions[0]);
+  }, [pool]);
+
   const start = () => {
     setSession(shuffle(pool).slice(0, Math.min(count, pool.length)));
     setIndex(0);
